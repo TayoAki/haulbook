@@ -1,0 +1,55 @@
+import { useState } from 'react';
+import { View } from 'react-native';
+import { ACCESSORIAL_ICONS } from '../components/domain';
+import { Banner, Body, Button, Card, Field, HStack, Icon, Muted, Screen, Toggle } from '../components/ui';
+import { useStore } from '../store/AppStore';
+import type { AccessorialRule, AccessorialType } from '../types';
+
+const UNIT = { hour: 'per hour', day: 'per day', flat: 'flat' } as const;
+
+/** Default prices applied when a driver reports an extra. The office can still change each one. */
+export default function Rates() {
+  const { data, updateSettings } = useStore();
+  const [rules, setRules] = useState(data.settings.rules);
+  const [saving, setSaving] = useState(false);
+  const set = (t: AccessorialType, patch: Partial<AccessorialRule>) => setRules((r) => ({ ...r, [t]: { ...r[t], ...patch } }));
+  const n = (s: string) => Number(s.replace(/[^0-9.]/g, '')) || 0;
+
+  return (
+    <Screen footer={<Button title="Save rates" loading={saving} onPress={async () => { setSaving(true); await updateSettings({ rules }); setSaving(false); }} />}>
+      <Banner tone="amber" icon="help-circle" title="Decide: who pays for each extra?" body="Set whether each charge is billed to the customer, paid to the driver, or both. These are placeholder numbers." />
+      {(Object.keys(rules) as AccessorialType[]).map((t) => {
+        const r = rules[t];
+        return (
+          <Card key={t} style={{ gap: 12 }}>
+            <HStack gap={10}>
+              <Icon name={ACCESSORIAL_ICONS[t]} />
+              <Body style={{ fontWeight: '700', flex: 1 }}>{r.label}</Body>
+              <Muted>{t === 'fuel' ? 'at cost' : UNIT[r.unit]}</Muted>
+            </HStack>
+            {t === 'fuel' ? (
+              <Muted>Billed and reimbursed at the receipt amount.</Muted>
+            ) : (
+              <HStack gap={10} style={{ alignItems: 'flex-start' }}>
+                <Field style={{ flex: 1 }} label="Customer" prefix="$" value={String(r.customerRate)} onChangeText={(v) => set(t, { customerRate: n(v) })} keyboardType="decimal-pad" />
+                <Field style={{ flex: 1 }} label="Driver" prefix="$" value={String(r.driverRate)} onChangeText={(v) => set(t, { driverRate: n(v) })} keyboardType="decimal-pad" />
+                {t === 'detention' ? (
+                  <Field style={{ flex: 1 }} label="Free time" suffix="hr" value={String(r.freeHours ?? 2)} onChangeText={(v) => set(t, { freeHours: n(v) })} keyboardType="decimal-pad" />
+                ) : null}
+              </HStack>
+            )}
+            <HStack style={{ justifyContent: 'space-between' }}>
+              <Muted>Bill customer</Muted>
+              <Toggle value={r.billCustomer} onChange={(v) => set(t, { billCustomer: v })} />
+            </HStack>
+            <HStack style={{ justifyContent: 'space-between' }}>
+              <Muted>Pay driver</Muted>
+              <Toggle value={r.payDriver} onChange={(v) => set(t, { payDriver: v })} />
+            </HStack>
+          </Card>
+        );
+      })}
+      <View style={{ height: 8 }} />
+    </Screen>
+  );
+}

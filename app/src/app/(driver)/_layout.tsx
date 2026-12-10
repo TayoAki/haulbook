@@ -1,0 +1,29 @@
+import { Redirect } from 'expo-router';
+import { Tabs } from 'expo-router/js-tabs';
+import { Icon, type IconName } from '../../components/ui';
+import { useStore } from '../../store/AppStore';
+import { colors } from '../../theme';
+
+const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
+
+export default function DriverTabs() {
+  const { session, data, readinessOf } = useStore();
+  if (session?.role !== 'driver') return <Redirect href="/" />;
+  const needsPaper = data.loads.filter(
+    (l) => l.driverId === session.driverId && l.status === 'delivered' && readinessOf(l).missingDocs.includes('pod'),
+  ).length;
+  return (
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: colors.accent,
+        tabBarInactiveTintColor: colors.ink3,
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.line },
+        tabBarLabelStyle: { fontWeight: '600' },
+      }}
+    >
+      <Tabs.Screen name="trips" options={{ title: 'My loads', tabBarIcon: tab('bus-outline'), tabBarBadge: needsPaper || undefined }} />
+      <Tabs.Screen name="pay" options={{ title: 'Pay', tabBarIcon: tab('wallet-outline') }} />
+    </Tabs>
+  );
+}

@@ -1,0 +1,161 @@
+import { Redirect, router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { auth, type AuthResult } from '../api/http';
+import { Body, Button, Field, H1, Icon, Label, Muted, Segmented, type IconName } from '../components/ui';
+import { useStore } from '../store/AppStore';
+import { colors, radius } from '../theme';
+
+type Tab = 'office' | 'driver';
+type DemoAs = 'office' | 'd1' | 'd2' | 'd3';
+
+const DEMOS: { as: DemoAs; icon: IconName; title: string; sub: string }[] = [
+  { as: 'office', icon: 'desktop-outline', title: 'Office / admin', sub: 'Dispatch, document inbox, billing' },
+  { as: 'd1', icon: 'person-circle-outline', title: 'Driver · Marcus Reed', sub: 'On a load to Nashville, extras to report' },
+  { as: 'd2', icon: 'person-circle-outline', title: 'Driver · Luis Ortega', sub: 'POD needs a rescan, pickup tomorrow' },
+  { as: 'd3', icon: 'person-circle-outline', title: 'Driver · Dana Whitfield', sub: 'Missing a POD, pickup this afternoon' },
+];
+
+// Offline demo users map to the sample data in src/data/mock.ts.
+const OFFLINE_DRIVER: Record<DemoAs, string | undefined> = { office: undefined, d1: 'd1', d2: 'd2', d3: 'd3' };
+
+export default function SignIn() {
+  const { ready, session, signInLive, signInOffline } = useStore();
+  const { width } = useWindowDimensions();
+  const wide = width >= 900;
+  const [tab, setTab] = useState<Tab>('office');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('');
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [demoOn, setDemoOn] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    auth.health().then((h) => setDemoOn(!!h.demo)).catch(() => setDemoOn(false));
+  }, []);
+
+  if (!ready) {
+    return (
+      <View style={[st.wrap, { alignItems: 'center', justifyContent: 'center' }]}>
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  }
+  if (session) return <Redirect href={session.role === 'office' ? '/home' : '/trips'} />;
+
+  async function go(key: string, fn: () => Promise<AuthResult>, demo = false) {
+    setBusy(key);
+    setErr(null);
+    try {
+      const r = await fn();
+      await signInLive(r, { demo });
+      router.replace(r.user.role === 'office' ? '/home' : '/trips');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Sign-in failed');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const form = (
+    <View style={{ gap: 12 }}>
+      <Segmented<Tab> value={tab} onChange={(t) => { setTab(t); setErr(null); }} options={[{ value: 'office', label: 'Office' }, { value: 'driver', label: 'Driver' }]} />
+      {tab === 'office' ? (
+        <>
+          <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="username" />
+          <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" textContentType="password" onSubmitEditing={() => go('office', () => auth.office(email, password))} />
+          <Button title="Sign in" loading={busy === 'office'} disabled={!email || !password} onPress={() => go('office', () => auth.office(email, password))} />
+        </>
+      ) : (
+        <>
+          <Field label="Phone number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="(214) 555-0142" autoComplete="tel" />
+          <Field label="PIN" value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={8} hint="Your office gives you a 4–8 digit PIN" onSubmitEditing={() => go('driver', () => auth.driver(phone, pin))} />
+          <Button title="Sign in" loading={busy === 'driver'} disabled={!phone || pin.length < 4} onPress={() => go('driver', () => auth.driver(phone, pin))} />
+        </>
+      )}
+      {err ? <Text style={st.err}>{err}</Text> : null}
+      <Pressable onPress={() => router.push('/setup')} hitSlop={6}>
+        <Muted style={{ textAlign: 'center', marginTop: 4 }}>New carrier? <Text style={{ color: colors.accent, fontWeight: '700' }}>Set up your company</Text></Muted>
+      </Pressable>
+    </View>
+  );
+
+  const demo = (
+    <View style={{ gap: 8 }}>
+      <Label>Try the demo</Label>
+      <Muted>{demoOn === false ? 'Sample company. Pick who to be. No password needed.' : 'Sample company on the live server. Pick who to be. No password needed.'}</Muted>
+      {demoOn === false ? (
+        <>
+          <Muted style={{ color: colors.amber }}>Can't reach the live server from here, so the demo runs offline: same screens, sample data kept in this browser tab.</Muted>
+          {DEMOS.map((d) => (
+            <Pressable key={d.as} onPress={() => signInOffline(d.as === 'office' ? 'office' : 'driver', OFFLINE_DRIVER[d.as]).then(() => router.replace(d.as === 'office' ? '/home' : '/trips'))} style={({ pressed }) => [st.choice, pressed && { opacity: 0.8 }]}>
+              <Icon name={d.icon} size={24} color={d.as === 'office' ? colors.accent : colors.ink} />
+              <View style={{ flex: 1 }}>
+                <Text style={st.choiceTitle}>{d.title}</Text>
+                <Muted>{d.sub}</Muted>
+              </View>
+              <Icon name="arrow-forward" size={18} color={colors.ink3} />
+            </Pressable>
+          ))}
+        </>
+      ) : (
+        DEMOS.map((d) => (
+          <Pressable key={d.as} disabled={!!busy} onPress={() => go(d.as, () => auth.demo(d.as), true)} style={({ pressed }) => [st.choice, pressed && { opacity: 0.8 }]}>
+            <Icon name={d.icon} size={24} color={d.as === 'office' ? colors.accent : colors.ink} />
+            <View style={{ flex: 1 }}>
+              <Text style={st.choiceTitle}>{d.title}</Text>
+              <Muted>{d.sub}</Muted>
+            </View>
+            {busy === d.as ? <ActivityIndicator color={colors.accent} /> : <Icon name="arrow-forward" size={18} color={colors.ink3} />}
+          </Pressable>
+        ))
+      )}
+      {demoOn ? (
+        <Pressable onPress={() => setDemoOn(false)} hitSlop={6} style={{ marginTop: 4 }}>
+          <Muted style={{ textAlign: 'center', textDecorationLine: 'underline' }}>Use the offline demo instead (no server, data resets)</Muted>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={st.wrap}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={[st.scroll, wide && { maxWidth: 980, alignSelf: 'center', width: '100%' }]} keyboardShouldPersistTaps="handled">
+          <View style={st.brand}>
+            <View style={st.logo}>
+              <Icon name="bus" size={26} color="#fff" />
+            </View>
+            <H1>HaulBook</H1>
+            <Body style={{ color: colors.ink2, marginTop: 6 }}>Booking to billing for small fleets.</Body>
+          </View>
+          {wide ? (
+            <View style={{ flexDirection: 'row', gap: 32, alignItems: 'flex-start' }}>
+              <View style={[st.panel, { flex: 1 }]}>{form}</View>
+              <View style={[st.panel, { flex: 1 }]}>{demo}</View>
+            </View>
+          ) : (
+            <View style={{ gap: 28 }}>
+              {form}
+              {demo}
+            </View>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const st = StyleSheet.create({
+  wrap: { flex: 1, backgroundColor: colors.bg },
+  scroll: { padding: 20, paddingBottom: 40 },
+  brand: { marginTop: 24, marginBottom: 28 },
+  logo: { width: 52, height: 52, borderRadius: 14, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  panel: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.surface, borderRadius: radius.lg, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  choiceTitle: { fontSize: 16, fontWeight: '700', color: colors.ink },
+  err: { color: colors.red, fontWeight: '600', textAlign: 'center' },
+});

@@ -1,0 +1,21 @@
+{
+  "name": "haulbook-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "test": "bun test",
+    "bundle": "bun run scripts/bundle.ts"
+  },
+  "dependencies": {
+    "basic-ftp": "5",
+    "hono": "4",
+    "pdf-lib": "1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

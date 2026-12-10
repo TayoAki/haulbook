@@ -1,0 +1,112 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { Text, View } from 'react-native';
+import { StatusPill } from '../../components/domain';
+import { Table } from '../../components/Table';
+import { AdminPage, Banner, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
+import { shortCity } from '../../lib/format';
+import { useStore } from '../../store/AppStore';
+import { colors } from '../../theme';
+import type { Driver } from '../../types';
+
+const fmtPhone = (p: string) => (p.length === 10 ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : p);
+
+/** Drivers: who can sign in to the driver app, their truck and what they're on now. */
+export default function Drivers() {
+  const { data, addDriver, updateDriver, session } = useStore();
+  const wide = useWide();
+  const [adding, setAdding] = useState(false);
+  const [f, setF] = useState({ name: '', phone: '', pin: '', truck: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [pinFor, setPinFor] = useState<string | null>(null);
+  const [newPin, setNewPin] = useState('');
+
+  const current = (d: Driver) =>
+    data.loads.find((l) => l.driverId === d.id && l.status === 'in_transit') ?? data.loads.filter((l) => l.driverId === d.id && l.status === 'booked').sort((a, b) => a.pickupAt.localeCompare(b.pickupAt))[0];
+  const missing = (d: Driver) =>
+    data.loads.filter((l) => l.driverId === d.id && l.status === 'delivered' && !data.documents.some((x) => x.loadId === l.id && x.type === 'pod')).length;
+
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await addDriver(f);
+      setF({ name: '', phone: '', pin: '', truck: '' });
+      setAdding(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not add driver');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const form = adding ? (
+    <Card style={{ gap: 12 }}>
+      <Body style={{ fontWeight: '700' }}>New driver</Body>
+      <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
+        <Field style={{ flex: 1 }} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
+        <Field style={{ flex: 1 }} label="Phone (their sign-in)" value={f.phone} onChangeText={(v) => setF({ ...f, phone: v })} keyboardType="phone-pad" />
+        <Field style={{ flex: 1 }} label="PIN (4–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
+        <Field style={{ flex: 1 }} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" />
+      </View>
+      {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
+      <HStack gap={8}>
+        <Button small variant="secondary" title="Cancel" onPress={() => setAdding(false)} />
+        <Button small title="Add driver" loading={busy} disabled={!f.name || f.phone.replace(/\D/g, '').length < 10 || f.pin.length < 4} onPress={save} />
+      </HStack>
+      <Muted>Give the driver their phone number and PIN. They sign in on the Driver tab.</Muted>
+    </Card>
+  ) : null;
+
+  const pinCard = pinFor ? (
+    <Card style={{ gap: 10 }}>
+      <Body style={{ fontWeight: '700' }}>New PIN for {data.drivers.find((d) => d.id === pinFor)?.name}</Body>
+      <Field label="PIN" value={newPin} onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))} keyboardType="number-pad" maxLength={8} />
+      <HStack gap={8}>
+        <Button small variant="secondary" title="Cancel" onPress={() => setPinFor(null)} />
+        <Button small title="Save PIN" disabled={newPin.length < 4} onPress={async () => { await updateDriver(pinFor, { pin: newPin }); setPinFor(null); setNewPin(''); }} />
+      </HStack>
+    </Card>
+  ) : null;
+
+  if (!wide) {
+    return (
+      <Screen>
+        <Button title="Add a driver" icon="person-add-outline" variant="secondary" onPress={() => setAdding(true)} />
+        {form}
+        {pinCard}
+        <Card style={{ paddingVertical: 0 }}>
+          {data.drivers.map((d, i) => (
+            <Row key={d.id} label={d.name} sub={`${d.truck} · ${fmtPhone(d.phone)}`} icon="person-outline" right={d.active === false ? <Pill label="Off" /> : undefined} onPress={() => setPinFor(d.id)} last={i === data.drivers.length - 1} />
+          ))}
+        </Card>
+        <Muted>Tap a driver to set a new PIN.</Muted>
+      </Screen>
+    );
+  }
+
+  return (
+    <AdminPage title="Drivers" sub={`${data.drivers.length} drivers`} actions={<Button small title="Add driver" icon="person-add-outline" onPress={() => setAdding(true)} />}>
+      {session?.demo ? <Banner tone="neutral" icon="flask-outline" title="Demo company" body="Drivers here sign in with the demo buttons. Drivers you add get a real phone + PIN login." /> : null}
+      {form}
+      {pinCard}
+      <Table<Driver>
+        rows={data.drivers}
+        keyOf={(d) => d.id}
+        empty={<Empty icon="people-outline" title="No drivers yet" />}
+        columns={[
+          { key: 'name', title: 'Driver', flex: 1.4, render: (d) => <View><Body style={{ fontWeight: '700' }}>{d.name}</Body><Muted>{d.truck}</Muted></View> },
+          { key: 'phone', title: 'Sign-in phone', flex: 1, render: (d) => fmtPhone(d.phone) },
+          { key: 'now', title: 'Current / next load', flex: 1.8, render: (d) => { const l = current(d); return l ? <View><HStack gap={6}><Body style={{ fontWeight: '600' }}>#{l.loadNumber}</Body><StatusPill status={l.status} /></HStack><Muted>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Muted></View> : <Muted>Nothing assigned</Muted>; } },
+          { key: 'paper', title: 'Missing PODs', width: 120, align: 'right', render: (d) => { const n = missing(d); return n ? <Pill label={String(n)} tone="red" /> : <Muted>—</Muted>; } },
+          { key: 'active', title: 'Can sign in', width: 110, render: (d) => <Toggle value={d.active !== false} onChange={(v) => updateDriver(d.id, { active: v })} /> },
+          { key: 'pin', title: '', width: 110, align: 'right', render: (d) => <Button small variant="secondary" title="New PIN" onPress={() => setPinFor(d.id)} /> },
+        ]}
+      />
+      <SectionTitle title="Tip" />
+      <Muted>Assign drivers to loads from the load's page. They get a notification on their phone when the app is installed.</Muted>
+      <Button small variant="ghost" title="Go to loads" onPress={() => router.push('/schedule')} style={{ alignSelf: 'flex-start' }} />
+    </AdminPage>
+  );
+}

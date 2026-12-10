@@ -1,0 +1,117 @@
+import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { View } from 'react-native';
+import { AccessorialSummary, DocChecklist, Route, StatusPill } from '../../components/domain';
+import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
+import { buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
+import { capturePage } from '../../lib/capture';
+import { fmtDayTime, formatMoney } from '../../lib/format';
+import { useStore } from '../../store/AppStore';
+import { colors } from '../../theme';
+
+const STEPS = ['Booked', 'Picked up', 'Delivered', 'Invoiced'];
+const stepIndex = { booked: 0, in_transit: 1, delivered: 2, invoiced: 3, paid: 3 } as const;
+
+export default function LoadDetail() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { data, load: getLoad, readinessOf, updateLoad, addDocument } = useStore();
+  const [uploading, setUploading] = useState(false);
+  const load = getLoad(id);
+  if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
+
+  const broker = data.brokers.find((b) => b.id === load.brokerId);
+  const driver = data.drivers.find((d) => d.id === load.driverId);
+  const extras = data.accessorials.filter((a) => a.loadId === load.id);
+  const r = readinessOf(load);
+  const lines = buildInvoiceLines(load, data.accessorials);
+  const driverExtras = extras.filter((a) => a.status === 'approved').reduce((s, a) => s + driverAmount(a), 0);
+  const hasRateCon = data.documents.some((d) => d.loadId === load.id && d.type === 'rate_con');
+
+  async function uploadRateCon() {
+    const page = await capturePage('library');
+    if (!page) return;
+    setUploading(true);
+    await addDocument(load!.id, 'rate_con', [page]);
+    setUploading(false);
+  }
+
+  return (
+    <Screen>
+      <Stack.Screen options={{ title: `#${load.loadNumber}` }} />
+      <HStack style={{ justifyContent: 'space-between' }}>
+        <H2>{formatMoney(load.rate)}</H2>
+        <StatusPill status={load.status} />
+      </HStack>
+      <Progress steps={STEPS} current={stepIndex[load.status]} />
+
+      {load.status === 'delivered' ? (
+        r.ready ? (
+          <Banner tone="green" icon="checkmark-circle" title="Ready to invoice" body="Rate con, signed POD and extras are all in." action="Invoice" onAction={() => router.push(`/invoice/${load.id}`)} />
+        ) : (
+          <Banner tone="red" icon="alert-circle" title="Can't invoice yet" body={r.blockers.join(' · ')} />
+        )
+      ) : null}
+
+      <Card>
+        <Route load={load} />
+      </Card>
+
+      <Card style={{ paddingVertical: 0 }}>
+        <Row label="Broker" value={broker?.name} />
+        <Row label="Pickup number" value={load.pickupNumber || 'Missing'} />
+        {load.miles ? <Row label="Miles" value={`${load.miles} · ${formatMoney(load.rate / load.miles)}/mi`} /> : null}
+        {load.commodity ? <Row label="Freight" value={`${load.commodity}${load.weightLbs ? ` · ${load.weightLbs.toLocaleString()} lbs` : ''}`} /> : null}
+        {load.pickedUpAt ? <Row label="Picked up" value={fmtDayTime(load.pickedUpAt)} /> : null}
+        {load.deliveredAt ? <Row label="Delivered" value={fmtDayTime(load.deliveredAt)} last /> : null}
+      </Card>
+
+      <SectionTitle title="Driver" />
+      {driver ? (
+        <Card style={{ paddingVertical: 0 }}>
+          <Row label={driver.name} sub={`${driver.truck} · ${driver.phone}`} icon="person-outline" last />
+        </Card>
+      ) : (
+        <Card style={{ gap: 10 }}>
+          <Muted style={{ color: colors.red }}>No driver yet. Pick one and they'll see this load in their app.</Muted>
+          <Chips value="" onChange={(v) => v && updateLoad(load.id, { driverId: v })} options={data.drivers.map((d) => ({ value: d.id, label: d.name }))} />
+        </Card>
+      )}
+
+      <SectionTitle title="Paperwork" />
+      <Card style={{ paddingVertical: 2 }}>
+        <DocChecklist load={load} docs={data.documents} onOpen={(d) => router.push(`/doc/${d.id}`)} />
+      </Card>
+      {!hasRateCon ? <Button title="Attach rate confirmation" icon="attach" variant="secondary" onPress={uploadRateCon} loading={uploading} /> : null}
+
+      <SectionTitle title="Extra charges" />
+      {extras.length ? (
+        extras.map((a) => (
+          <Card key={a.id} onPress={() => router.push(`/extra/${a.id}`)}>
+            <AccessorialSummary a={a} />
+          </Card>
+        ))
+      ) : (
+        <Card><Muted>None reported. Drivers add detention, layover, extra stops, fuel and early or late pickups from their app.</Muted></Card>
+      )}
+
+      <SectionTitle title="Money" />
+      <Card style={{ gap: 6 }}>
+        <HStack style={{ justifyContent: 'space-between' }}>
+          <Body>Bill the customer</Body>
+          <Body style={{ fontWeight: '800' }}>{formatMoney(sumLines(lines))}</Body>
+        </HStack>
+        <Muted>Line haul {formatMoney(load.rate)}{lines.length > 1 ? ` + ${lines.length - 1} approved ${lines.length === 2 ? 'extra' : 'extras'}` : ''}</Muted>
+        <View style={{ height: 8 }} />
+        <HStack style={{ justifyContent: 'space-between' }}>
+          <Body>Pay the driver</Body>
+          <Body style={{ fontWeight: '800' }}>{formatMoney((load.driverPay ?? 0) + driverExtras)}</Body>
+        </HStack>
+        <Muted>{load.driverPay ? `Load pay ${formatMoney(load.driverPay)}` : 'No load pay set'}{driverExtras ? ` + extras ${formatMoney(driverExtras)}` : ''}</Muted>
+      </Card>
+
+      {load.status === 'delivered' || load.status === 'invoiced' || load.status === 'paid' ? (
+        <Button title={load.status === 'delivered' ? 'Build invoice packet' : 'View invoice packet'} icon="documents-outline" variant={r.ready ? 'primary' : 'secondary'} onPress={() => router.push(`/invoice/${load.id}`)} style={{ marginTop: 8 }} />
+      ) : null}
+    </Screen>
+  );
+}

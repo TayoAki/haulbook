@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "HaulBook",
+    "slug": "haulbook",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "HaulBook uses the camera to scan rate confirmations, bills of lading and proof of delivery.",
+        "NSPhotoLibraryUsageDescription": "HaulBook lets you attach paperwork photos from your library."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "asyncRoutes": false
+        }
+      ],
+      "expo-sharing",
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "react-native-document-scanner-plugin",
+        {
+          "cameraPermission": "HaulBook uses the camera to scan bills of lading, proof of delivery and receipts."
+        }
+      ]
+    ],
+    "scheme": "haulbook"
+  }
+}

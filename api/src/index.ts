@@ -1,0 +1,38 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { logger } from 'hono/logger';
+import { migrate } from './db';
+import { env } from './env';
+import { api } from './routes';
+import { ensureDemo } from './demo';
+import { getFile } from './storage';
+
+if (!env.databaseUrl || !env.jwtSecret) {
+  console.error('DATABASE_URL and JWT_SECRET must be set.');
+  process.exit(1);
+}
+
+await migrate();
+await ensureDemo();
+
+const app = new Hono();
+app.use('*', logger());
+// The mobile app sends no Origin; the web build of the app does.
+app.use('/v1/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
+app.route('/v1', api);
+
+// The web build of the app is served from storage under web/ (uploaded by scripts/upload-web.ts).
+// Unknown paths fall back to index.html so app routes like /home work on refresh.
+app.get('*', async (c) => {
+  const path = decodeURIComponent(new URL(c.req.url).pathname).replace(/^\/+/, '') || 'index.html';
+  if (path.includes('..')) return c.text('Not found', 404);
+  const isAsset = /\.[a-z0-9]+$/i.test(path);
+  const f = (await getFile(`web/${path}`)) ?? (isAsset ? null : await getFile('web/index.html'));
+  if (!f) return path === 'index.html' ? c.text('HaulBook API') : c.text('Not found', 404);
+  const type = path.endsWith('.js') ? 'application/javascript' : path.endsWith('.css') ? 'text/css' : path.endsWith('.ttf') ? 'font/ttf' : path.endsWith('.ico') ? 'image/x-icon' : path.endsWith('.json') ? 'application/json' : isAsset ? f.contentType : 'text/html; charset=utf-8';
+  const cache = path.startsWith('_expo/') || path.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+  return new Response(f.data, { headers: { 'content-type': type, 'cache-control': cache } });
+});
+
+const server = Bun.serve({ port: env.port, fetch: app.fetch, maxRequestBodySize: 80 * 1024 * 1024 });
+console.log(`HaulBook API on :${server.port}`);

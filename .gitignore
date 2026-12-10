@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-artifact/
+.expo/
+web-build/
+.env
+.env.*
+*.log
+.DS_Store
+ios/
+android/

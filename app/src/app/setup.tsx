@@ -1,0 +1,66 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { Text, View } from 'react-native';
+import { auth } from '../api/http';
+import { Banner, Body, Button, Card, Field, Muted, Screen, SectionTitle, Toggle } from '../components/ui';
+import { useStore } from '../store/AppStore';
+import { colors } from '../theme';
+
+/** First-run: create the carrier and the first office login. Needs the server's SETUP_KEY. */
+export default function Setup() {
+  const { signInLive } = useStore();
+  const [f, setF] = useState({ setupKey: '', companyName: '', mcNumber: '', name: '', email: '', password: '' });
+  const [sample, setSample] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [drivers, setDrivers] = useState<{ name: string; phone: string; pin: string }[] | null>(null);
+  const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
+
+  async function submit() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await auth.setup({ ...f, sampleData: sample });
+      await signInLive(r);
+      if (r.sample?.drivers?.length) setDrivers(r.sample.drivers);
+      else router.replace('/home');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Setup failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (drivers) {
+    return (
+      <Screen footer={<Button title="Go to the office" onPress={() => router.replace('/home')} />}>
+        <Banner tone="green" icon="checkmark-circle" title="Company created" body="Sample driver logins for trying the driver app. Write these down; the PIN isn't shown again." />
+        {drivers.map((d) => (
+          <Card key={d.phone}>
+            <Body style={{ fontWeight: '700' }}>{d.name}</Body>
+            <Muted>Phone {d.phone} · PIN {d.pin}</Muted>
+          </Card>
+        ))}
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen footer={<Button title="Create company" loading={busy} onPress={submit} disabled={!f.setupKey || !f.companyName || !f.email || f.password.length < 8} />}>
+      <Muted>You'll get the setup key from whoever runs your HaulBook server (it's the SETUP_KEY variable on Railway).</Muted>
+      <Field label="Setup key" value={f.setupKey} onChangeText={set('setupKey')} autoCapitalize="none" secureTextEntry />
+      <SectionTitle title="Company" />
+      <Field label="Company name" value={f.companyName} onChangeText={set('companyName')} placeholder="Reed Transport LLC" />
+      <Field label="MC number" value={f.mcNumber} onChangeText={set('mcNumber')} placeholder="MC 1048837" />
+      <SectionTitle title="Your office login" />
+      <Field label="Your name" value={f.name} onChangeText={set('name')} />
+      <Field label="Email" value={f.email} onChangeText={set('email')} autoCapitalize="none" keyboardType="email-address" />
+      <Field label="Password" value={f.password} onChangeText={set('password')} secureTextEntry hint="At least 8 characters" />
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
+        <Body>Add sample loads and drivers</Body>
+        <Toggle value={sample} onChange={setSample} />
+      </View>
+      {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
+    </Screen>
+  );
+}

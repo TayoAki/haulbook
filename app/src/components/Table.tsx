@@ -1,0 +1,62 @@
+import type { ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { colors, radius } from '../theme';
+
+export interface Column<T> {
+  key: string;
+  title: string;
+  width?: number; // fixed px; otherwise flex
+  flex?: number;
+  align?: 'left' | 'right';
+  render: (row: T) => ReactNode;
+}
+
+/** Simple admin table: header row, hover/press rows, horizontal scroll when the window is narrow. */
+export function Table<T>({ columns, rows, keyOf, onPress, empty }: { columns: Column<T>[]; rows: T[]; keyOf: (r: T) => string; onPress?: (r: T) => void; empty?: ReactNode }) {
+  const minWidth = columns.reduce((s, c) => s + (c.width ?? 140 * (c.flex ?? 1)), 0);
+  const cell = (c: Column<T>) => [st.cell, c.width ? { width: c.width } : { flex: c.flex ?? 1 }, c.align === 'right' && { alignItems: 'flex-end' as const }];
+  return (
+    <View style={st.wrap}>
+      <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }}>
+        <View style={{ flex: 1, minWidth }}>
+          <View style={[st.row, st.head]}>
+            {columns.map((c) => (
+              <View key={c.key} style={cell(c)}>
+                <Text style={st.headText}>{c.title}</Text>
+              </View>
+            ))}
+          </View>
+          {rows.length
+            ? rows.map((r, i) => (
+                <Pressable
+                  key={keyOf(r)}
+                  disabled={!onPress}
+                  onPress={() => onPress?.(r)}
+                  style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [st.row, i < rows.length - 1 && st.line, (hovered || pressed) && onPress && { backgroundColor: '#FAF8F4' }]}
+                >
+                  {columns.map((c) => (
+                    <View key={c.key} style={cell(c)}>
+                      {(() => {
+                        const v = c.render(r);
+                        return typeof v === 'string' || typeof v === 'number' ? <Text style={[st.text, c.align === 'right' && { textAlign: 'right' }]} numberOfLines={1}>{v}</Text> : v;
+                      })()}
+                    </View>
+                  ))}
+                </Pressable>
+              ))
+            : empty}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  wrap: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 8 },
+  head: { minHeight: 40, backgroundColor: colors.surfaceAlt },
+  line: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  cell: { paddingHorizontal: 8, paddingVertical: 8, justifyContent: 'center' },
+  headText: { fontSize: 12, fontWeight: '700', color: colors.ink3 },
+  text: { fontSize: 14, color: colors.ink, fontVariant: ['tabular-nums'] },
+});

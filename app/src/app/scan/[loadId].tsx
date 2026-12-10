@@ -1,0 +1,261 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Button, Icon, PaperThumb } from '../../components/ui';
+import { DOC_LABELS } from '../../lib/billing';
+import { capture, quickRefs, readText, sampleText, scanCapabilities, scanWithNativeScanner, textMentions } from '../../lib/scanner';
+import { samplePage } from '../../lib/capture';
+import { useStore } from '../../store/AppStore';
+import { colors, radius } from '../../theme';
+import type { DocPage, DocType, LoadDocument } from '../../types';
+
+const TYPES: DocType[] = ['pod', 'bol', 'lumper', 'scale', 'other'];
+
+/**
+ * Driver scans paperwork.
+ *  - Installed app: the phone's own document scanner (edge detection, straightening, multi-page),
+ *    then on-device OCR reads the text so we can confirm the load before sending.
+ *  - Expo Go / browser: camera or photo library, no OCR.
+ * loadId "any" = scan without picking a load: the server matches it from the text, or the office files it.
+ */
+export default function Scan() {
+  const { loadId, type: initial } = useLocalSearchParams<{ loadId: string; type?: DocType }>();
+  const { load: getLoad, addDocument, uploadScan } = useStore();
+  const { width, height } = useWindowDimensions();
+  const anyLoad = loadId === 'any';
+  const load = anyLoad ? undefined : getLoad(loadId);
+  const caps = scanCapabilities();
+  const [type, setType] = useState<DocType>(initial ?? 'pod');
+  const [pages, setPages] = useState<DocPage[]>([]);
+  const [text, setText] = useState('');
+  const [reading, setReading] = useState(false);
+  const [focus, setFocus] = useState<number | null>(null);
+  const [phase, setPhase] = useState<'capture' | 'sending' | 'sent'>('capture');
+  const [result, setResult] = useState<LoadDocument | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Read the text whenever the pages change (on the phone, a second or two per page).
+  useEffect(() => {
+    if (!pages.length) return setText('');
+    if (pages.every((p) => p.uri.startsWith('sample:'))) {
+      setText(sampleText(type === 'lumper' ? 'receipt' : 'pod', load ?? undefined));
+      return;
+    }
+    let cancelled = false;
+    setReading(true);
+    readText(pages).then((t) => {
+      if (!cancelled) {
+        setText(t);
+        setReading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pages]);
+
+  // Open the native scanner straight away when it exists: one tap from "Scan the POD" to the camera.
+  useEffect(() => {
+    if (caps.nativeScanner) startNativeScan();
+  }, []);
+
+  async function startNativeScan() {
+    const scanned = await scanWithNativeScanner();
+    if (scanned === null) return; // not available: stay on the fallback screen
+    if (scanned.length) setPages((p) => [...p, ...scanned]);
+  }
+
+  async function shoot(source: 'camera' | 'library' | 'sample', replaceAt?: number) {
+    const p = source === 'sample' ? samplePage(type === 'lumper' ? 'receipt' : 'pod') : await capture(source);
+    if (!p) return;
+    setPages((prev) => {
+      if (replaceAt == null) return [...prev, p];
+      const n = [...prev];
+      n[replaceAt] = p;
+      return n;
+    });
+    setFocus(null);
+  }
+
+  async function send() {
+    setPhase('sending');
+    setErr(null);
+    try {
+      const doc = anyLoad ? await uploadScan(type, pages, text) : await addDocument(loadId, type, pages, text);
+      setResult(doc);
+      setPhase('sent');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Upload failed. Try again when you have signal.');
+      setPhase('capture');
+    }
+  }
+
+  if (phase === 'sent') {
+    const matched = result?.loadId ? getLoad(result.loadId) : undefined;
+    return (
+      <SafeAreaView style={[st.dark, { alignItems: 'center', justifyContent: 'center', padding: 24 }]}>
+        <View style={st.okCircle}><Icon name="checkmark" size={40} color="#fff" /></View>
+        <Text style={st.bigWhite}>{DOC_LABELS[type]} sent</Text>
+        <Text style={st.dim}>
+          {pages.length} {pages.length === 1 ? 'page' : 'pages'}
+          {matched ? ` filed on load #${matched.loadNumber}${anyLoad ? ' (matched from the text on the page)' : ''}.` : ' sent to the office. They will file it on the right load.'}
+        </Text>
+        <Text style={[st.dim, { marginTop: 8 }]}>The office reviews it and lets you know if a page needs a rescan.</Text>
+        <View style={{ width: '100%', gap: 10, marginTop: 32 }}>
+          <Button title="Done" onPress={() => router.back()} />
+          {matched ? <Button title="Report an extra charge" variant="secondary" onPress={() => router.replace(`/report/${matched.id}`)} /> : null}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const big = focus != null ? pages[focus] : pages[pages.length - 1];
+  const previewW = Math.max(150, Math.min(width - 64, 340, (height - (text || reading ? 470 : 380)) / 1.29));
+  const refs = quickRefs(text);
+  const mentions = load && text ? textMentions(text, load) : undefined;
+
+  return (
+    <SafeAreaView style={st.dark}>
+      <View style={st.top}>
+        <Pressable onPress={() => router.back()} hitSlop={10} style={st.round}><Icon name="close" color="#fff" /></Pressable>
+        <Text style={st.title}>{anyLoad ? 'Scan paperwork' : `#${load?.loadNumber ?? ''}`}</Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={st.types}>
+        {TYPES.map((t) => (
+          <Pressable key={t} onPress={() => setType(t)} style={[st.type, type === t && st.typeOn]}>
+            <Text style={[st.typeText, type === t && { color: colors.ink }]}>{DOC_LABELS[t]}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      <View style={st.stage}>
+        {big ? (
+          <>
+            <PaperThumb page={big} width={previewW} />
+            {focus != null ? (
+              <View style={st.reviewBar}>
+                <Pressable onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera', focus))} style={st.reviewBtn}><Icon name="refresh" color="#fff" size={18} /><Text style={st.reviewText}>Retake</Text></Pressable>
+                <Pressable onPress={() => { setPages((p) => p.filter((_, i) => i !== focus)); setFocus(null); }} style={st.reviewBtn}><Icon name="trash-outline" color="#fff" size={18} /><Text style={st.reviewText}>Remove</Text></Pressable>
+                <Pressable onPress={() => setFocus(null)} style={st.reviewBtn}><Icon name="checkmark" color="#fff" size={18} /><Text style={st.reviewText}>Keep</Text></Pressable>
+              </View>
+            ) : null}
+          </>
+        ) : (
+          <View style={[st.frame, { width: previewW, height: previewW * 1.29 }]}>
+            {[st.cTL, st.cTR, st.cBL, st.cBR].map((c, i) => <View key={i} style={[st.corner, c]} />)}
+            <Icon name="document-text-outline" size={40} color="rgba(255,255,255,0.5)" />
+            <Text style={[st.dim, { marginTop: 12 }]}>
+              {caps.nativeScanner ? 'Tap the shutter to open the scanner. It finds the page edges for you.' : `Lay the ${type === 'pod' ? 'signed POD' : DOC_LABELS[type].toLowerCase()} flat on a dark surface and fill the frame.`}
+            </Text>
+            {type === 'pod' ? <Text style={[st.dim, { marginTop: 6, fontWeight: '700' }]}>Make sure the receiver's signature shows.</Text> : null}
+          </View>
+        )}
+      </View>
+
+      {/* What the phone read off the page */}
+      {pages.length ? (
+        <View style={st.ocr}>
+          {reading ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ActivityIndicator color="#fff" size="small" />
+              <Text style={st.ocrText}>Reading the page…</Text>
+            </View>
+          ) : text ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {mentions !== undefined ? (
+                <View style={[st.tag, { backgroundColor: mentions ? colors.green : colors.amber }]}>
+                  <Icon name={mentions ? 'checkmark' : 'alert'} size={12} color="#fff" />
+                  <Text style={st.tagText}>{mentions ? 'Matches this load' : "Load number not found on page"}</Text>
+                </View>
+              ) : null}
+              {refs.bol ? <View style={st.tag}><Text style={st.tagText}>BOL {refs.bol}</Text></View> : null}
+              {refs.pickup ? <View style={st.tag}><Text style={st.tagText}>PU {refs.pickup}</Text></View> : null}
+              {refs.pro ? <View style={st.tag}><Text style={st.tagText}>PRO {refs.pro}</Text></View> : null}
+              {type === 'pod' ? (
+                <View style={st.tag}><Text style={st.tagText}>{refs.signed ? 'Signature line found' : 'No signature line found'}</Text></View>
+              ) : null}
+            </View>
+          ) : (
+            <Text style={st.ocrText}>{caps.onDeviceOcr ? 'No text found. Check the page is in focus.' : 'Text reading runs in the installed app.'}</Text>
+          )}
+        </View>
+      ) : null}
+      {err ? <Text style={[st.dim, { color: '#FF9C8F', paddingHorizontal: 20 }]}>{err}</Text> : null}
+
+      <View style={st.bottom}>
+        <View style={{ width: 84 }}>
+          {pages.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 6 }}>
+              {pages.map((p, i) => (
+                <Pressable key={i} onPress={() => setFocus(i)} style={[focus === i && { borderColor: colors.accent, borderWidth: 2, borderRadius: 4 }]}>
+                  <PaperThumb page={p} width={36} />
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : (
+            <Pressable onPress={() => shoot('library')} style={st.side}>
+              <Icon name="images-outline" color="#fff" />
+              <Text style={st.sideText}>Photos</Text>
+            </Pressable>
+          )}
+        </View>
+
+        <Pressable onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera'))} onLongPress={() => shoot('sample')} style={st.shutter} accessibilityLabel="Scan a page">
+          <View style={st.shutterIn} />
+        </Pressable>
+
+        <View style={{ width: 84, alignItems: 'flex-end' }}>
+          {pages.length ? (
+            <Pressable onPress={send} disabled={phase === 'sending' || reading} style={[st.send, reading && { opacity: 0.6 }]}>
+              {phase === 'sending' ? <ActivityIndicator color={colors.ink} /> : <Text style={st.sendText}>Send {pages.length}</Text>}
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+      <Pressable onPress={() => shoot('sample')} hitSlop={6}>
+        <Text style={[st.dim, { textAlign: 'center', paddingBottom: 8 }]}>
+          {pages.length ? 'Add more pages, or tap a page to retake it' : 'No camera? Tap here to use a sample page'}
+        </Text>
+      </Pressable>
+    </SafeAreaView>
+  );
+}
+
+const C = 26;
+const st = StyleSheet.create({
+  dark: { flex: 1, backgroundColor: '#0D0F12' },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 },
+  round: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
+  title: { color: '#fff', fontWeight: '700', fontSize: 16 },
+  types: { gap: 8, paddingHorizontal: 16, paddingVertical: 14 },
+  type: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.1)' },
+  typeOn: { backgroundColor: '#fff' },
+  typeText: { color: 'rgba(255,255,255,0.8)', fontWeight: '700', fontSize: 14 },
+  stage: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
+  frame: { alignItems: 'center', justifyContent: 'center', padding: 24 },
+  corner: { position: 'absolute', width: C, height: C, borderColor: colors.accent },
+  cTL: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 6 },
+  cTR: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 6 },
+  cBL: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 6 },
+  cBR: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 6 },
+  reviewBar: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  reviewBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.14)', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999 },
+  reviewText: { color: '#fff', fontWeight: '700' },
+  ocr: { marginHorizontal: 16, padding: 10, borderRadius: radius.md, backgroundColor: 'rgba(255,255,255,0.08)' },
+  ocrText: { color: 'rgba(255,255,255,0.75)', fontSize: 13 },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.16)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
+  tagText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  bottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14 },
+  side: { alignItems: 'center', gap: 4 },
+  sideText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  shutter: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  shutterIn: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#fff' },
+  send: { backgroundColor: '#fff', borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 10, minWidth: 80, alignItems: 'center' },
+  sendText: { color: colors.ink, fontWeight: '800', fontSize: 15 },
+  dim: { color: 'rgba(255,255,255,0.65)', fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  bigWhite: { color: '#fff', fontSize: 26, fontWeight: '800', marginTop: 18, marginBottom: 8 },
+  okCircle: { width: 80, height: 80, borderRadius: 40, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' },
+});

@@ -1,0 +1,101 @@
+// Same rules as the app's src/lib/billing.ts. Keep the two in step.
+export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late';
+export type RateUnit = 'hour' | 'day' | 'flat';
+
+export interface AccessorialRule {
+  type: AccessorialType;
+  label: string;
+  unit: RateUnit;
+  customerRate: number;
+  driverRate: number;
+  freeHours?: number;
+  billCustomer: boolean;
+  payDriver: boolean;
+}
+
+export const ACCESSORIAL_LABELS: Record<AccessorialType, string> = {
+  detention: 'Detention',
+  layover: 'Layover',
+  extra_stop: 'Extra stop',
+  fuel: 'Fuel',
+  early_late: 'Early / late pickup',
+};
+
+export const DOC_LABELS: Record<string, string> = {
+  rate_con: 'Rate confirmation',
+  pod: 'Proof of delivery',
+  bol: 'Bill of lading',
+  lumper: 'Lumper receipt',
+  scale: 'Scale ticket',
+  other: 'Other',
+};
+
+export const REQUIRED_DOCS = ['rate_con', 'pod'];
+
+export const defaultSettings = () => ({
+  factorName: 'RTS Pro',
+  factorMethod: 'email' as 'email' | 'ftp',
+  factorEmail: '',
+  officeEmails: [] as string[],
+  requireApproval: true,
+  rules: {
+    detention: { type: 'detention', label: 'Detention', unit: 'hour', customerRate: 50, driverRate: 25, freeHours: 2, billCustomer: true, payDriver: true },
+    layover: { type: 'layover', label: 'Layover', unit: 'day', customerRate: 250, driverRate: 150, billCustomer: true, payDriver: true },
+    extra_stop: { type: 'extra_stop', label: 'Extra stop', unit: 'flat', customerRate: 75, driverRate: 50, billCustomer: true, payDriver: true },
+    fuel: { type: 'fuel', label: 'Fuel', unit: 'flat', customerRate: 0, driverRate: 0, billCustomer: true, payDriver: true },
+    early_late: { type: 'early_late', label: 'Early / late pickup', unit: 'flat', customerRate: 100, driverRate: 0, billCustomer: true, payDriver: false },
+  } as Record<AccessorialType, AccessorialRule>,
+});
+
+export function billableDetentionHours(arrivedAt?: string, departedAt?: string, freeHours = 2) {
+  if (!arrivedAt || !departedAt) return 0;
+  const hrs = (new Date(departedAt).getTime() - new Date(arrivedAt).getTime()) / 36e5;
+  return Math.ceil(Math.max(0, hrs - freeHours) * 4) / 4;
+}
+
+export function priceFromRule(r: { type: AccessorialType; arrivedAt?: string; departedAt?: string; days?: number; amountPaid?: number }, rule: AccessorialRule) {
+  let quantity = 1;
+  let customerRate = rule.customerRate;
+  let driverRate = rule.driverRate;
+  if (r.type === 'detention') quantity = billableDetentionHours(r.arrivedAt, r.departedAt, rule.freeHours ?? 2);
+  else if (r.type === 'layover') quantity = r.days ?? 1;
+  else if (r.type === 'fuel') customerRate = driverRate = r.amountPaid ?? 0;
+  return { unit: rule.unit, quantity, customerRate, driverRate, billCustomer: rule.billCustomer, payDriver: rule.payDriver };
+}
+
+const money = (n: number) => `$${n.toFixed(2)}`;
+const shortCity = (c: string) => c.split(',').slice(0, 2).join(',').trim();
+
+export interface Line { label: string; detail?: string; amount: number; kind: 'linehaul' | 'accessorial' }
+
+export function buildInvoiceLines(load: any, accessorials: any[]): Line[] {
+  const lines: Line[] = [{ kind: 'linehaul', label: 'Line haul', detail: `${shortCity(load.pickupCity)} → ${shortCity(load.deliveryCity)}`, amount: load.rate }];
+  for (const a of accessorials) {
+    if (a.loadId !== load.id || a.status !== 'approved' || !a.billCustomer) continue;
+    const amt = Math.round(a.quantity * a.customerRate * 100) / 100;
+    if (amt <= 0) continue;
+    const label = ACCESSORIAL_LABELS[a.type as AccessorialType];
+    const detail = a.unit === 'flat' ? a.stopCity ? `Stop in ${a.stopCity}` : undefined : `${a.quantity} ${a.unit === 'hour' ? 'hr' : a.quantity === 1 ? 'day' : 'days'} × ${money(a.customerRate)}`;
+    lines.push({ kind: 'accessorial', label, detail, amount: amt });
+  }
+  return lines;
+}
+
+export const sumLines = (lines: Line[]) => Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+
+export function blockers(load: any, docs: any[], accessorials: any[]) {
+  const mine = docs.filter((d) => d.loadId === load.id);
+  const have = new Set(mine.map((d) => d.type));
+  const pod = mine.find((d) => d.type === 'pod');
+  const out: string[] = [];
+  if (load.status !== 'delivered') out.push('Not delivered');
+  for (const t of REQUIRED_DOCS) if (!have.has(t)) out.push(`No ${DOC_LABELS[t].toLowerCase()}`);
+  if (pod?.check && !pod.check.signed) out.push('POD not signed');
+  if (pod?.check && !pod.check.legible) out.push('POD hard to read');
+  if (pod?.reviewStatus === 'rescan') out.push('POD rescan requested');
+  if (pod?.reviewStatus === 'rejected') out.push('POD rejected');
+  if (!load.pickupNumber) out.push('No pickup number');
+  const pending = accessorials.filter((a) => a.loadId === load.id && a.status === 'pending').length;
+  if (pending) out.push(`${pending} extra charges to review`);
+  return out;
+}
