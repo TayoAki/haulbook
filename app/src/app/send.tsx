@@ -74,7 +74,7 @@ export default function SendPackets() {
         return (
           <Card key={l.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             {s.requireApproval ? (
-              <Checkbox checked={on} onPress={() => setReviewed((p) => { const n = new Set(p); on ? n.delete(l.id) : n.add(l.id); return n; })} />
+              <Checkbox label={`Reviewed #${l.loadNumber}`} checked={on} onPress={() => setReviewed((p) => { const n = new Set(p); on ? n.delete(l.id) : n.add(l.id); return n; })} />
             ) : null}
             <View style={{ flex: 1 }} >
               <HStack style={{ justifyContent: 'space-between' }}>

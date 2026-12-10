@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { ACCESSORIAL_ICONS } from '../../components/domain';
 import { Body, Button, Card, Empty, Field, H2, HStack, Icon, Muted, PaperThumb, Row, Screen, SectionTitle, Toggle } from '../../components/ui';
@@ -19,6 +19,15 @@ export default function ReviewExtra() {
   const [bill, setBill] = useState(a?.billCustomer ?? true);
   const [pay, setPay] = useState(a?.payDriver ?? true);
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
+  // Opened from a link, the data can arrive after the first render: fill the form once it does.
+  useEffect(() => {
+    if (!a) return;
+    setQty(String(a.quantity));
+    setCRate(String(a.customerRate));
+    setDRate(String(a.driverRate));
+    setBill(a.billCustomer);
+    setPay(a.payDriver);
+  }, [a?.id]);
   if (!a) return <Screen><Empty icon="alert-circle-outline" title="Not found" /></Screen>;
 
   const load = data.loads.find((l) => l.id === a.loadId);

@@ -289,9 +289,9 @@ export function Chips<T extends string>({
   );
 }
 
-export function Checkbox({ checked, onPress }: { checked: boolean; onPress?: () => void }) {
+export function Checkbox({ checked, onPress, label }: { checked: boolean; onPress?: () => void; label?: string }) {
   return (
-    <Pressable onPress={onPress} hitSlop={10} style={[s.check, checked && s.checkOn]}>
+    <Pressable onPress={onPress} hitSlop={10} style={[s.check, checked && s.checkOn]} accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel={label}>
       {checked ? <Icon name="checkmark" size={16} color="#fff" /> : null}
     </Pressable>
   );
