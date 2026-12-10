@@ -7,7 +7,9 @@ import { colors } from '../../theme';
 const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
 
 export default function DriverTabs() {
-  const { session, data, readinessOf } = useStore();
+  const { ready, session, data, readinessOf } = useStore();
+  // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
+  if (!ready) return null;
   if (session?.role !== 'driver') return <Redirect href="/" />;
   const needsPaper = data.loads.filter(
     (l) => l.driverId === session.driverId && l.status === 'delivered' && readinessOf(l).missingDocs.includes('pod'),

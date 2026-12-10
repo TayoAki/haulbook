@@ -14,8 +14,10 @@ const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={i
  * a sidebar with every section, including Drivers and Brokers.
  */
 export default function OfficeLayout() {
-  const { session, data, readinessOf } = useStore();
+  const { ready, session, data, readinessOf } = useStore();
   const { width } = useWindowDimensions();
+  // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
+  if (!ready) return null;
   if (session?.role !== 'office') return <Redirect href="/" />;
   const wide = width >= WIDE;
 
