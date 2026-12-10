@@ -9,8 +9,15 @@ const UNIT = { hour: 'per hour', day: 'per day', flat: 'flat' } as const;
 
 /** Default prices applied when a driver reports an extra. The office can still change each one. */
 export default function Rates() {
-  const { data, updateSettings } = useStore();
-  const [rules, setRules] = useState(data.settings.rules);
+  const { data } = useStore();
+  // Opened from a link, settings arrive after the first render.
+  if (!data.settings) return null;
+  return <RatesForm initial={data.settings.rules} />;
+}
+
+function RatesForm({ initial }: { initial: Record<AccessorialType, AccessorialRule> }) {
+  const { updateSettings } = useStore();
+  const [rules, setRules] = useState(initial);
   const [saving, setSaving] = useState(false);
   const set = (t: AccessorialType, patch: Partial<AccessorialRule>) => setRules((r) => ({ ...r, [t]: { ...r[t], ...patch } }));
   const n = (s: string) => Number(s.replace(/[^0-9.]/g, '')) || 0;

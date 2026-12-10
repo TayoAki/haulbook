@@ -34,6 +34,7 @@ export default function ReportExtra() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
 
+  if (!data.settings) return null; // opened from a link: wait for the first load
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
   const free = data.settings.rules.detention.freeHours ?? 2;

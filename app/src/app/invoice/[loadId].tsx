@@ -17,6 +17,7 @@ export default function InvoicePacket() {
   const [previewing, setPreviewing] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   const load = getLoad(loadId);
+  if (!data.settings) return null; // opened from a link: wait for the first load
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
   const existing = data.invoices.find((i) => i.loadId === load.id && i.status !== 'draft');

@@ -16,12 +16,13 @@ export default function SendPackets() {
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<{ count: number; total: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
+  if (!s) return null; // opened from a link: wait for the first load
   const totals = loads.map((l) => sumLines(buildInvoiceLines(l, data.accessorials)));
   const total = totals.reduce((a, b) => a + b, 0);
   const allReviewed = !s.requireApproval || loads.every((l) => reviewed.has(l.id));
 
-  const [err, setErr] = useState<string | null>(null);
   async function send() {
     setSending(true);
     setErr(null);

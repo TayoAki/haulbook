@@ -28,6 +28,7 @@ export default function ReviewExtra() {
     setBill(a.billCustomer);
     setPay(a.payDriver);
   }, [a?.id]);
+  if (!data.settings) return null; // opened from a link: wait for the first load
   if (!a) return <Screen><Empty icon="alert-circle-outline" title="Not found" /></Screen>;
 
   const load = data.loads.find((l) => l.id === a.loadId);
