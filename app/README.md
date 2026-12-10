@@ -94,3 +94,8 @@ the app comes back to the foreground, so the office sees new scans without reloa
 
 Open decisions are listed in the review doc: who pays for each extra, how driver pay is set,
 RTS Pro submission method, QuickBooks Online or Desktop, and whether the scanner cleanup runs on the phone or the server.
+
+## Hosting the web app (Railway service `haulbook-web`)
+
+Root directory `/app`, build `npm run build:web`, start `node web/server.mjs`, variable
+`EXPO_PUBLIC_API_URL=https://haulbook-api-production.up.railway.app`. Pushes that change `app/` redeploy it.
