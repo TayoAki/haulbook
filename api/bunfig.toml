@@ -1,0 +1,3 @@
+[test]
+# Closes the API's shared Postgres pool once, after every test file has run.
+preload = ["./test/setup.ts"]

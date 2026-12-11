@@ -9,3 +9,4 @@ web-build/
 .DS_Store
 ios/
 android/
+node_modules/
