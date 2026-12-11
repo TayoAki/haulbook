@@ -29,6 +29,8 @@ import { fmcsaConfigured } from './fmcsa';
 import { BoardError, LOAD_SOURCES, SOURCE_ERROR, checkPosting, cleanBoards, linkPosting, registerBoardRoutes } from './boards';
 import * as collections from './collections';
 import { brokerAuthority } from './brokerAuthority';
+import { registerTelematics, registerTelematicsPublic, telematicsErrorStatus } from './telematics-routes';
+import { eldSettings, sync as telematicsSync, telematicsStatus } from './telematics';
 
 export const api = new Hono<Env>();
 
@@ -50,6 +52,8 @@ api.onError((err, c) => {
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   const ms = mileageErrorStatus(err);
   if (ms) return c.json(bad((err as Error).message), ms);
+  const ts = telematicsErrorStatus(err);
+  if (ts) return c.json(bad((err as Error).message), ts);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -148,7 +152,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -259,6 +263,7 @@ api.get('/files/:key{.+}', async (c) => {
 
 // QuickBooks: OAuth callback, reconnect and disconnect pages, webhooks (api/src/qbo-sync.ts).
 qboSync.registerPublic(api);
+registerTelematicsPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -279,6 +284,7 @@ api.post('/cron/:job', async (c) => {
       else if (c.req.param('job') === 'reminders') out[cid] = await collections.remindersJob(cid);
       // One FMCSA job: with plan 15's FMCSA set up, "fmcsa" runs the same recheck as "brokers" (shared cache, both views updated).
       else if (c.req.param('job') === 'fmcsa') out[cid] = fmcsaConfigured() ? await brokersJob(cid) : await collections.authorityJob(cid);
+      else if (c.req.param('job') === 'telematics') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eld')) ? 'not on plan' : await telematicsSync(cid);
     } catch (e) {
       out[cid] = String(e);
     }
@@ -1134,7 +1140,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
-  Object.assign(next, mileageSettings(b));
+  Object.assign(next, mileageSettings(b), eldSettings(b));
   if ('loadBoards' in b) {
     try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
   }
@@ -1361,5 +1367,6 @@ async function sendEod(companyId: string) {
 emailIn.officeRoutes(app, demoRateCon);
 registerMileage(app);
 collections.routes(app);
+registerTelematics(app);
 
 api.route('/', app);

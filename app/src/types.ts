@@ -496,8 +496,14 @@ export interface Settings {
   /** Driver settlements: weekly statements (on unless turned off). */
   settlements?: SettlementSettings;
   brokerChecks?: BrokerChecksSettings;
+  /** ELD: draft detention from truck arrival and departure (still needs approval). */
+  autoDetentionFromEld?: boolean;
+  /** ELD: how close to a stop counts as "at the stop", in miles. */
+  eldRadiusMi?: number;
   integrations: {
     mileage?: { provider: 'here' | 'fake' | 'off'; configured: boolean };
+    /** ELD connections (plan 13): which are connected for this company, which this server can connect. */
+    eld?: { connected: EldProvider[]; available: EldProvider[] };
     quickbooks: boolean;
     quickbooksAvailable?: boolean;
     quickbooksStatus?: 'connected' | 'needs_reconnect' | 'disconnected' | null;
@@ -665,3 +671,56 @@ export interface CollectionsLogItem {
 }
 
 export interface BrokerStatement { id: string; url: string; total: number; invoiceCount: number; asOf: string; to: string }
+
+// ---------------------------------------------------------------- ELD / telematics (plan 13)
+
+export type EldProvider = 'samsara' | 'motive' | 'geotab';
+
+export interface EldOverview {
+  settings: { autoDetentionFromEld: boolean; eldRadiusMi: number };
+  providers: {
+    provider: EldProvider;
+    label: string;
+    kind: 'oauth' | 'credentials';
+    /** The server has this provider's keys. */
+    available: boolean;
+    connected: boolean;
+    status: 'connected' | 'broken' | 'off';
+    lastSyncAt: string | null;
+    lastError: string | null;
+    database?: string;
+    userName?: string;
+  }[];
+  vehicles: { provider: EldProvider; externalId: string; name: string; vin?: string; truckId: string | null; suggestedTruckId: string | null; suggestedBy: 'vin' | 'unit' | null }[];
+  drivers: { provider: EldProvider; externalId: string; name: string; driverId: string | null; suggestedDriverId: string | null }[];
+  unmatchedVehicles: number;
+}
+
+export interface EldPosition {
+  at: string;
+  ageMin: number;
+  stale: boolean;
+  lat: number;
+  lng: number;
+  near: string | null;
+  nextStop: { index: number; city: string; kind: 'pickup' | 'stop' | 'delivery'; atStop: boolean } | null;
+  milesToNext: number | null;
+}
+
+export interface EldLoadView {
+  connected: boolean;
+  truck: { id: string; unit: string; linked: boolean } | null;
+  position: EldPosition | null;
+  stops: {
+    index: number;
+    city: string;
+    kind: 'pickup' | 'stop' | 'delivery';
+    placed: boolean;
+    eld: { arrivedAt: string | null; departedAt: string | null };
+    driver: { arrivedAt: string | null; departedAt: string | null; accessorialId: string; status: string } | null;
+    eldExtra: { accessorialId: string; status: string; quantity: number } | null;
+  }[];
+  note: string | null;
+}
+
+export interface EldHours { driverId: string; driveMin: number | null; shiftMin: number | null; cycleMin: number | null; asOf: string; provider: EldProvider }

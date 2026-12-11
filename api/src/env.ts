@@ -122,6 +122,34 @@ export const env = {
   privacyPolicyUrl: e('PRIVACY_POLICY_URL'),
   /** Network days-to-pay across fleets that opted in (plan 09). Off until enough fleets share. */
   networkDaysToPay: e('NETWORK_DTP') === 'true',
+
+  /** Seals integration tokens and passwords at rest (AES-256-GCM). Required for ELD connections. */
+  integrationsKey: e('INTEGRATIONS_KEY'),
+
+  // ELD / telematics (plan 13). Providers are off unless listed here and their keys are set.
+  telematics: {
+    /** Comma list: samsara, motive, geotab. */
+    providers: e('TELEMATICS_PROVIDERS').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+    samsara: {
+      clientId: e('SAMSARA_CLIENT_ID'),
+      clientSecret: e('SAMSARA_CLIENT_SECRET'),
+      /** API and OAuth host. Tests point it at a fake Samsara. */
+      apiBase: e('SAMSARA_API_BASE', 'https://api.samsara.com').replace(/\/$/, ''),
+    },
+    motive: {
+      clientId: e('MOTIVE_CLIENT_ID'),
+      clientSecret: e('MOTIVE_CLIENT_SECRET'),
+      apiBase: e('MOTIVE_API_BASE', 'https://api.gomotive.com').replace(/\/$/, ''),
+      /** OAuth authorize and token host. Defaults to MOTIVE_API_BASE when that is overridden (tests). */
+      oauthBase: e('MOTIVE_OAUTH_BASE', e('MOTIVE_API_BASE') || 'https://gomotive.com').replace(/\/$/, ''),
+    },
+    geotab: {
+      /** Server a fleet's database starts on when they don't name one. */
+      server: e('GEOTAB_SERVER', 'my.geotab.com'),
+      /** Tests only: every Geotab call goes to <base>/<server>/apiv1 on a fake. */
+      apiBase: e('GEOTAB_API_BASE').replace(/\/$/, ''),
+    },
+  },
 };
 
 export const has = {
@@ -135,4 +163,11 @@ export const has = {
   stripe: () => !!env.stripe.secretKey,
   mileage: () => env.mileage.provider === 'fake' || (env.mileage.provider === 'here' && !!env.mileage.hereKey),
   push: () => !!env.expoPush.accessToken,
+  /** An ELD provider can be connected: listed in TELEMATICS_PROVIDERS, keys set, secrets can be sealed. */
+  telematics: (p: 'samsara' | 'motive' | 'geotab') => {
+    const t = env.telematics;
+    if (!t.providers.includes(p) || !env.integrationsKey) return false;
+    if (p === 'geotab') return true;
+    return !!(t[p].clientId && t[p].clientSecret && env.publicUrl);
+  },
 };

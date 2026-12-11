@@ -139,6 +139,13 @@ export default function MyLoads() {
         <Empty icon="bus-outline" title={t('No loads yet')} body={t('Your office will assign loads here.')} />
       )}
 
+      {data.settings?.integrations.eld?.connected.length ? (
+        <HStack style={{ alignItems: 'flex-start' }}>
+          <Icon name="navigate-outline" size={16} color={colors.ink3} />
+          <Muted style={{ flex: 1 }}>{t("Your truck's ELD shares its location with the office. HaulBook doesn't track your phone, and personal conveyance isn't used.")}</Muted>
+        </HStack>
+      ) : null}
+
       <Button title={t('Scan any paperwork')} icon="scan-outline" variant="secondary" onPress={() => router.push({ pathname: '/scan/[loadId]', params: { loadId: 'any' } })} />
       <Muted style={{ textAlign: 'center', marginTop: -4 }}>{t('Receipts, BOLs, scale tickets. We match it to your load from the text.')}</Muted>
 

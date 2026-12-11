@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, BrokerStatement, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, BrokerStatement, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -238,6 +238,15 @@ export function httpApi(token: string): HaulbookApi {
     emailStatement: (id) => call('POST', `/collections/statements/${id}/email`, {}),
     daysToPay: () => call<Record<string, DaysToPay>>('GET', '/collections/days-to-pay'),
     setShareDaysToPay: async (on) => void (await call('PUT', '/settings/share-days-to-pay', { on })),
+    eldOverview: () => call<EldOverview>('GET', '/eld'),
+    eldConnectUrl: async (p) => (await call<{ url: string }>('GET', `/eld/connect/${p}`)).url,
+    eldConnectGeotab: (input) => call<EldOverview>('POST', '/eld/geotab', input),
+    eldDisconnect: (p, deleteData) => call<EldOverview>('POST', `/eld/disconnect/${p}`, { deleteData: !!deleteData }),
+    eldMatch: (input) => call<EldOverview>('POST', '/eld/match', input),
+    eldSync: () => call('POST', '/eld/sync', {}),
+    eldPositions: async () => (await call<{ positions: (EldPosition & { loadId: string; loadNumber: string; truckId: string; unit: string })[] }>('GET', '/eld/positions')).positions,
+    loadEld: (loadId) => call<EldLoadView>('GET', `/loads/${loadId}/eld`),
+    eldHours: (driverIds) => call<{ hours: EldHours[]; error: string | null }>('GET', `/eld/hours?driverIds=${driverIds.map(encodeURIComponent).join(',')}`),
   };
 }
 

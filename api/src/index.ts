@@ -10,6 +10,7 @@ import { getFile } from './storage';
 import { migrateVault } from './qbo';
 import { setBrokerAuthority } from './brokerAuthority';
 import { fmcsaAuthorityLookup } from './fmcsa';
+import { sealPlainRows } from './secrets';
 
 if (!env.databaseUrl || !env.jwtSecret) {
   console.error('DATABASE_URL and JWT_SECRET must be set.');
@@ -20,6 +21,8 @@ if (!env.databaseUrl || !env.jwtSecret) {
 setBrokerAuthority(fmcsaAuthorityLookup);
 
 await migrate();
+const sealed = await sealPlainRows();
+if (sealed) console.log(`Sealed secrets on ${sealed} integration rows.`);
 await ensureDemo();
 await ensureCatalog();
 // QuickBooks tokens left readable (or under an old key) are encrypted with QBO_TOKEN_KEY.

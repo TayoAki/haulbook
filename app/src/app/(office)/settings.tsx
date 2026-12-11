@@ -268,6 +268,12 @@ export default function Settings() {
       <SectionTitle title="Connections" />
       <Card style={{ paddingVertical: 0 }}>
         <QuickBooksRows s={s} live={live} wide={wide} />
+        <Row
+          label="ELD (Samsara, Motive, Geotab)"
+          sub={s.integrations.eld?.connected.length ? `Connected: ${s.integrations.eld.connected.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Truck location, detention times, hours and IFTA miles` : 'Optional. Truck location, detention times, hours left and IFTA miles'}
+          icon="hardware-chip-outline"
+          onPress={() => router.push('/eld')}
+        />
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
         {BOARDS.map((b) => {
           const used = fleetBoards(s).includes(b);

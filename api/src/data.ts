@@ -13,6 +13,7 @@ import { snapshotPart } from './settlements';
 import { brokerChecks, brokerOut, brokerProblems, problemLine } from './brokers';
 import { fmcsaConfigured } from './fmcsa';
 import { boardLinks } from './boards';
+import { eldBrief, eldSettingsOut } from './telematics';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -62,7 +63,8 @@ export async function settingsOut(companyId: string) {
     rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
     brokerChecks: brokerChecks({ ...d, ...c.settings }),
     ...(await mileageSettingsOut(companyId, c.settings)),
-    integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus() },
+    ...eldSettingsOut(c.settings),
+    integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus(), eld: await eldBrief(companyId) },
     /** The company's rate con address. Missing when rate cons by email is off. */
     inboundEmail: (await inboundInfo(companyId)) ?? undefined,
   };

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { LoadMilesCard } from '../../components/miles';
+import { HoursLine, LoadEldCard, useEldHours } from '../../components/eld';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -29,6 +30,7 @@ export default function LoadDetail() {
   const lines = buildInvoiceLines(load, data.accessorials);
   const driverExtras = extras.filter((a) => a.status === 'approved').reduce((s, a) => s + driverAmount(a), 0);
   const hasRateCon = data.documents.some((d) => d.loadId === load.id && d.type === 'rate_con');
+  const eldOn = session?.mode === 'live' && session?.role === 'office' && !!data.settings?.integrations.eld?.connected.length;
 
   async function uploadRateCon() {
     const page = await capturePage('library');
@@ -75,14 +77,18 @@ export default function LoadDetail() {
         {load.deliveredAt ? <Row label="Delivered" value={fmtDayTime(load.deliveredAt)} last /> : null}
       </Card>
 
+      {eldOn ? <SectionTitle title="Truck location" /> : null}
+      <LoadEldCard loadId={load.id} enabled={eldOn} />
+
       <SectionTitle title="Miles" />
       <LoadMilesCard load={load} extras={extras} autoMiles={!!data.settings?.autoMiles} onChanged={refresh} />
 
       <SectionTitle title="Driver" />
       {driver ? (
         <Card style={{ paddingVertical: 0 }}>
-          <Row label={driver.name} sub={`${driver.truck} · ${driver.phone}`} icon="person-outline" last={!coDriver} />
-          {coDriver ? <Row label={coDriver.name} sub="Team co-driver" icon="people-outline" last /> : null}
+          <Row label={driver.name} sub={`${driver.truck} · ${driver.phone}`} icon="person-outline" last={!coDriver && !eldOn} />
+          {coDriver ? <Row label={coDriver.name} sub="Team co-driver" icon="people-outline" last={!eldOn} /> : null}
+          {eldOn ? <DriverHours ids={[driver.id, ...(coDriver ? [coDriver.id] : [])]} names={[driver.name, coDriver?.name ?? '']} /> : null}
         </Card>
       ) : load.driverId && load.driverId === session?.userId ? (
         <Card style={{ paddingVertical: 0 }}>
@@ -92,6 +98,7 @@ export default function LoadDetail() {
         <Card style={{ gap: 10 }}>
           <Muted style={{ color: colors.red }}>No driver yet. Pick one and they'll see this load in their app.</Muted>
           <Chips value="" onChange={(v) => v && updateLoad(load.id, { driverId: v })} options={data.drivers.map((d) => ({ value: d.id, label: d.name }))} />
+          {eldOn ? <DriverHours ids={data.drivers.map((d) => d.id)} names={data.drivers.map((d) => d.name)} /> : null}
         </Card>
       )}
 
@@ -131,5 +138,16 @@ export default function LoadDetail() {
         <Button title={load.status === 'delivered' ? 'Build invoice packet' : 'View invoice packet'} icon="documents-outline" variant={r.ready ? 'primary' : 'secondary'} onPress={() => router.push(`/invoice/${load.id}`)} style={{ marginTop: 8 }} />
       ) : null}
     </Screen>
+  );
+}
+
+/** Hours left from the ELD for the drivers shown. Nothing for unmatched drivers; nothing on an ELD error. */
+function DriverHours({ ids, names }: { ids: string[]; names: string[] }) {
+  const hours = useEldHours(ids, true);
+  if (!hours.length) return null;
+  return (
+    <View style={{ paddingVertical: 8, gap: 2 }}>
+      {ids.map((id, i) => <HoursLine key={id} h={hours.find((h) => h.driverId === id)} name={names[i]} />)}
+    </View>
   );
 }
