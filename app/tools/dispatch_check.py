@@ -94,7 +94,7 @@ with sync_playwright() as p:
     un = next(l for l in call('GET', '/dispatch/board', token)['loads'] if l['id'] == load['id'])
     assert un['driverId'] is None, 'Move to Unassigned did not clear the driver'
     log('menu: unassigned')
-    pg.locator(f'[data-testid="dispatch-card-{num}"] [role="button"]').first.click()
+    pg.get_by_role('button', name='Change dates').wait_for(timeout=5000)  # still selected after the move
     pg.screenshot(path=f'{OUT}/desktop-1440-selected.png', full_page=True)
 
     # Truck view.
