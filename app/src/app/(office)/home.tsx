@@ -7,10 +7,12 @@ import { DOC_LABELS } from '../../lib/billing';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { fmtTime, formatMoneyShort, sameDay, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
+import { TrucksOnRoad, useEldPositions } from '../../components/eld';
 import { colors } from '../../theme';
 
 export default function Today() {
-  const { data, readinessOf } = useStore();
+  const { data, readinessOf, session } = useStore();
+  const trucks = useEldPositions(session?.mode === 'live' && !!data.settings?.integrations.eld?.connected.length);
   const now = new Date();
   const delivered = data.loads.filter((l) => l.status === 'delivered');
   const ready = delivered.filter((l) => readinessOf(l).ready);
@@ -116,6 +118,8 @@ export default function Today() {
           <View style={{ flex: 1, gap: 10 }}>
             <SectionTitle title="Today's pickups and deliveries" action="Week" onAction={() => router.push('/schedule')} />
             {movesList}
+            {trucks.length ? <SectionTitle title="Trucks on the road" /> : null}
+            <TrucksOnRoad list={trucks} />
           </View>
         </View>
       </AdminPage>
@@ -163,6 +167,9 @@ export default function Today() {
 
       <SectionTitle title="Today's pickups and deliveries" action="Week" onAction={() => router.push('/schedule')} />
       {movesList}
+
+      {trucks.length ? <SectionTitle title="Trucks on the road" /> : null}
+      <TrucksOnRoad list={trucks} />
 
       <Button title="End-of-day summary" variant="secondary" icon="mail-unread-outline" onPress={() => router.push('/eod')} style={{ marginTop: 8 }} />
     </Screen>

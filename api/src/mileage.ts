@@ -318,3 +318,25 @@ export async function quote(companyId: string, b: RouteInput & { rate?: number; 
     retry: !!r?.retry,
   };
 }
+
+/**
+ * Lat/lng for a city, for ELD stop detection (plan 13): the places cache first, then the geocoder when truck
+ * miles are on. Null when the city can't be placed (detention then falls back to the driver's times).
+ */
+export async function placeFor(companyId: string, city: string): Promise<LatLng | null> {
+  const key = placeKey(city ?? '');
+  if (!key) return null;
+  const [hit] = await sql`select lat, lng from places where key = ${key}`;
+  if (hit) return { lat: Number(hit.lat), lng: Number(hit.lng) };
+  const p = provider();
+  if (!p) return null;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), env.mileage.timeoutMs);
+  try {
+    return await geocodeCached(p, city, { companyId, signal: ac.signal });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

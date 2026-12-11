@@ -209,6 +209,12 @@ export default function Settings() {
             <Row label="Attach the packet PDF" sub="Rate con and signed POD go on the QuickBooks invoice" icon="attach-outline" right={<Toggle value={s.quickbooksAttachPacket !== false} onChange={(v) => updateSettings({ quickbooksAttachPacket: v })} />} />
           </>
         ) : null}
+        <Row
+          label="ELD (Samsara, Motive, Geotab)"
+          sub={s.integrations.eld?.connected.length ? `Connected: ${s.integrations.eld.connected.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Truck location, detention times, hours and IFTA miles` : 'Optional. Truck location, detention times, hours left and IFTA miles'}
+          icon="hardware-chip-outline"
+          onPress={() => router.push('/eld')}
+        />
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
         <Row label="DAT load board" sub="Find loads on DAT, book them there, then add them here" icon="cloud-download-outline" right={<Button small variant="secondary" title="Open DAT" onPress={() => Linking.openURL(datUrl(s))} />} />
         <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} last />

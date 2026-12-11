@@ -18,6 +18,8 @@ import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
 import { ROUTE_KEYS, afterLoadSaved, mileageErrorStatus, mileageSettings, mileageStatus, milesOnCreate, milesOnPatch, registerMileage, truckForLoad } from './mileage-routes';
 import { assignByText } from './trucks';
+import { registerTelematics, registerTelematicsPublic, telematicsErrorStatus } from './telematics-routes';
+import { eldSettings, sync as telematicsSync, telematicsStatus } from './telematics';
 
 export const api = new Hono<Env>();
 
@@ -37,6 +39,8 @@ api.onError((err, c) => {
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   const ms = mileageErrorStatus(err);
   if (ms) return c.json(bad((err as Error).message), ms);
+  const ts = telematicsErrorStatus(err);
+  if (ts) return c.json(bad((err as Error).message), ts);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -135,7 +139,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, mileage: mileageStatus() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, mileage: mileageStatus(), eld: telematicsStatus() }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -243,6 +247,8 @@ api.get('/files/:key{.+}', async (c) => {
   return new Response(f.data, { headers: { 'content-type': f.contentType, 'cache-control': 'private, max-age=3600' } });
 });
 
+registerTelematicsPublic(api);
+
 /** QuickBooks sends the user back here after they approve the connection. */
 api.get('/integrations/quickbooks/callback', async (c) => {
   const companyId = qbo.verifyState(c.req.query('state') ?? '');
@@ -270,6 +276,7 @@ api.post('/cron/:job', async (c) => {
       if (c.req.param('job') === 'eod') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eod_reports')) ? 'not on plan' : await sendEod(cid);
       else if (c.req.param('job') === 'plans') out[cid] = await plansJob(cid);
       else if (c.req.param('job') === 'quickbooks-payments') out[cid] = await syncPayments(cid);
+      else if (c.req.param('job') === 'telematics') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eld')) ? 'not on plan' : await telematicsSync(cid);
     } catch (e) {
       out[cid] = String(e);
     }
@@ -1112,7 +1119,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
-  Object.assign(next, mileageSettings(b));
+  Object.assign(next, mileageSettings(b), eldSettings(b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1354,5 +1361,6 @@ async function sendEod(companyId: string) {
 }
 
 registerMileage(app);
+registerTelematics(app);
 
 api.route('/', app);

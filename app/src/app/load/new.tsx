@@ -7,6 +7,7 @@ import { DateStepper } from '../../components/DateStepper';
 import { BookMilesPanel, useMilesQuote } from '../../components/miles';
 import { perMile } from '../../lib/miles';
 import { rpm } from '../../lib/rpm';
+import { HoursLine, useEldHours } from '../../components/eld';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
 import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
@@ -273,6 +274,7 @@ export default function NewLoad() {
           ...data.drivers.map((d) => ({ value: d.id, label: d.name })),
         ]}
       />
+      <PickerHours ids={data.drivers.map((d) => d.id)} names={data.drivers.map((d) => d.name)} enabled={session?.mode === 'live' && !!data.settings?.integrations.eld?.connected.length} />
       {f.driverId && data.drivers.length > 1 ? (
         <>
           <Label style={{ marginTop: 4 }}>Team co-driver (optional)</Label>
@@ -295,3 +297,10 @@ export default function NewLoad() {
 const st = StyleSheet.create({
   ai: { gap: 8, borderColor: colors.accentSoft, borderWidth: 1, backgroundColor: '#FFF8F3', borderRadius: radius.lg },
 });
+
+/** Hours left from the ELD under the driver picker. Only matched drivers; an ELD error just hides it. */
+function PickerHours({ ids, names, enabled }: { ids: string[]; names: string[]; enabled: boolean }) {
+  const hours = useEldHours(ids, enabled);
+  if (!hours.length) return null;
+  return <View style={{ gap: 2 }}>{ids.map((id, i) => <HoursLine key={id} h={hours.find((h) => h.driverId === id)} name={names[i]} />)}</View>;
+}

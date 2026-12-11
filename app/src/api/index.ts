@@ -11,6 +11,11 @@ import type {
   DocPage,
   DocType,
   Driver,
+  EldHours,
+  EldLoadView,
+  EldOverview,
+  EldPosition,
+  EldProvider,
   Invoice,
   Load,
   LoadDocument,
@@ -143,6 +148,20 @@ export interface HaulbookApi {
   milesReport(from: string, to: string, group: 'truck' | 'driver' | 'broker'): Promise<MilesReport>;
   /** One row per load and a totals row, for the accountant. */
   milesCsv(from: string, to: string, group: 'truck' | 'driver' | 'broker'): Promise<{ url: string }>;
+
+  // ELD / telematics (plan 13)
+  eldOverview(): Promise<EldOverview>;
+  /** Samsara / Motive: the vendor's own approval page. */
+  eldConnectUrl(provider: EldProvider): Promise<string>;
+  eldConnectGeotab(input: { database: string; userName: string; password: string; server?: string }): Promise<EldOverview>;
+  eldDisconnect(provider: EldProvider, deleteData?: boolean): Promise<EldOverview>;
+  eldMatch(input: { vehicles?: { provider: EldProvider; externalId: string; truckId: string | null }[]; drivers?: { provider: EldProvider; externalId: string; driverId: string | null }[] }): Promise<EldOverview>;
+  eldSync(): Promise<unknown>;
+  /** Today: the truck on each active load, last seen. */
+  eldPositions(): Promise<(EldPosition & { loadId: string; loadNumber: string; truckId: string; unit: string })[]>;
+  loadEld(loadId: string): Promise<EldLoadView>;
+  /** Hours left for matched drivers. error: hours are hidden, assigning still works. */
+  eldHours(driverIds: string[]): Promise<{ hours: EldHours[]; error: string | null }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -497,6 +516,26 @@ export const mockApi: HaulbookApi = {
   async milesCsv() {
     throw new Error('The CSV download needs the live server.');
   },
+
+  // Offline demo: no ELD. The screens say it needs the live server.
+  async eldOverview() {
+    return {
+      settings: { autoDetentionFromEld: true, eldRadiusMi: 0.5 },
+      providers: (['samsara', 'motive', 'geotab'] as const).map((p) => ({
+        provider: p, label: p === 'samsara' ? 'Samsara' : p === 'motive' ? 'Motive' : 'Geotab', kind: p === 'geotab' ? 'credentials' as const : 'oauth' as const,
+        available: false, connected: false, status: 'off' as const, lastSyncAt: null, lastError: null,
+      })),
+      vehicles: [], drivers: [], unmatchedVehicles: 0,
+    };
+  },
+  async eldConnectUrl() { throw new Error('Connecting an ELD needs the live server.'); },
+  async eldConnectGeotab() { throw new Error('Connecting an ELD needs the live server.'); },
+  async eldDisconnect() { return this.eldOverview(); },
+  async eldMatch() { return this.eldOverview(); },
+  async eldSync() { return {}; },
+  async eldPositions() { return []; },
+  async loadEld() { return { connected: false, truck: null, position: null, stops: [], note: null }; },
+  async eldHours() { return { hours: [], error: null }; },
 };
 
 export function resetOfflineDemo() {

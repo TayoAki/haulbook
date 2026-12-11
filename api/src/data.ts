@@ -6,6 +6,7 @@ import { fileUrl, storageKind } from './storage';
 import { defaultSettings } from './billing';
 import { driverLoad, mileageSettingsOut, mileageStatus } from './mileage-routes';
 import { listTrucks } from './trucks';
+import { eldBrief, eldSettingsOut } from './telematics';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -49,7 +50,8 @@ export async function settingsOut(companyId: string) {
     // Charge types added later (lumper, TONU) get their defaults on older companies.
     rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
     ...(await mileageSettingsOut(companyId, c.settings)),
-    integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus() },
+    ...eldSettingsOut(c.settings),
+    integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus(), eld: await eldBrief(companyId) },
   };
 }
 

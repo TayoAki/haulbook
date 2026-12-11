@@ -237,6 +237,7 @@ export async function migrate() {
   create index if not exists paperwork_requests_open on paperwork_requests ("companyId", "closedAt");
   `);
   await migrateTrucksAndMileage();
+  await migrateTelematics();
 }
 
 /**
@@ -325,6 +326,84 @@ async function migrateTrucksAndMileage() {
     version text,
     "fetchedAt" timestamptz not null default now()
   );
+  `);
+}
+
+/**
+ * Plan 13 (ELD and telematics): truck positions, stop arrive/depart events, the vendor's vehicles and drivers
+ * for matching, and IFTA miles by jurisdiction (stored as the vendor sent them, for plan 12).
+ */
+async function migrateTelematics() {
+  await sql.unsafe(`
+  create table if not exists truck_positions (
+    "companyId" text not null references companies(id) on delete cascade,
+    "truckId" text not null references trucks(id) on delete cascade,
+    at timestamptz not null,
+    -- 5-minute slot: positions are thinned to one per truck per slot (the first one kept).
+    slot bigint not null,
+    lat double precision not null,
+    lng double precision not null,
+    "odometerMi" double precision,
+    source text not null,
+    primary key ("truckId", at)
+  );
+  create unique index if not exists truck_positions_slot on truck_positions ("truckId", slot);
+  create index if not exists truck_positions_company on truck_positions ("companyId", at);
+  create table if not exists stop_events (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "loadId" text not null references loads(id) on delete cascade,
+    "stopIndex" integer not null,
+    kind text not null check (kind in ('arrive', 'depart')),
+    at timestamptz not null,
+    source text not null check (source in ('eld', 'phone', 'driver')),
+    "truckId" text,
+    evidence jsonb,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists stop_events_one on stop_events ("loadId", "stopIndex", kind, source);
+  create table if not exists eld_vehicles (
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    "externalId" text not null,
+    name text not null default '',
+    vin text,
+    "seenAt" timestamptz not null default now(),
+    primary key ("companyId", provider, "externalId")
+  );
+  create table if not exists eld_drivers (
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    "externalId" text not null,
+    "driverId" text references users(id) on delete set null,
+    name text not null default '',
+    "seenAt" timestamptz not null default now(),
+    primary key ("companyId", provider, "externalId")
+  );
+  -- IFTA miles by jurisdiction, unedited vendor rows. mayChange: the vendor can still revise them (last 72 hours).
+  -- keepUntil: set when plan 12 files the quarter (filed + 4 years, IFTA P510). Null = keep.
+  create table if not exists eld_ifta (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    "externalVehicleId" text not null,
+    "truckId" text references trucks(id) on delete set null,
+    jurisdiction text not null,
+    "periodStart" date not null,
+    "periodEnd" date not null,
+    miles double precision not null,
+    "taxableMiles" double precision,
+    ref text not null default '',
+    raw jsonb,
+    "mayChange" boolean not null default false,
+    "fetchedAt" timestamptz not null default now(),
+    "keepUntil" date
+  );
+  create unique index if not exists eld_ifta_row on eld_ifta ("companyId", provider, "externalVehicleId", jurisdiction, "periodStart", "periodEnd", ref);
+  create index if not exists eld_ifta_truck on eld_ifta ("companyId", "truckId", "periodStart");
+  -- Extra charges drafted from ELD times say so, and which stop they're for.
+  alter table accessorials add column if not exists source text;
+  alter table accessorials add column if not exists "stopIndex" integer;
   `);
 }
 

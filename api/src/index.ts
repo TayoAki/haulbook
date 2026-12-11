@@ -7,6 +7,7 @@ import { api } from './routes';
 import { ensureDemo } from './demo';
 import { ensureCatalog } from './plans';
 import { getFile } from './storage';
+import { sealPlainRows } from './secrets';
 
 if (!env.databaseUrl || !env.jwtSecret) {
   console.error('DATABASE_URL and JWT_SECRET must be set.');
@@ -14,6 +15,8 @@ if (!env.databaseUrl || !env.jwtSecret) {
 }
 
 await migrate();
+const sealed = await sealPlainRows();
+if (sealed) console.log(`Sealed secrets on ${sealed} integration rows.`);
 await ensureDemo();
 await ensureCatalog();
 

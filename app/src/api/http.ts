@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, EldHours, EldLoadView, EldOverview, EldPosition, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -193,6 +193,15 @@ export function httpApi(token: string): HaulbookApi {
     retryMiles: (loadId) => call<Load>('POST', `/loads/${loadId}/miles`),
     milesReport: (from, to, group) => call<MilesReport>('GET', `/reports/miles?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&group=${group}`),
     milesCsv: (from, to, group) => call<{ url: string }>('GET', `/reports/miles/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&group=${group}`),
+    eldOverview: () => call<EldOverview>('GET', '/eld'),
+    eldConnectUrl: async (p) => (await call<{ url: string }>('GET', `/eld/connect/${p}`)).url,
+    eldConnectGeotab: (input) => call<EldOverview>('POST', '/eld/geotab', input),
+    eldDisconnect: (p, deleteData) => call<EldOverview>('POST', `/eld/disconnect/${p}`, { deleteData: !!deleteData }),
+    eldMatch: (input) => call<EldOverview>('POST', '/eld/match', input),
+    eldSync: () => call('POST', '/eld/sync', {}),
+    eldPositions: async () => (await call<{ positions: (EldPosition & { loadId: string; loadNumber: string; truckId: string; unit: string })[] }>('GET', '/eld/positions')).positions,
+    loadEld: (loadId) => call<EldLoadView>('GET', `/loads/${loadId}/eld`),
+    eldHours: (driverIds) => call<{ hours: EldHours[]; error: string | null }>('GET', `/eld/hours?driverIds=${driverIds.map(encodeURIComponent).join(',')}`),
   };
 }
 

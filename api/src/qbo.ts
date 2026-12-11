@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { json, sql } from './db';
+import { sql } from './db';
+import * as oauth from './oauth';
+import type { OAuthApp } from './oauth';
+import { loadIntegration, saveIntegration } from './secrets';
 import { env, has } from './env';
 import type { Line } from './billing';
 
@@ -17,69 +20,38 @@ export const redirectUri = () => `${env.publicUrl}/v1/integrations/quickbooks/ca
 
 interface Tokens { realmId: string; accessToken: string; refreshToken: string; expiresAt: number; itemId?: string }
 
+const app = (): OAuthApp => ({
+  provider: 'quickbooks', label: 'QuickBooks', authorizeUrl: AUTH_URL, tokenUrl: TOKEN_URL,
+  clientId: env.qbo.clientId, clientSecret: env.qbo.clientSecret, scope: 'com.intuit.quickbooks.accounting', clientAuth: 'basic',
+});
 const basic = () => `Basic ${Buffer.from(`${env.qbo.clientId}:${env.qbo.clientSecret}`).toString('base64')}`;
-const signState = (companyId: string) => `${companyId}.${createHmac('sha256', env.jwtSecret).update(`qbo:${companyId}`).digest('base64url').slice(0, 24)}`;
 
-export function verifyState(state: string) {
-  const companyId = state.split('.')[0];
-  return signState(companyId) === state ? companyId : null;
-}
+export const verifyState = (state: string) => oauth.verifyState('quickbooks', state);
 
 export function authorizeUrl(companyId: string) {
   if (!has.qbo()) throw new Error('QuickBooks is not configured (set QBO_CLIENT_ID, QBO_CLIENT_SECRET and PUBLIC_URL).');
-  const q = new URLSearchParams({
-    client_id: env.qbo.clientId,
-    response_type: 'code',
-    scope: 'com.intuit.quickbooks.accounting',
-    redirect_uri: redirectUri(),
-    state: signState(companyId),
-  });
-  return `${AUTH_URL}?${q}`;
+  return oauth.authorizeUrl(app(), companyId, redirectUri());
 }
 
-async function tokenRequest(body: Record<string, string>) {
-  const res = await fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: { Authorization: basic(), 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-    body: new URLSearchParams(body),
-  });
-  if (!res.ok) throw new Error(`QuickBooks token error ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return (await res.json()) as { access_token: string; refresh_token: string; expires_in: number };
-}
+const save = (companyId: string, t: Tokens) => saveIntegration(companyId, 'quickbooks', t);
 
-async function save(companyId: string, t: Tokens) {
-  await sql`insert into integrations ("companyId", provider, data) values (${companyId}, 'quickbooks', ${json(t)}::jsonb)
-            on conflict ("companyId", provider) do update set data = excluded.data`;
-}
-
-export async function load(companyId: string): Promise<Tokens | null> {
-  const [r] = await sql`select data from integrations where "companyId" = ${companyId} and provider = 'quickbooks'`;
-  if (!r) return null;
-  return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
-}
+export const load = (companyId: string) => loadIntegration(companyId, 'quickbooks') as Promise<Tokens | null>;
 
 export async function exchangeCode(companyId: string, code: string, realmId: string) {
-  const t = await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: redirectUri() });
-  await save(companyId, { realmId, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + t.expires_in * 1000 });
+  const t = await oauth.exchangeCode(app(), code, redirectUri());
+  await save(companyId, { realmId, ...t });
 }
 
 export async function disconnect(companyId: string) {
-  const t = await load(companyId);
+  const t = await load(companyId).catch(() => null);
   if (t) {
     await fetch(REVOKE_URL, { method: 'POST', headers: { Authorization: basic(), 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ token: t.refreshToken }) }).catch(() => {});
   }
   await sql`delete from integrations where "companyId" = ${companyId} and provider = 'quickbooks'`;
 }
 
-async function fresh(companyId: string): Promise<Tokens> {
-  const t = await load(companyId);
-  if (!t) throw new Error('QuickBooks is not connected.');
-  if (t.expiresAt - Date.now() > 120_000) return t;
-  const r = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refreshToken });
-  const next = { ...t, accessToken: r.access_token, refreshToken: r.refresh_token, expiresAt: Date.now() + r.expires_in * 1000 };
-  await save(companyId, next);
-  return next;
-}
+/** Rotating refresh tokens: refreshed under a per-company lock, and saved on every refresh. */
+const fresh = (companyId: string) => oauth.freshTokens(app(), companyId) as Promise<Tokens>;
 
 async function api<T = any>(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   const t = await fresh(companyId);
