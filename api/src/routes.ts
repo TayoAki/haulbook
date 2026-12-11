@@ -19,6 +19,8 @@ import * as plans from './plans';
 import * as stripe from './stripe';
 import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
+import * as collections from './collections';
+import { brokerAuthority } from './brokerAuthority';
 
 export const api = new Hono<Env>();
 
@@ -134,7 +136,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay } }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -271,6 +273,8 @@ api.post('/cron/:job', async (c) => {
       if (c.req.param('job') === 'eod') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eod_reports')) ? 'not on plan' : await sendEod(cid);
       else if (c.req.param('job') === 'plans') out[cid] = await plansJob(cid);
       else if (c.req.param('job') === 'quickbooks-payments') out[cid] = await syncPayments(cid);
+      else if (c.req.param('job') === 'reminders') out[cid] = await collections.remindersJob(cid);
+      else if (c.req.param('job') === 'fmcsa') out[cid] = await collections.authorityJob(cid);
     } catch (e) {
       out[cid] = String(e);
     }
@@ -915,6 +919,7 @@ app.post('/packets/send', officeOnly, async (c) => {
     await sql`update invoices set status = 'sent', "sentAt" = ${now}, "sentVia" = ${method}, "packetKey" = ${x.key} where id = ${x.inv.id}`;
     await sql`update loads set status = 'invoiced' where id = ${x.load.id}`;
   }
+  await collections.markSent(s.companyId, sent.map((x) => x.inv.id), direct ? 'broker' : 'factor');
   await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, true)`;
   await autoSync(s.companyId, sent.map((x) => x.inv.id));
   return c.json(await invoicesOut(sent.map((x) => x.inv.id)));
@@ -945,7 +950,7 @@ app.post('/invoices/:id/resend', officeOnly, async (c) => {
   return c.json((await invoicesOut([inv.id]))[0]);
 });
 
-const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid"`;
+const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid", "dueAt", "billedTo"`;
 async function invoicesOut(ids: string[]) {
   if (!ids.length) return [];
   return rows(await sql`select ${INVOICE_COLS} from invoices where id in ${sql(ids)} order by number`);
@@ -1009,12 +1014,16 @@ app.get('/exports', officeOnly, async (c) => {
 /** The biller uploaded the exported packets in the factor's portal: record it, with the factor's batch or schedule number. */
 app.post('/invoices/submitted', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ invoiceIds: string[]; reference?: string }>();
+  const b = await c.req.json<{ invoiceIds: string[]; reference?: string; submittedOn?: string }>();
   if (!b.invoiceIds?.length) return c.json(bad('Pick the invoices you submitted.'), 422);
-  const r = await sql`update invoices set status = 'sent', "sentAt" = now(), "sentVia" = 'upload', "submissionRef" = ${(b.reference ?? '').trim().slice(0, 80) || null}
+  // The day it was uploaded, when the biller records it later (defaults to now).
+  const sentAt = b.submittedOn ? collections.typedDate(b.submittedOn) : new Date().toISOString();
+  if (!sentAt || Date.parse(sentAt) > Date.now() + 864e5 || Date.parse(sentAt) < Date.now() - 400 * 864e5) return c.json(bad('Submitted date must be a real date in the last year, not in the future.'), 422);
+  const r = await sql`update invoices set status = 'sent', "sentAt" = ${sentAt}, "sentVia" = 'upload', "submissionRef" = ${(b.reference ?? '').trim().slice(0, 80) || null}
     where "companyId" = ${s.companyId} and id in ${sql(b.invoiceIds)} and status = 'exported' returning id`;
   if (!r.length) return c.json(bad('None of those invoices are waiting to be submitted.'), 409);
   await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok, detail) values (${id('sub')}, ${s.companyId}, 'upload', ${json(r.map((x: any) => x.id))}::jsonb, true, ${b.reference ?? null})`;
+  await collections.markSent(s.companyId, r.map((x: any) => x.id), (await company(s.companyId)).settings.billingMode === 'direct' ? 'broker' : 'factor');
   return c.json(await invoicesOut(r.map((x: any) => x.id)));
 });
 
@@ -1122,14 +1131,18 @@ app.post('/paperwork-requests/:id/close', officeOnly, async (c) => {
 
 app.post('/invoices/:id/paid', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ amount?: number; note?: string }>().catch(() => ({}) as { amount?: number; note?: string });
+  const b = await c.req.json<{ amount?: number; note?: string; paidOn?: string }>().catch(() => ({}) as { amount?: number; note?: string; paidOn?: string });
   const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
   if (!cur) return c.json(bad('Not found'), 404);
   if (cur.status === 'draft') return c.json(bad('This invoice was never sent. Send it before marking it paid.'), 409);
   const amount = b.amount === undefined ? Number(cur.total) : Number(b.amount);
   if (!(amount > 0)) return c.json(bad('Enter the amount received.'), 422);
+  // The day the money arrived, when recorded later (days-to-pay counts from sent to this day).
+  const paidAt = b.paidOn ? collections.typedDate(b.paidOn) : new Date().toISOString();
+  if (!paidAt || Date.parse(paidAt) > Date.now() + 864e5) return c.json(bad('Paid date must be a real date, not in the future.'), 422);
+  if (cur.sentAt && Date.parse(paidAt) < Date.parse(new Date(cur.sentAt).toISOString().slice(0, 10))) return c.json(bad('Paid date is before the invoice was sent.'), 422);
   // Short pays (broker or factor paid less) keep the difference visible.
-  const [inv] = await sql`update invoices set status = 'paid', "paidAt" = now(), "amountPaid" = ${amount}, "paymentNote" = ${b.note ?? null} where id = ${cur.id} returning *`;
+  const [inv] = await sql`update invoices set status = 'paid', "paidAt" = ${paidAt}, "amountPaid" = ${amount}, "paymentNote" = ${b.note ?? null} where id = ${cur.id} returning *`;
   await sql`update loads set status = 'paid' where id = ${inv.loadId}`;
   return c.json(row(inv));
 });
@@ -1197,22 +1210,31 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
 
 app.post('/brokers', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email?: string; mc?: string }>();
+  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number }>();
   if (!b.name?.trim()) return c.json(bad('Broker name is required.'), 422);
+  let terms: number | undefined;
+  try { terms = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
   const bid = id('b');
-  await sql`insert into brokers (id, "companyId", name, email, mc) values (${bid}, ${s.companyId}, ${b.name.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''})`;
-  return c.json({ id: bid, name: b.name.trim(), email: b.email ?? '', mc: b.mc ?? '' }, 201);
+  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays") values (${bid}, ${s.companyId}, ${b.name.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS})`;
+  // Broker authority at FMCSA (when the lookup is set up): cached on the broker, shown on the Brokers screen.
+  const authority = b.mc?.trim() ? await collections.checkAuthority(s.companyId, bid).catch(() => null) : null;
+  return c.json({ id: bid, name: b.name.trim(), email: b.email ?? '', mc: b.mc ?? '', termsDays: terms ?? collections.DEFAULT_TERMS, fmcsa: authority ?? undefined }, 201);
 });
 
 app.patch('/brokers/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; email?: string; mc?: string }>();
+  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
+  try { if (collections.cleanTerms(b.termsDays) !== undefined) patch.termsDays = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
+  // A new MC number: the cached FMCSA answer was for the old one.
+  if (b.mc !== undefined) { patch.fmcsa = null; patch.fmcsaCheckedAt = null; }
+  if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
   // A new billing email clears the "bounced" flag.
   if (b.email !== undefined) patch.emailBouncedAt = null;
-  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc, "emailBouncedAt"`;
+  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc, "emailBouncedAt", "termsDays", fmcsa`;
   if (!r) return c.json(bad('Not found'), 404);
+  if (b.mc?.trim()) { const a = await collections.checkAuthority(s.companyId, r.id).catch(() => null); if (a) return c.json({ ...row(r), fmcsa: a }); }
   return c.json(row(r));
 });
 
@@ -1354,7 +1376,10 @@ async function eodData(companyId: string) {
     sql`select number, total from invoices where "companyId" = ${companyId} and ("sentAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
     sql`select l."loadNumber", l."pickupCity", l."pickupAt", u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and (l."pickupAt" at time zone ${tz})::date = (now() at time zone ${tz})::date + 1 order by l."pickupAt"`,
   ]);
+  const collected = await collections.eodSummary(companyId);
   return {
+    overdue: collected.overdue,
+    authorityWarnings: collected.warnings,
     delivered: rows<any>(delivered),
     missingPaperwork: rows<any>(missing).filter((m) => !m.types?.includes('pod') || !m.types?.includes('rate_con')).map((m) => ({ id: m.id, loadNumber: m.loadNumber, missing: ['rate_con', 'pod'].filter((t) => !m.types?.includes(t)) })),
     invoicesSent: rows<any>(sentToday),
@@ -1384,7 +1409,8 @@ async function sendEod(companyId: string) {
   <h3>Delivered today (${d.delivered.length})</h3>${li(d.delivered.map((l) => `#${l.loadNumber} ${l.deliveryCity} · ${l.driverName ?? ''}`), 'None')}
   <h3>Missing paperwork (${d.missingPaperwork.length})</h3>${li(d.missingPaperwork.map((m) => `#${m.loadNumber}: missing ${m.missing.join(', ').replace('rate_con', 'rate confirmation').replace('pod', 'POD')}`), 'All paperwork in')}
   <h3>Invoices sent today (${d.invoicesSent.length})</h3>${li(d.invoicesSent.map((i) => `${i.number} $${Number(i.total).toFixed(2)}`), 'None')}
-  <h3>Tomorrow's pickups (${d.tomorrowPickups.length})</h3>${li(d.tomorrowPickups.map((l) => `#${l.loadNumber} ${l.pickupCity} · ${l.driverName ?? 'No driver'}`), 'None')}`;
+  <h3>Tomorrow's pickups (${d.tomorrowPickups.length})</h3>${li(d.tomorrowPickups.map((l) => `#${l.loadNumber} ${l.pickupCity} · ${l.driverName ?? 'No driver'}`), 'None')}
+  <h3>Overdue: $${d.overdue.amount.toFixed(2)} across ${d.overdue.count} invoice${d.overdue.count === 1 ? '' : 's'}</h3>${d.authorityWarnings.length ? li(d.authorityWarnings, '') : ''}`;
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: co.settings?.timeZone || 'America/Chicago' }).format(new Date());
   // One end-of-day email per company per day, even if the cron job runs twice.
   await mail.send({ kind: 'eod', companyId, fromName: co.name, to, subject: `End of day: ${d.delivered.length} delivered, ${d.missingPaperwork.length} missing paperwork`, html, idempotencyKey: mail.mailKey('eod', companyId, day) });
@@ -1392,5 +1418,6 @@ async function sendEod(companyId: string) {
 }
 
 emailIn.officeRoutes(app, demoRateCon);
+collections.routes(app);
 
 api.route('/', app);

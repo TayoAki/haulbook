@@ -79,6 +79,8 @@ export const env = {
   billingEnforce: e('BILLING_ENFORCE') === 'true',
   /** Lets HaulBook's own team change pricing and company plans through /v1/admin. Unset = admin API off. */
   platformAdminToken: e('PLATFORM_ADMIN_TOKEN'),
+  /** Network days-to-pay across fleets that opted in (plan 09). Off until enough fleets share. */
+  networkDaysToPay: e('NETWORK_DTP') === 'true',
 };
 
 export const has = {

@@ -295,6 +295,49 @@ export async function migrate() {
   );
   create unique index if not exists rate_con_drafts_attachment on rate_con_drafts ("inboundEmailId", "attachmentId");
   create index if not exists rate_con_drafts_open on rate_con_drafts ("companyId", status, "createdAt");
+  -- Collections and days-to-pay (plan 09).
+  alter table brokers add column if not exists "termsDays" integer not null default 30;
+  alter table brokers add column if not exists "dotNumber" text;
+  alter table brokers add column if not exists fmcsa jsonb;
+  alter table brokers add column if not exists "fmcsaCheckedAt" timestamptz;
+  alter table invoices add column if not exists "dueAt" timestamptz;
+  -- Who the invoice was billed to when it went out: 'broker' (direct billing) or 'factor'. Reminders only go for 'broker'.
+  alter table invoices add column if not exists "billedTo" text;
+  update invoices set "billedTo" = case when "sentVia" = 'broker_email' then 'broker' else 'factor' end where "billedTo" is null and "sentAt" is not null;
+  update invoices set "dueAt" = "sentAt" + interval '30 days' where "dueAt" is null and "sentAt" is not null;
+  create index if not exists invoices_open on invoices ("companyId", status, "dueAt");
+  create table if not exists reminders (
+    id text primary key,
+    "companyId" text not null,
+    "invoiceId" text not null references invoices(id) on delete cascade,
+    "brokerId" text,
+    kind text not null,
+    "dueOn" date not null,
+    status text not null default 'queued',
+    subject text,
+    message text,
+    "sentAt" timestamptz,
+    "sentBy" text,
+    "emailId" text,
+    error text,
+    "claimedAt" timestamptz,
+    "createdAt" timestamptz not null default now(),
+    unique ("invoiceId", kind)
+  );
+  create index if not exists reminders_company on reminders ("companyId", status, "dueOn");
+  create table if not exists statements (
+    id text primary key,
+    "companyId" text not null,
+    "brokerId" text not null,
+    "pdfKey" text not null,
+    total numeric(12,2) not null,
+    "invoiceCount" integer not null,
+    "emailedTo" jsonb,
+    "emailId" text,
+    "sentBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists statements_broker on statements ("companyId", "brokerId", "createdAt");
   `);
 }
 
@@ -307,7 +350,7 @@ export function row<T = any>(r: Record<string, unknown>): T {
     if (v === null || v === undefined) continue;
     if (v instanceof Date) out[k] = v.toISOString();
     else if (NUMERIC.has(k)) out[k] = Number(v);
-    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired')) out[k] = JSON.parse(v);
+    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired' || k === 'fmcsa' || k === 'emailedTo')) out[k] = JSON.parse(v);
     else out[k] = v;
   }
   return out as T;

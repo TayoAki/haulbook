@@ -7,7 +7,7 @@ import { recordCost } from './plans';
 
 export interface Attachment { filename: string; content: Uint8Array }
 
-export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork';
+export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'reminder' | 'statement';
 
 export interface MailMessage {
   to: string[];
@@ -145,7 +145,7 @@ export async function deliveryEvent(type: string, data: any) {
   // A late "delivered" never hides a bounce.
   if ((RANK[status] ?? 0) >= (RANK[msg.status] ?? 0)) await sql`update email_messages set status = ${status}, "lastEventAt" = now() where id = ${msg.id}`;
   else await sql`update email_messages set "lastEventAt" = now() where id = ${msg.id}`;
-  if (status === 'bounced' && msg.companyId && msg.kind === 'packet') {
+  if (status === 'bounced' && msg.companyId && ['packet', 'reminder', 'statement'].includes(msg.kind)) {
     const to = (msg.to as string[]).map((x) => x.toLowerCase());
     if (to.length) await sql`update brokers set "emailBouncedAt" = now() where "companyId" = ${msg.companyId} and lower(email) in ${sql(to)}`;
   }
