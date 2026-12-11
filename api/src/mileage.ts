@@ -114,6 +114,24 @@ function provider(): RoutingProvider | null {
   return env.mileage.provider === 'fake' ? fake : here;
 }
 
+/**
+ * Plan 07: a street address to a point, through the same provider (HERE) as truck miles. Costed per call.
+ * null = not configured or no such place; throws ProviderDown when the provider is down or slow.
+ * Callers keep the answer on their own record (facilities), so there is no place cache here.
+ */
+export async function geocodeAddress(companyId: string, address: string, timeoutMs = env.mileage.timeoutMs) {
+  const p = provider();
+  if (!p || !address.trim()) return null;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    return await p.geocode(address.trim(), { companyId, signal: ac.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export const geocoderConfigured = () => !!provider();
+
 export const mileageStatus = () => ({ provider: has.mileage() ? env.mileage.provider : 'off', configured: has.mileage() });
 
 // ---------------------------------------------------------------- caches

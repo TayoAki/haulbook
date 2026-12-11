@@ -1,0 +1,284 @@
+// Trip location on the phone (plan 07, shared with plan 08), without React Native imports so it can be tested with
+// the OS mocked. tripLocation.ts wires it to expo-location, expo-task-manager, the file system and the API.
+//
+// The background task only appends to a location queue on disk and returns; uploads happen in batches when the app
+// runs and on each background wake. Each batch keeps its id across retries (Idempotency-Key), and the server drops
+// duplicate events, so a retried or out-of-order batch never double-counts.
+//
+// Privacy: geofences are armed only for the loads the server says are active for this driver (GET /me/trip-location),
+// and everything stops when the company turns GPS off, the load is delivered or the driver is taken off it.
+
+export type LocKind = 'fix' | 'enter' | 'exit' | 'tap_arrive' | 'tap_depart' | 'edit_arrive' | 'edit_depart';
+export type LocSource = 'geofence' | 'tap' | 'update' | 'driver_edit';
+
+export interface QueuedEvent {
+  loadId: string;
+  kind: LocKind;
+  at: string;
+  source: LocSource;
+  stopKey?: string;
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  reason?: string;
+  /** Set when the event is put in a batch; the batch id is reused on every retry. */
+  batch?: string;
+}
+
+export interface Region { identifier: string; latitude: number; longitude: number; radius: number; place?: string }
+export interface ActiveLoad { loadId: string; loadNumber: string; status: string; regions: Region[] }
+export interface ActiveAnswer { on: boolean; reason: string | null; loads: ActiveLoad[] }
+
+/** What the module remembers between launches (and what the background task reads). */
+export interface Armed { loads: { loadId: string; loadNumber: string; status: string }[]; geofences: boolean; updates: boolean; lastUpload?: string; offReason?: string | null; regionsKey?: string }
+
+export type Perm = 'granted' | 'denied' | 'undetermined';
+export type Level = 'always' | 'while_using' | 'denied' | 'undetermined' | 'unsupported';
+
+export interface Position { coords: { latitude: number; longitude: number; accuracy: number | null }; timestamp: number }
+
+export interface TripDeps {
+  os: string;
+  /** Background location is possible on this phone and build (false on web and in Expo Go). */
+  backgroundCapable: boolean;
+  storage: { get(key: 'queue' | 'armed'): string | null; set(key: 'queue' | 'armed', value: string): void };
+  location: {
+    getForegroundPermissionsAsync(): Promise<{ status: string }>;
+    getBackgroundPermissionsAsync(): Promise<{ status: string }>;
+    requestForegroundPermissionsAsync(): Promise<{ status: string }>;
+    requestBackgroundPermissionsAsync(): Promise<{ status: string }>;
+    getCurrentPositionAsync(o: { accuracy: number }): Promise<Position>;
+    startGeofencingAsync(task: string, regions: { identifier: string; latitude: number; longitude: number; radius: number; notifyOnEnter: boolean; notifyOnExit: boolean }[]): Promise<void>;
+    stopGeofencingAsync(task: string): Promise<void>;
+    hasStartedGeofencingAsync(task: string): Promise<boolean>;
+    startLocationUpdatesAsync(task: string, o: Record<string, unknown>): Promise<void>;
+    stopLocationUpdatesAsync(task: string): Promise<void>;
+    hasStartedLocationUpdatesAsync(task: string): Promise<boolean>;
+  };
+  /** Accuracy.High, Accuracy.Balanced; GeofencingEventType.Enter / Exit. */
+  consts: { high: number; balanced: number; enter: number; exit: number };
+  server: {
+    active(): Promise<ActiveAnswer>;
+    /** ok: stored. stop: the server won't take location for this load any more. drop: refused as bad. retry: no signal / server trouble. */
+    upload(loadId: string, body: { deviceTime: string; events: Omit<QueuedEvent, 'loadId' | 'batch'>[] }, batchId: string): Promise<'ok' | 'stop' | 'drop' | 'retry'>;
+  };
+  now(): Date;
+  newKey(): string;
+  /** Android's foreground service notification (shown while a load is in transit). */
+  notice(loadNumber: string): { title: string; body: string };
+}
+
+export const GEOFENCE_TASK = 'haulbook-geofence';
+export const UPDATES_TASK = 'haulbook-location-updates';
+const MAX_QUEUE = 5000;
+const BATCH = 200;
+
+// ---------------------------------------------------------------- queue
+
+/** A damaged queue file (killed mid-write) starts over instead of breaking every later write. */
+export function readQueue(d: Pick<TripDeps, 'storage'>): QueuedEvent[] {
+  try {
+    const v = JSON.parse(d.storage.get('queue') ?? '[]');
+    return Array.isArray(v) ? v.filter((e) => e && typeof e.loadId === 'string' && typeof e.kind === 'string' && typeof e.at === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function writeQueue(d: Pick<TripDeps, 'storage'>, q: QueuedEvent[]) {
+  // Oldest raw fixes go first when the phone has been offline for very long; taps and geofence events are kept.
+  while (q.length > MAX_QUEUE) {
+    const i = q.findIndex((e) => e.kind === 'fix');
+    q.splice(i >= 0 ? i : 0, 1);
+  }
+  d.storage.set('queue', JSON.stringify(q));
+}
+export function append(d: Pick<TripDeps, 'storage'>, events: QueuedEvent[]) {
+  if (!events.length) return 0;
+  writeQueue(d, [...readQueue(d), ...events]);
+  return events.length;
+}
+
+export function readArmed(d: Pick<TripDeps, 'storage'>): Armed {
+  try {
+    const v = JSON.parse(d.storage.get('armed') ?? 'null');
+    if (v && Array.isArray(v.loads)) return v;
+  } catch { /* fall through */ }
+  return { loads: [], geofences: false, updates: false };
+}
+const writeArmed = (d: Pick<TripDeps, 'storage'>, a: Armed) => d.storage.set('armed', JSON.stringify(a));
+
+// ---------------------------------------------------------------- background task
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/**
+ * The TaskManager handler, for both tasks. Turns OS events into queued events and returns.
+ * Geofence region identifiers are "<loadId>|<stopKey>". Location updates belong to the armed in-transit load.
+ */
+export function handleTaskEvent(d: Pick<TripDeps, 'storage' | 'consts' | 'now'>, task: string, body: { data?: any; error?: { message?: string } | null }): number {
+  if (body.error || !body.data) return 0;
+  if (task === GEOFENCE_TASK) {
+    const { eventType, region } = body.data;
+    const [loadId, stopKey] = String(region?.identifier ?? '').split('|');
+    if (!loadId || !stopKey) return 0;
+    if (!readArmed(d).loads.some((l) => l.loadId === loadId)) return 0; // stopped since: record nothing
+    const kind: LocKind | null = eventType === d.consts.enter ? 'enter' : eventType === d.consts.exit ? 'exit' : null;
+    if (!kind) return 0;
+    return append(d, [{ loadId, kind, at: d.now().toISOString(), source: 'geofence', stopKey }]);
+  }
+  if (task === UPDATES_TASK) {
+    const moving = readArmed(d).loads.find((l) => l.status === 'in_transit');
+    if (!moving) return 0;
+    const locs: Position[] = Array.isArray(body.data.locations) ? body.data.locations : [];
+    return append(d, locs.filter((p) => p?.coords).map((p) => ({
+      loadId: moving.loadId, kind: 'fix' as const, at: iso(p.timestamp), source: 'update' as const,
+      lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: p.coords.accuracy ?? undefined,
+    })));
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- upload
+
+/** Send what's queued, per load, in batches. Stops at the first "no signal". */
+export async function flush(d: TripDeps): Promise<{ sent: number; left: number; stopped: string[] }> {
+  let q = readQueue(d);
+  // Give every unbatched event a batch id first and save it, so a retry after a timeout reuses the same key.
+  const open = new Map<string, { id: string; n: number }>();
+  for (const e of q) {
+    if (e.batch) continue;
+    let b = open.get(e.loadId);
+    if (!b || b.n >= BATCH) { b = { id: d.newKey(), n: 0 }; open.set(e.loadId, b); }
+    e.batch = b.id;
+    b.n++;
+  }
+  writeQueue(d, q);
+  let sent = 0;
+  const stopped: string[] = [];
+  for (const batch of [...new Set(q.map((e) => e.batch!))]) {
+    const events = q.filter((e) => e.batch === batch);
+    const loadId = events[0].loadId;
+    if (stopped.includes(loadId)) { q = q.filter((e) => e.batch !== batch); continue; }
+    const r = await d.server.upload(loadId, { deviceTime: d.now().toISOString(), events: events.map(({ loadId: _l, batch: _b, ...e }) => e) }, batch);
+    if (r === 'retry') break;
+    q = q.filter((e) => e.batch !== batch);
+    if (r === 'ok') sent += events.length;
+    if (r === 'stop') { stopped.push(loadId); q = q.filter((e) => e.loadId !== loadId); }
+    writeQueue(d, q);
+  }
+  writeQueue(d, q);
+  if (sent) writeArmed(d, { ...readArmed(d), lastUpload: d.now().toISOString() });
+  if (stopped.length) {
+    // That load's events are ignored from now on; with no load left, the OS stops too. Other loads keep their geofences
+    // until the next sync re-arms from the server's list.
+    const a = readArmed(d);
+    const rest = a.loads.filter((l) => !stopped.includes(l.loadId));
+    if (rest.length) writeArmed(d, { ...a, loads: rest });
+    else await stopAll(d);
+  }
+  return { sent, left: q.length, stopped };
+}
+
+// ---------------------------------------------------------------- permissions
+
+export async function level(d: TripDeps): Promise<Level> {
+  if (d.os === 'web') return 'unsupported';
+  const fg = (await d.location.getForegroundPermissionsAsync()).status as Perm;
+  if (fg !== 'granted') return fg === 'denied' ? 'denied' : 'undetermined';
+  if (!d.backgroundCapable) return 'while_using';
+  const bg = (await d.location.getBackgroundPermissionsAsync()).status as Perm;
+  return bg === 'granted' ? 'always' : 'while_using';
+}
+
+/** Ask in the order both stores require: while using first, then all the time. Call only after the disclosure. */
+export async function askPermission(d: TripDeps, want: 'while_using' | 'always'): Promise<Level> {
+  if (d.os === 'web') return 'unsupported';
+  const fg = await d.location.requestForegroundPermissionsAsync();
+  if (fg.status !== 'granted') return 'denied';
+  if (want === 'always' && d.backgroundCapable) await d.location.requestBackgroundPermissionsAsync();
+  return level(d);
+}
+
+// ---------------------------------------------------------------- sessions
+
+/**
+ * Arm the OS for the server's list of active loads: geofences around the stops not yet left (Always only), and on
+ * Android a foreground service with a visible notification while a load is in transit (Android does not restart a
+ * closed app for geofence events). Anything not on the list is stopped.
+ */
+export async function arm(d: TripDeps, answer: ActiveAnswer): Promise<Armed> {
+  const prev = readArmed(d);
+  const lv = await level(d);
+  const loads = answer.on ? answer.loads : [];
+  const regions = loads.flatMap((l) => l.regions);
+  const can = lv === 'always';
+  const geofences = can && regions.length > 0;
+  const moving = loads.find((l) => l.status === 'in_transit');
+  const updates = can && d.os === 'android' && !!moving;
+  // Same regions as last time and still running: leave the OS alone (re-arming can repeat "enter" events).
+  const regionsKey = regions.map((r) => `${r.identifier}@${r.latitude},${r.longitude},${r.radius}`).join(';');
+  const same = geofences && prev.geofences && prev.regionsKey === regionsKey && (await d.location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false));
+  if (same) { /* already armed */ }
+  else if (geofences) await d.location.startGeofencingAsync(GEOFENCE_TASK, regions.map((r) => ({ identifier: r.identifier, latitude: r.latitude, longitude: r.longitude, radius: r.radius, notifyOnEnter: true, notifyOnExit: true })));
+  else if (await d.location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await d.location.stopGeofencingAsync(GEOFENCE_TASK);
+  const sameUpdates = updates && prev.updates && prev.loads.find((l) => l.status === 'in_transit')?.loadId === moving?.loadId && (await d.location.hasStartedLocationUpdatesAsync(UPDATES_TASK).catch(() => false));
+  if (sameUpdates) { /* already running */ }
+  else if (updates && moving) {
+    const n = d.notice(moving.loadNumber);
+    await d.location.startLocationUpdatesAsync(UPDATES_TASK, {
+      accuracy: d.consts.balanced, distanceInterval: 200, deferredUpdatesInterval: 5 * 60e3, deferredUpdatesDistance: 1000, pausesUpdatesAutomatically: true,
+      showsBackgroundLocationIndicator: true,
+      foregroundService: { notificationTitle: n.title, notificationBody: n.body, killServiceOnDestroy: false },
+    });
+  } else if (await d.location.hasStartedLocationUpdatesAsync(UPDATES_TASK).catch(() => false)) await d.location.stopLocationUpdatesAsync(UPDATES_TASK);
+  const next: Armed = { loads: loads.map(({ loadId, loadNumber, status }) => ({ loadId, loadNumber, status })), geofences, updates, lastUpload: prev.lastUpload, offReason: answer.on ? null : answer.reason, regionsKey: geofences ? regionsKey : undefined };
+  writeArmed(d, next);
+  return next;
+}
+
+/** On app start, on each sync and after "I've picked up" / "I've delivered": ask the server, then arm or stop. */
+export async function sync(d: TripDeps) {
+  if (d.os === 'web') return readArmed(d);
+  let answer: ActiveAnswer;
+  try {
+    answer = await d.server.active();
+  } catch {
+    return readArmed(d); // no signal: keep what's armed (the server still checks every upload)
+  }
+  const a = await arm(d, answer);
+  await flush(d);
+  return a;
+}
+
+/** "I'm here" / "Leaving": the time now and, with permission, one GPS fix. Queued, then sent. */
+export async function stamp(d: TripDeps, loadId: string, stopKey: string, which: 'arrive' | 'depart') {
+  const at = d.now().toISOString();
+  let pos: Position | null = null;
+  if (d.os !== 'web' && (await d.location.getForegroundPermissionsAsync()).status === 'granted') {
+    pos = await Promise.race([
+      d.location.getCurrentPositionAsync({ accuracy: d.consts.high }).catch(() => null),
+      new Promise<null>((r) => setTimeout(() => r(null), 15_000)),
+    ]);
+  }
+  const ev: QueuedEvent = { loadId, kind: which === 'arrive' ? 'tap_arrive' : 'tap_depart', at, source: 'tap', stopKey };
+  if (pos) Object.assign(ev, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyM: pos.coords.accuracy ?? undefined });
+  append(d, [ev]);
+  const r = await flush(d);
+  return { event: ev, sent: r.left === 0 && !r.stopped.includes(loadId), stopped: r.stopped.includes(loadId) };
+}
+
+/** The driver fixes a time (yard next door, phone died). Needs a reason; the office sees "edited". */
+export async function correct(d: TripDeps, loadId: string, stopKey: string, which: 'arrive' | 'depart', at: string, reason: string) {
+  append(d, [{ loadId, kind: which === 'arrive' ? 'edit_arrive' : 'edit_depart', at, source: 'driver_edit', stopKey, reason: reason.trim() }]);
+  return flush(d);
+}
+
+/** Stop everything (sign-out, or the driver turns location off). Queued events still upload. */
+export async function stopAll(d: TripDeps) {
+  return arm(d, { on: false, reason: null, loads: [] });
+}
+
+export async function status(d: TripDeps) {
+  const a = readArmed(d);
+  return { level: await level(d), armed: a, queued: readQueue(d).length };
+}

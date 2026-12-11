@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.2",
+  "version": "2026-12-11.2-gps",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },
@@ -22,7 +22,7 @@
     "load_board_links": { "label": "DAT and Truckstop links, save a posting", "status": "live" },
     "settlements": { "label": "Driver settlements", "status": "live" },
     "mileage": { "label": "Truck miles and rate per mile", "status": "live" },
-    "gps_detention": { "label": "Automatic detention capture", "status": "coming" },
+    "gps_detention": { "label": "Automatic detention capture", "status": "live" },
     "eld": { "label": "ELD connection (Samsara, Motive)", "status": "coming" },
     "priority_support": { "label": "Priority support (4 business hours)", "status": "live" },
     "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" }

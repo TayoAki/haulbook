@@ -2,33 +2,39 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { companyDeletion, notificationPrefs, type NotifyPrefs, type OfficeEvent } from '../api/http';
+import { companyDeletion, notificationPrefs, type GpsEvent, type OfficeEvent } from '../api/http';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import { PushCard } from './PushCard';
 import { Banner, Body, Button, Card, Field, HStack, Muted, Row, SectionTitle, Toggle } from './ui';
 
-const EVENTS: { key: OfficeEvent; label: string; sub: string }[] = [
+const EVENTS: { key: OfficeEvent | GpsEvent; label: string; sub: string; gps?: boolean }[] = [
   { key: 'extra_reported', label: 'Extra charge waiting', sub: 'A driver reported detention, lumper or another extra' },
   { key: 'pod_arrived', label: 'POD arrived', sub: 'On a delivered load, ready to bill' },
   { key: 'scan_unmatched', label: 'Scan not matched', sub: 'A scan needs filing to a load' },
   { key: 'load_delivered', label: 'Load delivered', sub: 'A driver marked a load delivered' },
+  // Plan 07: only with GPS arrival times on.
+  { key: 'truck_arrived', label: 'Truck arrived', sub: 'A truck got to a pickup or delivery (GPS)', gps: true },
+  { key: 'free_time_ending', label: 'Free time ending', sub: '30 minutes before detention starts, to warn the broker', gps: true },
 ];
+type Prefs = Partial<Record<OfficeEvent | GpsEvent, boolean>>;
 
 /** Office pushes on this user's phone. Never for things you did yourself. */
 export function NotificationSettings() {
-  const { session } = useStore();
+  const { session, data } = useStore();
   const token = session?.mode === 'live' ? session.token : undefined;
-  const [prefs, setPrefs] = useState<NotifyPrefs | null>(null);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const events = EVENTS.filter((e) => !e.gps || data.settings?.gpsArrival);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    if (token) notificationPrefs.get(token).then((r) => setPrefs(r.prefs)).catch(() => {});
+    if (token) notificationPrefs.get(token).then((r) => setPrefs({ ...r.prefs, ...r.gps })).catch(() => {});
   }, [token]);
-  async function set(k: OfficeEvent, v: boolean) {
+  async function set(k: OfficeEvent | GpsEvent, v: boolean) {
     if (!token || !prefs) return;
     setPrefs({ ...prefs, [k]: v });
     try {
-      setPrefs((await notificationPrefs.save(token, { [k]: v })).prefs);
+      const r = await notificationPrefs.save(token, { [k]: v });
+      setPrefs({ ...r.prefs, ...r.gps });
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not save');
@@ -40,8 +46,8 @@ export function NotificationSettings() {
       <PushCard body="Get pushes on this phone for the things you pick below." showWhenOff />
       <Card style={{ paddingVertical: 0 }}>
         {token ? (
-          EVENTS.map((e, i) => (
-            <Row key={e.key} label={e.label} sub={e.sub} icon="notifications-outline" last={i === EVENTS.length - 1}
+          events.map((e, i) => (
+            <Row key={e.key} label={e.label} sub={e.sub} icon="notifications-outline" last={i === events.length - 1}
               right={<Toggle value={!!prefs?.[e.key]} onChange={(v) => set(e.key, v)} />} />
           ))
         ) : (

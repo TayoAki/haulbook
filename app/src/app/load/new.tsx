@@ -34,6 +34,8 @@ export default function NewLoad() {
     loadNumber: '', pickupNumber: '', brokerId: data.brokers[0]?.id ?? '', driverId: '' as string,
     pickupCity: '', pickupAt: at(1, 8), deliveryCity: '', deliveryAt: at(2, 10),
     rate: '', driverPay: '', miles: '', commodity: '', weightLbs: '', notes: '',
+    // Plan 07: facility name and street address of the pickup and delivery (for GPS arrival times and "Open in Maps").
+    pickupFacilityName: '', pickupAddress: '', deliveryFacilityName: '', deliveryAddress: '',
   });
   const [flags, setFlags] = useState<Set<string>>(new Set());
   const [rateCon, setRateCon] = useState<DocPage[]>([]);
@@ -61,7 +63,7 @@ export default function NewLoad() {
   /** Put a reading (from "Read rate con" or an emailed draft) into the form. */
   function fill({ fields, lowConfidence, pages, stops: readStops, source: by }: RateConExtraction) {
     setReadBy(rateConSourceLabel(by));
-    if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type })));
+    if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type, address: x.address, name: x.name })));
     // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
     if (pages?.length) setRateCon(pages);
     setF((p) => ({
@@ -77,6 +79,10 @@ export default function NewLoad() {
       miles: fields.miles != null ? String(fields.miles) : p.miles,
       commodity: fields.commodity ?? p.commodity,
       weightLbs: fields.weightLbs != null ? String(fields.weightLbs) : p.weightLbs,
+      pickupAddress: fields.pickupAddress || p.pickupAddress,
+      pickupFacilityName: fields.pickupFacilityName || p.pickupFacilityName,
+      deliveryAddress: fields.deliveryAddress || p.deliveryAddress,
+      deliveryFacilityName: fields.deliveryFacilityName || p.deliveryFacilityName,
     }));
     if (fields.miles != null) { setMilesFrom('rate_con'); setMilesChoice('agreed'); }
     setFlags(new Set(lowConfidence as string[]));
@@ -143,6 +149,8 @@ export default function NewLoad() {
       // Truck route picked (or nothing typed): the server works the miles out after saving.
       ...(useRoute ? {} : { miles: typedMiles, milesSource: milesFrom }),
       weightLbs: num(f.weightLbs), notes: f.notes || undefined,
+      pickupAddress: f.pickupAddress.trim() || undefined, pickupFacilityName: f.pickupFacilityName.trim() || undefined,
+      deliveryAddress: f.deliveryAddress.trim() || undefined, deliveryFacilityName: f.deliveryFacilityName.trim() || undefined,
       coDriverId: f.driverId && coDriverId && coDriverId !== f.driverId ? coDriverId : undefined,
       coDriverPay: f.driverId && coDriverId && coDriverId !== f.driverId ? num(coDriverPay) : undefined,
       stops: stops.length ? stops.map((x) => ({ ...x, city: x.city.trim() })) : undefined,
@@ -255,6 +263,8 @@ export default function NewLoad() {
 
       <SectionTitle title="Pickup" />
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />
+      <Field label="Shipper / facility" value={f.pickupFacilityName} onChangeText={set('pickupFacilityName')} placeholder="Acme Foods DC" />
+      <Field label="Street address" value={f.pickupAddress} onChangeText={set('pickupAddress')} placeholder="4606 Commerce Dr, Nashville, TN 37211" flagged={flags.has('pickupAddress')} hint="For arrival times and maps. Saved facilities are reused." />
       <DateStepper label="Scheduled" value={f.pickupAt} onChange={set('pickupAt')} flagged={flags.has('pickupAt')} />
 
       <SectionTitle title="Extra stops" action="Add a stop" onAction={() => setStops((s) => [...s, { city: '', type: 'delivery' }])} />
@@ -267,12 +277,15 @@ export default function NewLoad() {
               <Icon name="trash-outline" color={colors.ink3} />
             </Pressable>
           </HStack>
+          <Field label="Street address" value={x.address ?? ''} onChangeText={(v) => setStops((s) => s.map((y, j) => (j === i ? { ...y, address: v } : y)))} placeholder="Optional" />
           <Chips<'pickup' | 'delivery'> value={x.type} onChange={(v) => setStops((s) => s.map((y, j) => (j === i ? { ...y, type: v } : y)))} options={[{ value: 'pickup', label: 'Pickup' }, { value: 'delivery', label: 'Drop' }]} />
         </Card>
       ))}
 
       <SectionTitle title="Delivery" />
       <Field label="City" value={f.deliveryCity} onChangeText={set('deliveryCity')} placeholder="Atlanta, GA" flagged={flags.has('deliveryCity')} hint={tried && errors.deliveryCity ? 'Required' : undefined} />
+      <Field label="Receiver / facility" value={f.deliveryFacilityName} onChangeText={set('deliveryFacilityName')} placeholder="Great Plains Packaging" />
+      <Field label="Street address" value={f.deliveryAddress} onChangeText={set('deliveryAddress')} placeholder="9035 Industrial Pkwy, Atlanta, GA 30336" flagged={flags.has('deliveryAddress')} />
       <DateStepper label="Scheduled" value={f.deliveryAt} onChange={set('deliveryAt')} flagged={flags.has('deliveryAt')} />
 
       <SectionTitle title="Money" />

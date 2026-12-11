@@ -25,6 +25,8 @@ import { ROUTE_KEYS, afterLoadSaved, mileageErrorStatus, mileageSettings, mileag
 import { assignByText } from './trucks';
 import * as settle from './settlements';
 import { registerSettlements } from './settlementRoutes';
+import * as gps from './gps';
+import { linkLoadFacilities } from './facilities';
 
 export const api = new Hono<Env>();
 
@@ -44,6 +46,8 @@ api.onError((err, c) => {
   if (err instanceof settle.SettleError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
+  const gs = gps.gpsErrorStatus(err);
+  if (gs) return c.json(gps.gpsErrorBody(err), gs);
   const ms = mileageErrorStatus(err);
   if (ms) return c.json(bad((err as Error).message), ms);
   console.error(err);
@@ -116,7 +120,8 @@ function cleanStops(v: unknown) {
   return v.map((x: any) => {
     if (!x?.city || typeof x.city !== 'string') throw new HttpError(422, 'Each stop needs a city.');
     if (x.at !== undefined && x.at !== null && x.at !== '' && !isDate(x.at)) throw new HttpError(422, `Stop in ${x.city}: the date is not a date.`);
-    return { city: x.city.trim(), type: x.type === 'delivery' ? 'delivery' : 'pickup', at: x.at || undefined, ref: typeof x.ref === 'string' ? x.ref.trim() : undefined };
+    // facilityId: plan 07. Addresses in the body (stops[i].address) are matched to facilities after saving.
+    return { city: x.city.trim(), type: x.type === 'delivery' ? 'delivery' : 'pickup', at: x.at || undefined, ref: typeof x.ref === 'string' ? x.ref.trim() : undefined, facilityId: typeof x.facilityId === 'string' && x.facilityId ? x.facilityId : undefined };
   });
 }
 
@@ -141,10 +146,11 @@ const demoRateCon = () => {
     loadNumber: 'BW-11088', pickupNumber: 'PU 55377', brokerName: 'Bluewater Logistics', brokerEmail: 'billing@bluewater.example', brokerMc: 'MC 712455',
     pickupCity: 'Little Rock, AR', pickupAt: `${day(2)}T08:00`, deliveryCity: 'Louisville, KY', deliveryAt: `${day(3)}T10:00`,
     rate: 3500, miles: 512, commodity: 'Canned goods', weightLbs: 41000, lowConfidence: ['pickupNumber', 'deliveryAt'] as any[],
+    pickupAddress: '8200 Scott Hamilton Dr, Little Rock, AR 72209', pickupName: 'Delta Canning Co', deliveryAddress: '4400 Produce Rd, Louisville, KY 40218', deliveryName: 'Ohio Valley Grocers DC',
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), push: has.push(), ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -263,6 +269,9 @@ api.post('/cron/:job', async (c) => {
   if (c.req.param('job') === 'inbound') return c.json(await emailIn.retryInbound());
   // Push receipts are checked across all companies at once.
   if (c.req.param('job') === 'push-receipts') return c.json(await checkReceipts());
+  // Plan 07: "free time ends in 30 minutes" (every 5 minutes) and deleting old raw GPS points (daily).
+  if (c.req.param('job') === 'free-time-alerts') return c.json(await gps.freeTimeAlerts());
+  if (c.req.param('job') === 'location-purge') return c.json(await gps.purgeLocation());
   const companies = await sql`select id from companies`;
   const out: Record<string, unknown> = {};
   for (const { id: cid } of companies) {
@@ -482,6 +491,8 @@ app.post('/loads', officeOnly, async (c) => {
   // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
   await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId) })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
+  // Plan 07: pickup, stop and delivery addresses become facilities (geocoded when GPS arrival times are on).
+  await linkLoadFacilities(s.companyId, loadId, b, { geocode: (await gps.gpsState(s.companyId)).on });
   const load = await loadFor(s.companyId, loadId);
   notify(s.companyId, { kind: 'load_assigned', loadId, driverIds: [load.driverId, load.coDriverId], actorUserId: s.userId });
   return c.json(load, 201);
@@ -528,6 +539,8 @@ app.patch('/loads/:id', async (c) => {
   if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
   if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${load.id}`;
   if (s.role === 'office' && ROUTE_KEYS.some((k) => k in b)) await afterLoadSaved(s.companyId, load.id);
+  if (s.role === 'office' && ('pickupAddress' in b || 'deliveryAddress' in b || 'stops' in b))
+    await linkLoadFacilities(s.companyId, load.id, b, { geocode: (await gps.gpsState(s.companyId)).on });
   const after = await loadFor(s.companyId, load.id);
   if (s.role === 'office') {
     // Newly assigned drivers hear "new load"; drivers already on it hear what changed.
@@ -724,15 +737,23 @@ app.post('/loads/:id/accessorials', async (c) => {
   if (!r || !ACC_TYPES.has(r.type)) return c.json(bad('Unknown extra charge type'), 422);
   for (const k of ['arrivedAt', 'departedAt'] as const) if (r[k] && !isDate(r[k])) return c.json(bad('Check-in and check-out need real times.'), 422);
   if ((r.type === 'fuel' || r.type === 'lumper') && !(Number(r.amountPaid) > 0)) return c.json(bad('Enter the amount you paid.'), 422);
+  // Plan 07: detention from a GPS visit keeps a snapshot of the visit as evidence.
+  let evidence: unknown = null;
+  if (r.visitId && r.type === 'detention') {
+    const ev = await gps.detentionEvidence(s.companyId, load, String(r.visitId), { arrivedAt: r.arrivedAt, departedAt: r.departedAt });
+    Object.assign(r, { arrivedAt: ev.arrivedAt, departedAt: ev.departedAt });
+    evidence = ev.evidence;
+  }
   return once(c, s.companyId, async () => {
   const receipt = await storeUploads(s.companyId, `loads/${load.id}/receipts`, asFiles(body.files), asFiles(body.samples));
   const co = await company(s.companyId);
   const rule: AccessorialRule = co.settings.rules?.[r.type as AccessorialType] ?? defaultSettings().rules[r.type as AccessorialType];
   const priced = priceFromRule(r, rule);
   const accId = id('a');
-  await sql`insert into accessorials (id, "companyId", "loadId", type, "arrivedAt", "departedAt", days, "amountPaid", "minutesOff", "stopCity", note, receipt, unit, quantity, "customerRate", "driverRate", "billCustomer", "payDriver")
+  await sql`insert into accessorials (id, "companyId", "loadId", type, "arrivedAt", "departedAt", days, "amountPaid", "minutesOff", "stopCity", note, receipt, unit, quantity, "customerRate", "driverRate", "billCustomer", "payDriver", "visitId", evidence)
     values (${accId}, ${s.companyId}, ${load.id}, ${r.type}, ${r.arrivedAt ?? null}, ${r.departedAt ?? null}, ${r.days ?? null}, ${r.amountPaid ?? null}, ${r.minutesOff ?? null}, ${r.stopCity ?? null}, ${r.note ?? null},
-            ${receipt.length ? json(receipt) : null}::jsonb, ${priced.unit}, ${priced.quantity}, ${priced.customerRate}, ${priced.driverRate}, ${priced.billCustomer}, ${priced.payDriver})`;
+            ${receipt.length ? json(receipt) : null}::jsonb, ${priced.unit}, ${priced.quantity}, ${priced.customerRate}, ${priced.driverRate}, ${priced.billCustomer}, ${priced.payDriver},
+            ${evidence ? String(r.visitId) : null}, ${evidence ? json(evidence) : null}::jsonb)`;
   const [a] = await sql`select * from accessorials where id = ${accId}`;
   notify(s.companyId, { kind: 'extra_reported', accessorialId: accId, actorUserId: s.userId });
   return { status: 201, body: accOut(row(a)) };
@@ -797,7 +818,7 @@ async function draftInvoice(companyId: string, loadId: string) {
 
 async function packetFor(companyId: string, loadId: string, inv: any) {
   const co = await company(companyId);
-  const { load, docs, broker } = await loadContext(companyId, loadId);
+  const { load, docs, broker, accs } = await loadContext(companyId, loadId);
   const ordered = ['rate_con', 'pod', 'bol', 'lumper', 'scale'].flatMap((t) => docs.filter((d) => d.type === t));
   const pdf = await buildPacket({
     company: { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.billingMode === 'direct' ? co.name : co.settings.factorName },
@@ -805,6 +826,9 @@ async function packetFor(companyId: string, loadId: string, inv: any) {
     load,
     invoice: { number: inv.number, lines: inv.lines, total: inv.total, date: inv.sentAt ?? new Date().toISOString() },
     docs: ordered,
+    // Plan 07: a "Detention record" page after the POD for approved detention with GPS evidence.
+    detention: accs.filter((a) => a.type === 'detention' && a.status === 'approved' && a.evidence).map((a) => ({ arrivedAt: a.arrivedAt, departedAt: a.departedAt, quantity: a.quantity, evidence: a.evidence })),
+    timeZone: co.settings?.timeZone || 'America/Chicago',
   });
   const key = `${companyId}/packets/${inv.number}-${load.loadNumber.replace(/[^\w-]/g, '')}.pdf`;
   await putFile(key, pdf, 'application/pdf');
@@ -1105,6 +1129,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
   Object.assign(next, mileageSettings(b));
+  Object.assign(next, await gps.gpsSettings(s.companyId, b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1302,5 +1327,6 @@ async function sendEod(companyId: string) {
 
 emailIn.officeRoutes(app, demoRateCon);
 registerMileage(app);
+gps.registerGps(app, { once });
 
 api.route('/', app);

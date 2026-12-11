@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, QuickBooksMapping, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, Facility, LoadStops, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, QuickBooksMapping, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -157,6 +157,8 @@ export function httpApi(token: string): HaulbookApi {
     },
 
     reviewAccessorial: (id, patch) => call<Accessorial>('PATCH', `/accessorials/${id}`, patch),
+    loadStops: (loadId) => call<LoadStops>('GET', `/loads/${loadId}/stops`),
+    updateFacility: (id, patch) => call<Facility>('PATCH', `/facilities/${id}`, patch),
     draftInvoice: (loadId) => call<Invoice>('POST', `/loads/${loadId}/invoice/draft`),
     sendPackets: (loadIds) => call<Invoice[]>('POST', '/packets/send', { loadIds }),
     exportPackets: (loadIds) => call('POST', '/packets/export', { loadIds }),
@@ -232,10 +234,29 @@ export const pushDevices = {
 
 export type OfficeEvent = 'extra_reported' | 'pod_arrived' | 'scan_unmatched' | 'load_delivered';
 export type NotifyPrefs = Record<OfficeEvent, boolean>;
+/** Plan 07 alerts (off until turned on). */
+export type GpsEvent = 'truck_arrived' | 'free_time_ending';
+type PrefsAnswer = { prefs: NotifyPrefs; gps?: Record<GpsEvent, boolean>; configured: boolean };
 /** Office pushes this user gets on their phone. */
 export const notificationPrefs = {
-  get: (token: string) => request<{ prefs: NotifyPrefs; configured: boolean }>(token, 'GET', '/me/notifications'),
-  save: (token: string, patch: Partial<NotifyPrefs>) => request<{ prefs: NotifyPrefs; configured: boolean }>(token, 'PATCH', '/me/notifications', patch),
+  get: (token: string) => request<PrefsAnswer>(token, 'GET', '/me/notifications'),
+  save: (token: string, patch: Partial<NotifyPrefs & Record<GpsEvent, boolean>>) => request<PrefsAnswer>(token, 'PATCH', '/me/notifications', patch),
+};
+
+/** Plan 07: the phone's trip location module talks to the server through these (also from the background task). */
+export const tripLocationApi = {
+  active: (token: string) => request<{ on: boolean; reason: string | null; loads: { loadId: string; loadNumber: string; status: string; regions: { identifier: string; latitude: number; longitude: number; radius: number; place?: string }[] }[] }>(token, 'GET', '/me/trip-location'),
+  /** ok / stop (the server won't take location for this load) / drop (refused as bad) / retry (no signal or server trouble). */
+  async upload(token: string, loadId: string, body: unknown, batchId: string): Promise<'ok' | 'stop' | 'drop' | 'retry'> {
+    try {
+      await request(token, 'POST', `/loads/${loadId}/location`, body, { 'idempotency-key': batchId });
+      return 'ok';
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500 || e.status === 401) return 'retry';
+      if (e.status === 409 || e.status === 403 || e.status === 404 || e.status === 402) return 'stop';
+      return 'drop';
+    }
+  },
 };
 
 /** The owner deletes the company (App Store rule): every login stops at once, the data purge is queued. */

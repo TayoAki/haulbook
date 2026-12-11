@@ -70,6 +70,9 @@ export interface Accessorial {
   stopCity?: string; // extra stop
   note?: string;
   receipt?: DocPage[];
+  /** Plan 07: detention reported from a GPS visit, and the snapshot of that visit taken at report time. */
+  visitId?: string;
+  evidence?: DetentionEvidence;
   // What the office decides
   status: AccessorialStatus;
   unit: RateUnit;
@@ -151,7 +154,75 @@ export interface Load {
   milesNote?: string;
   /** Typed miles, or the invoice has gone out: routing never changes `miles`. */
   milesLocked?: boolean;
+  /** Plan 07: the pickup and delivery facilities (address and pin). */
+  pickupFacilityId?: string;
+  deliveryFacilityId?: string;
+  /** Book a load / edit: street addresses, matched to facilities by the server. Not returned on reads. */
+  pickupAddress?: string;
+  pickupFacilityName?: string;
+  deliveryAddress?: string;
+  deliveryFacilityName?: string;
 }
+
+// ---- GPS arrival and departure (plan 07)
+
+/** A pickup or delivery place the fleet goes to. The same address is the same facility on every load. */
+export interface Facility {
+  id: string;
+  name: string;
+  address: string;
+  lat?: number;
+  lng?: number;
+  radiusM: number;
+  /** Where the pin came from. None = no pin yet. */
+  source?: 'geocode' | 'office_pin' | 'driver_fix';
+  geocodeError?: string;
+}
+
+export type VisitFlag = 'clock_skew' | 'no_exit' | 'far_from_facility' | 'edited' | 'no_pin';
+export type VisitSource = 'geofence' | 'tap' | 'driver_edit';
+export interface Visit {
+  id: string;
+  stopKey: string;
+  facilityId?: string;
+  arrivedAt?: string;
+  departedAt?: string;
+  arrivedBy?: VisitSource;
+  departedBy?: VisitSource;
+  distanceM?: number;
+  accuracyM?: number;
+  verified: boolean;
+  flags: VisitFlag[];
+  onSiteMinutes?: number;
+  editReason?: string;
+}
+/** A stop of a load with its facility. stopKey: pickup, s0..s9, delivery. */
+export interface StopPlace {
+  stopKey: string;
+  label: string;
+  city: string;
+  facilityId?: string | null;
+  name?: string;
+  address?: string;
+  lat?: number | null;
+  lng?: number | null;
+  radiusM?: number;
+}
+export interface DetentionOffer { visitId: string; stopKey: string; place: string; city: string; arrivedAt: string; departedAt: string; onSiteMinutes: number; verified: boolean }
+export interface LoadStops {
+  gps: { on: boolean; reason: string | null; freeHours: number; recording?: boolean };
+  stops: StopPlace[];
+  visits: Visit[];
+  detention: DetentionOffer[];
+}
+export interface DetentionEvidence {
+  visit: Visit;
+  stop: { stopKey: string; label: string; city: string; name?: string | null; address?: string | null; lat?: number | null; lng?: number | null; radiusM?: number };
+  freeHours: number;
+  matchesGps: boolean;
+  takenAt: string;
+}
+export interface GpsSettings { mergeMinutes: number; skewMinutes: number; noExitHours: number; retentionDays: number; afterDeliveryMinutes: number; on: boolean; geocoder: boolean }
 
 export type MilesSource = 'rate_con' | 'typed' | 'here' | 'fake' | 'pcmiler';
 
@@ -258,7 +329,7 @@ export interface PaperworkRequest {
   createdAt: string;
 }
 
-export interface LoadStop { city: string; type: 'pickup' | 'delivery'; at?: string; ref?: string }
+export interface LoadStop { city: string; type: 'pickup' | 'delivery'; at?: string; ref?: string; facilityId?: string; /** write-only: matched to a facility */ address?: string; name?: string }
 
 /** draft → exported (downloaded for the factor's portal) → sent (submitted) → paid. Funded is tracked on its own. */
 export type InvoiceStatus = 'draft' | 'exported' | 'sent' | 'paid';
@@ -315,7 +386,7 @@ export interface RateConDraft {
   source?: string;
   fields: Partial<Load> & { brokerName?: string; brokerEmail?: string; brokerMc?: string };
   lowConfidence: string[];
-  stops?: { city: string; type: 'pickup' | 'delivery' }[];
+  stops?: { city: string; type: 'pickup' | 'delivery'; address?: string; name?: string }[];
   pages: DocPage[];
   /** A load with the same load number is already booked: attach this as its rate con instead. */
   duplicateOf?: { loadId: string; loadNumber: string };
@@ -376,6 +447,9 @@ export interface Settings {
   autoMilesSetting?: boolean;
   /** How far back to look for the previous delivery (empty miles). */
   deadheadHours?: number;
+  /** Plan 07: "GPS arrival times" for the company (off by default), and the visit rules. */
+  gpsArrival?: boolean;
+  gps?: GpsSettings;
   /** Driver settlements: weekly statements (on unless turned off). */
   settlements?: SettlementSettings;
   integrations: {

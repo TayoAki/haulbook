@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { ACCESSORIAL_ICONS } from '../../components/domain';
+import { EvidenceCard } from '../../components/gps';
 import { Body, Button, Card, Empty, Field, H2, HStack, Icon, Muted, PaperThumb, Row, Screen, SectionTitle, Toggle } from '../../components/ui';
 import { ACCESSORIAL_LABELS, describeAccessorial } from '../../lib/billing';
 import { fmtDayTime, formatMoney } from '../../lib/format';
@@ -74,6 +75,7 @@ export default function ReviewExtra() {
         <Row label="Reported" value={fmtDayTime(a.reportedAt)} last={!a.note} />
         {a.note ? <View style={{ paddingVertical: 12 }}><Muted>Note</Muted><Body>{a.note}</Body></View> : null}
       </Card>
+      {a.evidence ? <EvidenceCard e={a.evidence} reported={a} /> : a.type === 'detention' && data.settings.gpsArrival ? <Muted>Typed by the driver: no GPS times on this report.</Muted> : null}
       {a.receipt?.length ? (
         <HStack>{a.receipt.map((p, i) => <PaperThumb key={i} page={p} width={80} label="Receipt" />)}</HStack>
       ) : null}

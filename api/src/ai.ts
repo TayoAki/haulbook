@@ -119,7 +119,7 @@ function jevImage(p: Page) {
 
 // ---------------------------------------------------------------- rate confirmations
 
-const FIELDS = ['loadNumber', 'pickupNumber', 'brokerName', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'miles', 'commodity', 'weightLbs'] as const;
+const FIELDS = ['loadNumber', 'pickupNumber', 'brokerName', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'miles', 'commodity', 'weightLbs', 'pickupAddress', 'deliveryAddress'] as const;
 export type RateConField = (typeof FIELDS)[number];
 
 export interface RateCon extends RateConFields {
@@ -134,6 +134,7 @@ Rules:
 - loadNumber: the broker's load / order / shipment number.
 - pickupNumber: the shipper's pickup / PU / confirmation number (not the load number). Empty string if none.
 - Cities as "City, ST". pickupCity is the first pickup, deliveryCity the final delivery; any stops in between go in stops, in order.
+- pickupAddress / deliveryAddress and each stop's address: the facility's street address as printed, "Street, City, ST ZIP". pickupName / deliveryName and each stop's name: the shipper / consignee / facility name. "" if not printed; never the broker's own office address.
 - pickupAt / deliveryAt: the scheduled appointment as local time "YYYY-MM-DDTHH:mm" (no timezone). If only a date, use 08:00. Today is ${today.toISOString().slice(0, 10)}; infer the year from it.
 - rate: the total agreed carrier pay in US dollars, all in (line haul plus fuel if it is part of the agreed total). Never a detention, layover, TONU or penalty amount.
 - Use "" or 0 for anything the document does not state.
@@ -147,10 +148,11 @@ const RATE_CON_SCHEMA = {
     loadNumber: str, pickupNumber: str, brokerName: str, brokerEmail: str, brokerMc: str,
     pickupCity: str, pickupAt: str, deliveryCity: str, deliveryAt: str,
     rate: num, miles: num, commodity: str, weightLbs: num,
-    stops: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { city: str, type: { type: 'string', enum: ['pickup', 'delivery'] } }, required: ['city', 'type'] } },
+    pickupAddress: str, pickupName: str, deliveryAddress: str, deliveryName: str,
+    stops: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { city: str, type: { type: 'string', enum: ['pickup', 'delivery'] }, address: str, name: str }, required: ['city', 'type', 'address', 'name'] } },
     lowConfidence: { type: 'array', items: { type: 'string', enum: [...FIELDS] } },
   },
-  required: ['loadNumber', 'pickupNumber', 'brokerName', 'brokerEmail', 'brokerMc', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'miles', 'commodity', 'weightLbs', 'stops', 'lowConfidence'],
+  required: ['loadNumber', 'pickupNumber', 'brokerName', 'brokerEmail', 'brokerMc', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'miles', 'commodity', 'weightLbs', 'pickupAddress', 'pickupName', 'deliveryAddress', 'deliveryName', 'stops', 'lowConfidence'],
 };
 
 /** Map validate()'s field names onto the form's. */
