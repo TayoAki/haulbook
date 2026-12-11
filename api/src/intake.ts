@@ -8,6 +8,7 @@ import { officeOnly, type Env } from './auth';
 import { matchBroker, rateConForm } from './brokers';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
+import * as driverEmail from './driver-email';
 import * as mail from './mail';
 import { recordCost } from './plans';
 import { extFor, fileUrl, putFile } from './storage';
@@ -63,7 +64,8 @@ async function companyForRecipients(addrs: string[]) {
   for (const a of addrs.map(bareAddress)) {
     const [local, domain] = a.split('@');
     if (domain !== env.inboundDomain || !local) continue;
-    const token = local.split('-').pop()!;
+    // "+tag" (driver paperwork replies, driver-email.ts) still reaches the company.
+    const token = local.split('+')[0].split('-').pop()!;
     if (token.length < 8) continue;
     const [c] = await sql`select id from companies where "inboundToken" = ${token}`;
     if (c && c.id !== DEMO_CO) return c.id as string;
@@ -176,6 +178,9 @@ export async function processInbound(inboundId: string) {
       return;
     }
 
+    // Mail from an address on a driver's record is driver paperwork, not a rate con (driver-email.ts).
+    if (await driverEmail.handleInbound(m, email)) return;
+
     const knownSender = await isKnownSender(cid, m.fromAddr);
     const [co] = await sql`select name, "mcNumber" from companies where id = ${cid}`;
     const atts = (await mail.listAttachments(m.resendEmailId)).slice(0, MAX_ATTACHMENTS);
@@ -225,7 +230,8 @@ export async function processInbound(inboundId: string) {
   } catch (e) {
     const msg = (e as Error).message.slice(0, 300);
     await sql`update inbound_emails set status = 'failed', error = ${msg} where id = ${m.id}`;
-    if (m.tries >= MAX_TRIES) {
+    const [k] = await sql`select kind from inbound_emails where id = ${m.id}`;
+    if (m.tries >= MAX_TRIES && k?.kind !== 'driver_docs') {
       // Out of retries: the office still sees the email.
       await addDraft({ companyId: cid, inbound: m, attachmentId: 'failed', reason: `HaulBook could not fetch this email (${msg}). Ask the broker to send it again.`, knownSender: false });
     }

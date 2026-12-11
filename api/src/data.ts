@@ -19,6 +19,7 @@ import { readingOut } from './tickets';
 import { gpsSettingsOut } from './gps';
 import { facilitiesByIds } from './facilities';
 import { sharesFor, trackingSettingsOut } from './tracking';
+import { settingsOut as driverEmailOut } from './driver-email';
 
 /** Plan 07: the facilities the snapshot's loads point at (address and pin of each pickup, stop and delivery). */
 const facilitiesFor = (companyId: string, loads: any[]) =>
@@ -79,6 +80,8 @@ export async function settingsOut(companyId: string) {
     integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus(), eld: await eldBrief(companyId) },
     /** The company's rate con address. Missing when rate cons by email is off. */
     inboundEmail: (await inboundInfo(companyId)) ?? undefined,
+    /** Driver paperwork by email: the address drivers send to and the two switches. */
+    driverEmail: driverEmailOut(c.settings, await inboundInfo(companyId)),
   };
 }
 
@@ -92,7 +95,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       sql`select a.* from accessorials a join loads l on l.id = a."loadId" where a."companyId" = ${companyId} and l."pickupAt" > now() - interval '120 days'`,
       sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid", "dueAt", "billedTo" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
       // push: can this driver's phone get notifications? on / off (turned off or phone gone) / never (never set up)
-      sql`select id, name, phone, truck, active, "payType", "payBasis",
+      sql`select id, name, phone, truck, active, "payType", "payBasis", emails, "emailLang",
           case when exists (select 1 from push_devices p where p."userId" = users.id and p."disabledAt" is null) then 'on'
                when users."pushDeniedAt" is not null or exists (select 1 from push_devices p where p."userId" = users.id) then 'off'
                else 'never' end as push

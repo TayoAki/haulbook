@@ -101,7 +101,8 @@ export default function Inbox() {
 function Row({ doc, on, onPress }: { doc: LoadDocument; on: boolean; onPress: () => void }) {
   const { data } = useStore();
   const load = data.loads.find((l) => l.id === doc.loadId);
-  const driver = data.drivers.find((d) => d.id === load?.driverId);
+  // Emailed scans know who sent them even before they have a load.
+  const driver = data.drivers.find((d) => d.id === (doc.source === 'email' ? doc.uploadedById : load?.driverId)) ?? data.drivers.find((d) => d.id === load?.driverId);
   const status = doc.reviewStatus ?? 'new';
   const flagged = (doc.check && (!doc.check.signed || !doc.check.legible)) || doc.fields?.mentionsLoad === false || !!doc.esign?.flags.some((f) => f !== 'no_gps');
   return (
@@ -113,12 +114,14 @@ function Row({ doc, on, onPress }: { doc: LoadDocument; on: boolean; onPress: ()
           <Muted>{fmtDayTime(doc.uploadedAt).replace(/^\w+, /, '')}</Muted>
         </HStack>
         <Muted numberOfLines={1}>{load ? `#${load.loadNumber}` : 'No load'} · {driver?.name ?? (load ? 'No driver' : 'Unmatched')}</Muted>
+        {doc.mail ? <Muted numberOfLines={1}>Email: {doc.mail.subject || '(no subject)'}</Muted> : null}
         {doc.esign ? <Muted numberOfLines={1}>{doc.esign.refused ? 'Refused' : 'Signed'} by {doc.esign.signerName}, {fmtDayTime(doc.esign.signedAt)}</Muted> : null}
         <HStack gap={6} style={{ marginTop: 4, flexWrap: 'wrap' }}>
           {status !== 'new' ? <Pill label={REVIEW[status].label} tone={REVIEW[status].tone} /> : null}
           <EsignBadge doc={doc} />
           {!doc.loadId ? <Pill label="Pick a load" tone="amber" icon="help" /> : null}
           {doc.matchedBy === 'ocr' ? <Pill label="Matched by text" tone="blue" icon="sparkles" /> : null}
+          {doc.source === 'email' ? <Pill label="Emailed" tone="blue" icon="mail-outline" /> : null}
           {flagged ? <Pill label="Check this" tone="red" icon="alert" /> : null}
         </HStack>
       </View>

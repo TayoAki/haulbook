@@ -53,7 +53,14 @@ export interface LoadDocument {
   reviewStatus?: ReviewStatus;
   reviewNote?: string;
   reviewedAt?: string;
-  matchedBy?: 'driver' | 'office' | 'ocr';
+  matchedBy?: 'driver' | 'office' | 'ocr' | 'email';
+  /** 'email': the driver emailed it to the company address. mail = that email (sender, subject, their words). */
+  source?: 'email';
+  /** The user who uploaded it (driver or office user). */
+  uploadedById?: string;
+  mail?: { from: string; subject: string; text?: string; receivedAt: string; kind?: 'fuel' };
+  /** The rescan request also went to the driver by email. */
+  rescanEmailedAt?: string;
   /** HaulBook PDF: current version (1 = as uploaded), when it was last edited, and a name for combined/edited files. */
   version?: number;
   editedAt?: string;
@@ -141,6 +148,10 @@ export interface Driver {
   payBasis?: PayBasis;
   /** Office view: can this driver's phone get pushes? never = no app / never allowed. */
   push?: 'on' | 'off' | 'never';
+  /** The driver's own email addresses. Mail from them to the company address is filed as their paperwork. */
+  emails?: string[];
+  /** Language of the emails HaulBook sends them. Unset = the phone's language, else English. */
+  emailLang?: 'en' | 'es';
 }
 
 export interface Broker {
@@ -486,6 +497,9 @@ export interface PaperworkRequest {
   types: DocType[];
   note?: string;
   createdAt: string;
+  /** Also emailed to the driver (no working push, or "Also email requests to drivers"). */
+  emailedAt?: string;
+  emailedTo?: string[];
 }
 
 export interface LoadStop { city: string; type: 'pickup' | 'delivery'; at?: string; ref?: string; facilityId?: string; /** write-only: matched to a facility */ address?: string; name?: string }
@@ -601,6 +615,8 @@ export interface Settings {
   officeEmails?: string[];
   /** The company's rate con address (rate cons by email). Missing when that's off on the server. */
   inboundEmail?: { address: string; retired: { address: string; retiredAt: string }[]; enabled: boolean; sample: boolean };
+  /** Driver paperwork by email: drivers send photos to the same address. available = email in and out set up on the server. */
+  driverEmail?: { enabled: boolean; alsoEmailRequests: boolean; address: string | null; available: boolean };
   /** QuickBooks is optional. When connected, approved invoices sync on their own unless this is off. */
   quickbooksAutoSync?: boolean;
   quickbooksAttachPacket?: boolean;

@@ -102,7 +102,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
       <Card style={{ gap: 8 }}>
         <HStack style={{ justifyContent: 'space-between' }}>
           <Label>Load</Label>
-          {doc.matchedBy ? <Pill label={doc.matchedBy === 'ocr' ? 'Matched from scan text' : doc.matchedBy === 'office' ? 'Set by office' : 'Picked by driver'} tone={doc.matchedBy === 'ocr' ? 'blue' : 'neutral'} icon={doc.matchedBy === 'ocr' ? 'sparkles' : undefined} /> : null}
+          {doc.matchedBy ? <Pill label={doc.matchedBy === 'ocr' ? 'Matched from scan text' : doc.matchedBy === 'office' ? 'Set by office' : doc.matchedBy === 'email' ? 'Matched from email' : 'Picked by driver'} tone={doc.matchedBy === 'ocr' || doc.matchedBy === 'email' ? 'blue' : 'neutral'} icon={doc.matchedBy === 'ocr' ? 'sparkles' : doc.matchedBy === 'email' ? 'mail-outline' : undefined} /> : null}
         </HStack>
         {load ? (
           <Pressable accessibilityRole="button" onPress={() => router.push(`/load/${load.id}`)}>
@@ -183,8 +183,17 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
         <Chips<DocType> value={doc.type} onChange={(t) => act('type', { type: t })} options={TYPES.map((t) => ({ value: t, label: DOC_LABELS[t] }))} />
       </Card>
 
+      {doc.mail ? (
+        <Card style={{ gap: 4 }}>
+          <Label>Emailed by the driver{doc.mail.kind === 'fuel' ? ' · fuel receipt' : ''}</Label>
+          <Body style={{ fontWeight: '700' }}>{doc.mail.subject || '(no subject)'}</Body>
+          <Muted>From {doc.mail.from} · {fmtDayTime(doc.mail.receivedAt)}</Muted>
+          {doc.mail.text ? <Body style={{ color: colors.ink2 }}>{doc.mail.text}</Body> : null}
+        </Card>
+      ) : null}
+      {doc.rescanEmailedAt ? <Muted>Rescan request emailed to the driver {fmtDayTime(doc.rescanEmailedAt)}.</Muted> : null}
       <Muted>
-        Scanned by {doc.uploadedBy === 'driver' ? data.drivers.find((d) => d.id === load?.driverId)?.name ?? 'a driver' : 'the office'} · {fmtDayTime(doc.uploadedAt)}
+        {doc.source === 'email' ? 'Emailed' : 'Scanned'} by {doc.uploadedBy === 'driver' ? data.drivers.find((d) => d.id === load?.driverId)?.name ?? 'a driver' : 'the office'} · {fmtDayTime(doc.uploadedAt)}
         {doc.reviewedAt ? ` · reviewed ${fmtDayTime(doc.reviewedAt)}` : ''}
       </Muted>
     </View>

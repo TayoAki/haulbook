@@ -2,10 +2,10 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { getApi } from '../../api';
 import { ApiError } from '../../api/http';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { StatusPill } from '../../components/domain';
 import { Table } from '../../components/Table';
-import { AdminPage, Banner, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
+import { AdminPage, Banner, Body, Button, Card, Chips, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { addDays, formatMoney, shortCity, startOfWeek } from '../../lib/format';
 import { basisLabel } from '../../lib/settlements';
 import { useStore } from '../../store/AppStore';
@@ -18,6 +18,9 @@ function PushPill({ d }: { d: Driver }) {
   return d.push === 'on' ? <Pill label="Push on" tone="green" icon="notifications-outline" /> : d.push === 'off' ? <Pill label="Push off" tone="amber" icon="notifications-off-outline" /> : <Pill label="Not set up" />;
 }
 
+/** "a@x.com, b@y.com" -> list (the server checks each one). */
+const emailList = (v: string) => v.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+
 const fmtPhone = (p: string) => (p.length === 10 ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : p);
 
 /** Drivers: who can sign in to the driver app, their truck and what they're on now. */
@@ -25,7 +28,29 @@ export default function Drivers() {
   const { data, addDriver, updateDriver, session } = useStore();
   const wide = useWide();
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ name: '', phone: '', pin: '', truck: '' });
+  const [f, setF] = useState({ name: '', phone: '', pin: '', truck: '', email: '' });
+  const [emailFor, setEmailFor] = useState<string | null>(null);
+  const [mailForm, setMailForm] = useState<{ emails: string; lang: 'en' | 'es' }>({ emails: '', lang: 'en' });
+  const [mailErr, setMailErr] = useState<string | null>(null);
+  const byEmail = data.settings?.driverEmail;
+  function editEmail(d: Driver) {
+    setEmailFor(d.id);
+    setMailErr(null);
+    setMailForm({ emails: (d.emails ?? []).join(', '), lang: d.emailLang ?? 'en' });
+  }
+  async function saveEmail() {
+    if (!emailFor) return;
+    setBusy(true);
+    setMailErr(null);
+    try {
+      await updateDriver(emailFor, { emails: emailList(mailForm.emails), emailLang: mailForm.lang });
+      setEmailFor(null);
+    } catch (e) {
+      setMailErr(e instanceof Error ? e.message : 'Could not save the email');
+    } finally {
+      setBusy(false);
+    }
+  }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [seatConfirm, setSeatConfirm] = useState<string | null>(null);
@@ -64,8 +89,9 @@ export default function Drivers() {
     setBusy(true);
     setErr(null);
     try {
-      await addDriver({ ...f, confirmExtraSeat });
-      setF({ name: '', phone: '', pin: '', truck: '' });
+      const { email, ...rest } = f;
+      await addDriver({ ...rest, ...(email.trim() ? { emails: emailList(email) } : {}), confirmExtraSeat });
+      setF({ name: '', phone: '', pin: '', truck: '', email: '' });
       setAdding(false);
       setSeatConfirm(null);
     } catch (e) {
@@ -86,6 +112,8 @@ export default function Drivers() {
         <Field style={wide ? { flex: 1 } : undefined} label="PIN (4–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
         <Field style={wide ? { flex: 1 } : undefined} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" />
       </View>
+      <Field label="Email (optional)" value={f.email} onChangeText={(v) => setF({ ...f, email: v })} autoCapitalize="none" keyboardType="email-address" placeholder="driver@gmail.com"
+        hint="Photos they email from this address to your HaulBook address are filed on their load." />
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
       {seatConfirm ? <Banner tone="amber" title={seatConfirm} body="Your plan's included drivers are all in use." action="Add driver" onAction={() => save(true)} /> : null}
       <HStack gap={8}>
@@ -104,7 +132,27 @@ export default function Drivers() {
         <Button small variant="secondary" title="Cancel" onPress={() => setPinFor(null)} />
         <Button small title="Save PIN" disabled={newPin.length < 4} onPress={async () => { await updateDriver(pinFor, { pin: newPin }); setPinFor(null); setNewPin(''); }} />
       </HStack>
-      <Button small variant="secondary" icon="cash-outline" title="Pay setup and deductions" onPress={() => { const d = pinFor; setPinFor(null); router.push(`/driver-pay/${d}`); }} style={{ alignSelf: 'flex-start' }} />
+      <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+        <Button small variant="secondary" icon="cash-outline" title="Pay setup and deductions" onPress={() => { const d = pinFor; setPinFor(null); router.push(`/driver-pay/${d}`); }} />
+        <Button small variant="secondary" icon="mail-outline" title="Email" onPress={() => { const d = data.drivers.find((x) => x.id === pinFor); setPinFor(null); if (d) editEmail(d); }} />
+      </HStack>
+    </Card>
+  ) : null;
+
+  const mailDriver = data.drivers.find((d) => d.id === emailFor);
+  const emailCard = mailDriver ? (
+    <Card style={{ gap: 10 }}>
+      <Body style={{ fontWeight: '700' }}>Email for {mailDriver.name}</Body>
+      <Field label="Email addresses" value={mailForm.emails} onChangeText={(v) => setMailForm({ ...mailForm, emails: v })} autoCapitalize="none" keyboardType="email-address"
+        placeholder="driver@gmail.com" hint="Up to 3, separated by commas. Leave empty to remove." />
+      <Muted>Language of HaulBook's emails to them</Muted>
+      <Chips<'en' | 'es'> value={mailForm.lang} onChange={(v) => setMailForm({ ...mailForm, lang: v })} options={[{ value: 'en', label: 'English' }, { value: 'es', label: 'Español' }]} />
+      {mailErr ? <Text style={{ color: colors.red, fontWeight: '600' }}>{mailErr}</Text> : null}
+      <HStack gap={8}>
+        <Button small variant="secondary" title="Cancel" onPress={() => setEmailFor(null)} />
+        <Button small title="Save email" loading={busy} onPress={saveEmail} />
+      </HStack>
+      {byEmail?.address ? <Muted>They send paperwork photos to {byEmail.address}{byEmail.enabled ? '' : ' (turned off in Settings)'}.</Muted> : null}
     </Card>
   ) : null;
 
@@ -114,12 +162,13 @@ export default function Drivers() {
         <Button title="Add a driver" icon="person-add-outline" variant="secondary" onPress={() => setAdding(true)} />
         {form}
         {pinCard}
+        {emailCard}
         <Card style={{ paddingVertical: 0 }}>
           {data.drivers.map((d, i) => (
-            <Row key={d.id} label={d.name} sub={`${d.truck} · ${fmtPhone(d.phone)}`} icon="person-outline" right={d.active === false ? <Pill label="Off" /> : <PushPill d={d} />} onPress={() => setPinFor(d.id)} last={i === data.drivers.length - 1} />
+            <Row key={d.id} label={d.name} sub={`${d.truck} · ${fmtPhone(d.phone)}${d.emails?.length ? `\n${d.emails.join(', ')}` : ''}`} icon="person-outline" right={d.active === false ? <Pill label="Off" /> : <PushPill d={d} />} onPress={() => setPinFor(d.id)} last={i === data.drivers.length - 1} />
           ))}
         </Card>
-        <Muted>Tap a driver to set a new PIN or their pay.</Muted>
+        <Muted>Tap a driver to set a new PIN, their pay or their email.</Muted>
         {payCard}
       </Screen>
     );
@@ -130,14 +179,22 @@ export default function Drivers() {
       {session?.demo ? <Banner tone="neutral" icon="flask-outline" title="Demo company" body="Drivers here sign in with the demo buttons. Drivers you add get a real phone + PIN login." /> : null}
       {form}
       {pinCard}
+      {emailCard}
       <Table<Driver>
         rows={data.drivers}
         keyOf={(d) => d.id}
         empty={<Empty icon="people-outline" title="No drivers yet" />}
         columns={[
-          { key: 'name', title: 'Driver', flex: 1.4, render: (d) => <View><Body style={{ fontWeight: '700' }}>{d.name}</Body><Muted>{d.truck}</Muted></View> },
-          { key: 'phone', title: 'Sign-in phone', flex: 1, render: (d) => fmtPhone(d.phone) },
-          { key: 'now', title: 'Current / next load', flex: 1.8, render: (d) => { const l = current(d); return l ? <View><HStack gap={6}><Body style={{ fontWeight: '600' }}>#{l.loadNumber}</Body><StatusPill status={l.status} /></HStack><Muted>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Muted></View> : <Muted>Nothing assigned</Muted>; } },
+          { key: 'name', title: 'Driver', flex: 1.2, render: (d) => <View><Body style={{ fontWeight: '700' }}>{d.name}</Body><Muted>{d.truck}</Muted></View> },
+          { key: 'phone', title: 'Sign-in phone · email', flex: 1.4, render: (d) => (
+            <View style={{ gap: 2 }}>
+              <Body>{fmtPhone(d.phone)}</Body>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Email for ${d.name}`} onPress={() => editEmail(d)}>
+                <Text numberOfLines={2} style={{ fontSize: 13, color: d.emails?.length ? colors.ink2 : colors.accent, fontWeight: d.emails?.length ? '400' : '600' }}>{d.emails?.length ? d.emails.join(', ') : '+ Add email'}</Text>
+              </Pressable>
+            </View>
+          ) },
+          { key: 'now', title: 'Current / next load', flex: 1.6, render: (d) => { const l = current(d); return l ? <View><HStack gap={6}><Body style={{ fontWeight: '600' }}>#{l.loadNumber}</Body><StatusPill status={l.status} /></HStack><Muted>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Muted></View> : <Muted>Nothing assigned</Muted>; } },
           { key: 'push', title: 'Notifications', width: 130, render: (d) => <PushPill d={d} /> },
           { key: 'paper', title: 'Missing PODs', width: 120, align: 'right', render: (d) => { const n = missing(d); return n ? <Pill label={String(n)} tone="red" /> : <Muted>—</Muted>; } },
           { key: 'active', title: 'Can sign in', width: 110, render: (d) => <Toggle value={d.active !== false} onChange={(v) => updateDriver(d.id, { active: v })} /> },

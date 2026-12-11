@@ -242,6 +242,27 @@ export default function Settings() {
         </Card>
       ) : null}
 
+      {s.driverEmail ? <SectionTitle title="Driver paperwork by email" /> : null}
+      {s.driverEmail ? (
+        <Card style={{ gap: 10 }}>
+          <Muted>Drivers who email photos of their paperwork can keep doing it. Mail sent to this address from an email on a driver's record is filed on their load (POD, BOL, lumper, scale, fuel), checked like an app scan, and the driver gets a short reply.</Muted>
+          {s.driverEmail.address ? <Text selectable style={{ fontSize: 15, fontWeight: '700', color: colors.ink }}>{s.driverEmail.address}</Text> : null}
+          {s.driverEmail.address && !s.inboundEmail?.sample ? (
+            <Button small variant="secondary" title={Platform.OS === 'web' ? 'Copy address' : 'Share address'} icon="copy-outline" style={{ alignSelf: 'flex-start' }}
+              onPress={() => run('dcopy', () => (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard ? navigator.clipboard.writeText(s.driverEmail!.address!) : Share.share({ message: s.driverEmail!.address! })), Platform.OS === 'web' ? 'Address copied. Send it to your drivers.' : 'Shared.')} />
+          ) : null}
+          <View>
+            <Row label="Driver paperwork by email" sub={s.driverEmail.enabled ? "On: mail from a driver's email is filed on their load." : 'Off: mail from drivers is treated like any other email (rate cons).'} icon="mail-open-outline"
+              right={<Toggle value={s.driverEmail.enabled} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, enabled: v } })} />} />
+            <Row label="Also email requests to drivers" sub={s.driverEmail.alsoEmailRequests ? 'Paperwork and rescan requests go by email to every driver with an email, as well as by push.' : 'Off: only drivers without push notifications get requests by email.'} icon="paper-plane-outline"
+              right={<Toggle value={s.driverEmail.alsoEmailRequests} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, alsoEmailRequests: v } })} />} last />
+          </View>
+          <Muted>Add each driver's email on the Drivers page. Replies are in English or Spanish, set per driver.</Muted>
+          {!s.driverEmail.available ? <Muted style={{ color: colors.amber }}>Email in and out isn't fully set up on the server yet, so nothing is filed or sent.</Muted> : null}
+          {wide ? null : <Button small variant="ghost" title="Drivers" icon="people-outline" style={{ alignSelf: 'flex-start' }} onPress={() => router.push('/drivers')} />}
+        </Card>
+      ) : null}
+
       <SectionTitle title="Broker checks" />
       <Card style={{ gap: 10 }}>
         <Row label="Credit nudge in Book a load" sub="When credit is unknown, declined or old. Never blocks a booking." icon="card-outline" right={<Toggle value={!!s.brokerChecks?.creditNudge} onChange={(v) => updateSettings({ brokerChecks: { ...s.brokerChecks!, creditNudge: v } })} />} last />

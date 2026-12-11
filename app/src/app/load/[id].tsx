@@ -63,7 +63,7 @@ export default function LoadDetail() {
       ) : null}
 
       {asked ? (
-        <Banner tone="blue" icon="time-outline" title={`Asked the driver for ${asked.types.map((t) => DOC_LABELS[t] ?? t).join(', ').toLowerCase()}`} body={`${asked.note ? `"${asked.note}" · ` : ''}${fmtDayTime(asked.createdAt)}. Closes by itself when they scan it.`} action="Ask again" onAction={() => router.push(`/request/${load.id}`)} />
+        <Banner tone="blue" icon="time-outline" title={`Asked the driver for ${asked.types.map((t) => DOC_LABELS[t] ?? t).join(', ').toLowerCase()}`} body={`${asked.note ? `"${asked.note}" · ` : ''}${fmtDayTime(asked.createdAt)}.${asked.emailedAt ? ' Emailed to driver.' : ''} Closes by itself when they scan or email it.`} action="Ask again" onAction={() => router.push(`/request/${load.id}`)} />
       ) : load.driverId && load.status !== 'booked' && load.status !== 'paid' && (r.missingDocs.length || r.blockers.some((b) => b.startsWith('POD'))) ? (
         <Button title="Ask driver for paperwork" icon="chatbubble-ellipses-outline" variant="secondary" onPress={() => router.push(`/request/${load.id}`)} />
       ) : null}

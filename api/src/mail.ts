@@ -7,7 +7,7 @@ import { recordCost } from './plans';
 
 export interface Attachment { filename: string; content: Uint8Array }
 
-export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice' | 'reminder' | 'statement';
+export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice' | 'reminder' | 'statement' | 'driver_reply';
 
 export interface MailMessage {
   to: string[];
@@ -23,6 +23,8 @@ export interface MailMessage {
   idempotencyKey?: string;
   companyId?: string;
   invoiceIds?: string[];
+  /** Extra headers, e.g. Auto-Submitted on automatic replies so other auto-responders stay quiet. */
+  headers?: Record<string, string>;
 }
 
 /** Resend charges about $20 per 50,000 emails on Pro; received mail counts too. */
@@ -53,6 +55,7 @@ export async function send(m: MailMessage): Promise<{ id: string }> {
     subject: m.subject,
     html: m.html,
     ...(m.replyTo?.length ? { reply_to: m.replyTo } : {}),
+    ...(m.headers ? { headers: m.headers } : {}),
     tags: [{ name: 'kind', value: m.kind }],
     attachments: (m.attachments ?? []).map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString('base64') })),
   };
@@ -170,7 +173,7 @@ async function resendGet<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-export interface ReceivedEmail { id: string; from: string; to: string[]; subject: string; text?: string; html?: string }
+export interface ReceivedEmail { id: string; from: string; to: string[]; subject: string; text?: string; html?: string; headers?: Record<string, string> | { name: string; value: string }[] }
 export interface ReceivedAttachment { id: string; filename: string; size: number; content_type: string; download_url: string; expires_at?: string }
 
 export const getReceived = (emailId: string) => resendGet<ReceivedEmail>(`/emails/receiving/${encodeURIComponent(emailId)}`);

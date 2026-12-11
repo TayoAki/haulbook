@@ -225,7 +225,7 @@ export interface HaulbookApi {
   /** Income accounts and products/services from QuickBooks, and the current choice. */
   quickBooksMapping(): Promise<QuickBooksMapping>;
   setQuickBooksMapping(choice: { incomeAccountId?: string | null; itemId?: string | null }): Promise<QuickBooksMapping>;
-  addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
+  addDriver(input: { name: string; phone: string; pin: string; truck?: string; emails?: string[]; confirmExtraSeat?: boolean }): Promise<Driver>;
   /** HaulBook plan: what you have, what you use, and the plans you can pick. */
   getPlan(): Promise<PlanInfo>;
   /** Stripe Checkout (first subscription) → a URL to open. */
@@ -712,7 +712,7 @@ export const mockApi: HaulbookApi = {
 
   async addDriver(input) {
     await wait();
-    const d: Driver = { id: uid('d'), name: input.name, phone: input.phone, truck: input.truck ?? '', active: true };
+    const d: Driver = { id: uid('d'), name: input.name, phone: input.phone, truck: input.truck ?? '', active: true, emails: input.emails };
     db.drivers.push(d);
     return clone(d);
   },

@@ -27,23 +27,27 @@ export function Table<T>({ columns, rows, keyOf, onPress, empty }: { columns: Co
             ))}
           </View>
           {rows.length
-            ? rows.map((r, i) => (
-                <Pressable accessibilityRole="button"
-                  key={keyOf(r)}
-                  disabled={!onPress}
-                  onPress={() => onPress?.(r)}
-                  style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [st.row, i < rows.length - 1 && st.line, (hovered || pressed) && onPress && { backgroundColor: '#FAF8F4' }]}
-                >
-                  {columns.map((c) => (
-                    <View key={c.key} style={cell(c)}>
-                      {(() => {
-                        const v = c.render(r);
-                        return typeof v === 'string' || typeof v === 'number' ? <Text style={[st.text, c.align === 'right' && { textAlign: 'right' }]} numberOfLines={1}>{v}</Text> : v;
-                      })()}
-                    </View>
-                  ))}
-                </Pressable>
-              ))
+            ? rows.map((r, i) => {
+                const cells = columns.map((c) => (
+                  <View key={c.key} style={cell(c)}>
+                    {(() => {
+                      const v = c.render(r);
+                      return typeof v === 'string' || typeof v === 'number' ? <Text style={[st.text, c.align === 'right' && { textAlign: 'right' }]} numberOfLines={1}>{v}</Text> : v;
+                    })()}
+                  </View>
+                ));
+                // No row action: a plain row, so buttons and links inside the cells get their own presses on web.
+                if (!onPress) return <View key={keyOf(r)} style={[st.row, i < rows.length - 1 && st.line]}>{cells}</View>;
+                return (
+                  <Pressable accessibilityRole="button"
+                    key={keyOf(r)}
+                    onPress={() => onPress(r)}
+                    style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [st.row, i < rows.length - 1 && st.line, (hovered || pressed) && { backgroundColor: '#FAF8F4' }]}
+                  >
+                    {cells}
+                  </Pressable>
+                );
+              })
             : empty}
         </View>
       </ScrollView>

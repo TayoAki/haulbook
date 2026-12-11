@@ -44,6 +44,7 @@ import { packetPages, invoiceTime } from './template-render';
 import { registerEditors, editorsStatus } from './editors';
 import * as tickets from './tickets';
 import { assignGuard, registerDispatch } from './dispatch';
+import * as driverEmail from './driver-email';
 
 export const api = new Hono<Env>();
 
@@ -176,7 +177,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...driverEmail.status(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -664,6 +665,9 @@ async function saveDocument(s: { companyId: string; userId: string; role: 'offic
   return docOut(row(d));
 }
 
+// Driver paperwork by email files through the same saving and checks as an app scan.
+driverEmail.useDocumentSaver({ save: saveDocument, closeRequests, keepsExistingPod: esign.keepsExistingPod, beforeRemove: esign.beforeRemove });
+
 /** In-flight background checks (tests can wait on them). */
 export const pendingChecks = new Set<Promise<unknown>>();
 
@@ -751,6 +755,8 @@ app.patch('/documents/:id', officeOnly, async (c) => {
   // Tell the driver when the office needs a new scan. The office's note shows in the app, not on the lock screen.
   if (patch.reviewStatus === 'rescan' && doc.reviewStatus !== 'rescan' && doc.uploadedById)
     notify(s.companyId, { kind: 'rescan_requested', loadId, driverId: doc.uploadedById, docType: type, actorUserId: s.userId });
+  // Drivers without a working push (or every driver, if the company says so) also get it by email.
+  if (patch.reviewStatus === 'rescan' && doc.reviewStatus !== 'rescan' && doc.uploadedById) await driverEmail.emailRequest(s.companyId, { kind: 'rescan', documentId: doc.id });
   const [d] = await sql`select * from documents where id = ${doc.id}`;
   return c.json(docOut(row(d)));
 });
@@ -1222,6 +1228,7 @@ app.post('/loads/:id/paperwork-request', officeOnly, async (c) => {
   const note = (b.note ?? '').trim().slice(0, 300) || null;
   await sql`insert into paperwork_requests (id, "companyId", "loadId", "driverId", types, note, "requestedBy") values (${reqId}, ${s.companyId}, ${load.id}, ${load.driverId}, ${json(types)}::jsonb, ${note}, ${s.userId})`;
   notify(s.companyId, { kind: 'paperwork_requested', loadId: load.id, driverId: load.driverId, types, actorUserId: s.userId });
+  await driverEmail.emailRequest(s.companyId, { kind: 'paperwork', requestId: reqId });
   const [r] = await sql`select * from paperwork_requests where id = ${reqId}`;
   return c.json(row(r), 201);
 });
@@ -1272,7 +1279,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
-  Object.assign(next, mileageSettings(b), eldSettings(b), iftaSettings(b));
+  Object.assign(next, mileageSettings(b), eldSettings(b), iftaSettings(b), driverEmail.settingsPatch(b, co.settings));
   Object.assign(next, await gps.gpsSettings(s.companyId, b));
   if ('loadBoards' in b) {
     try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
@@ -1299,12 +1306,15 @@ app.post('/drivers', officeOnly, async (c) => {
   if (!b.name?.trim() || phone.length < 10 || !/^\d{4,8}$/.test(b.pin ?? '')) return c.json(bad('Name, a 10-digit phone number and a 4–8 digit PIN are required.'), 422);
   const [dup] = await sql`select 1 from users where phone = ${phone} and role = 'driver' and "companyId" = ${s.companyId}`;
   if (dup) return c.json(bad('One of your drivers already has that phone number.'), 409);
+  const mails = await driverEmail.cleanDriverEmails(s.companyId, null, b);
+  if (typeof mails === 'string') return c.json(bad(mails), 422);
   await plans.checkLimit(s.companyId, 'drivers', (b as any).confirmExtraSeat === true);
   const uid = id('u');
   await sql`insert into users (id, "companyId", role, name, phone, "passwordHash", truck) values (${uid}, ${s.companyId}, 'driver', ${b.name.trim()}, ${phone}, ${await hashSecret(b.pin)}, ${b.truck ?? ''})`;
   if (b.truck?.trim()) await assignByText(s.companyId, uid, b.truck);
   resyncSeats(s.companyId);
-  return c.json({ id: uid, name: b.name.trim(), phone, truck: b.truck ?? '' }, 201);
+  const saved = await driverEmail.saveDriverEmails(uid, mails ?? {});
+  return c.json({ id: uid, name: b.name.trim(), phone, truck: b.truck ?? '', ...saved }, 201);
 });
 
 app.patch('/drivers/:id', officeOnly, async (c) => {
@@ -1314,6 +1324,8 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
     const [cur] = await sql`select active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
     if (cur && !cur.active) await plans.checkLimit(s.companyId, 'drivers', b.confirmExtraSeat === true);
   }
+  const mails = await driverEmail.cleanDriverEmails(s.companyId, c.req.param('id')!, b);
+  if (typeof mails === 'string') return c.json(bad(mails), 422);
   const patch: Record<string, unknown> = {};
   if (b.name) patch.name = b.name.trim();
   if (b.phone) patch.phone = normPhone(b.phone);
@@ -1323,12 +1335,15 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
     if (!/^\d{4,8}$/.test(b.pin)) return c.json(bad('PIN must be 4–8 digits'), 422);
     patch.passwordHash = await hashSecret(b.pin);
   }
-  const [d] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`;
+  const [d] = Object.keys(patch).length
+    ? await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
+    : await sql`select id, name, phone, truck, active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver'`;
   if (!d) return c.json(bad('Not found'), 404);
+  const saved = await driverEmail.saveDriverEmails(d.id, mails ?? {});
   // The driver form's truck text stays the simple way to set a driver's truck.
   if (b.truck !== undefined) await assignByText(s.companyId, d.id, b.truck);
   if (b.active !== undefined) resyncSeats(s.companyId);
-  return c.json(row(d));
+  return c.json({ ...row(d), ...saved });
 });
 
 app.post('/brokers', officeOnly, async (c) => {
