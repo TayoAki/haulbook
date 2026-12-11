@@ -45,6 +45,9 @@ import { registerEditors, editorsStatus } from './editors';
 import * as tickets from './tickets';
 import { assignGuard, registerDispatch } from './dispatch';
 import * as driverEmail from './driver-email';
+import * as detentionNotices from './detention-notices';
+import { priceDetention, ruleForLoad } from './detention-terms';
+import * as pagecheck from './pagecheck';
 
 export const api = new Hono<Env>();
 
@@ -302,7 +305,8 @@ api.post('/cron/:job', async (c) => {
   // Push receipts are checked across all companies at once.
   if (c.req.param('job') === 'push-receipts') return c.json(await checkReceipts());
   // Plan 07: "free time ends in 30 minutes" (every 5 minutes) and deleting old raw GPS points (daily).
-  if (c.req.param('job') === 'free-time-alerts') return c.json(await gps.freeTimeAlerts());
+  // Per-broker detention terms: the same run raises the "Notify broker" office alert (GPS and ELD arrivals).
+  if (c.req.param('job') === 'free-time-alerts') return c.json({ ...(await gps.freeTimeAlerts()), notices: await detentionNotices.job() });
   if (c.req.param('job') === 'location-purge') return c.json(await gps.purgeLocation());
   const companies = await sql`select id from companies`;
   const out: Record<string, unknown> = {};
@@ -639,6 +643,18 @@ async function saveDocument(s: { companyId: string; userId: string; role: 'offic
     fields.mentionsLoad = mentionsLoad(ocrText, l);
   }
 
+  // Missing pages (pagecheck.ts): the POD page the office is waiting for joins the POD it belongs to, in page order,
+  // instead of replacing it. Then the page check (and the AI check) run again on the whole POD.
+  if (loadId && !signed && opts.type === 'pod') {
+    const target = await pagecheck.mergeTarget(loadId, 'pod', pages, ocrText);
+    if (target) {
+      const mergedId = await pagecheck.mergeInto(target, pages, ocrText);
+      await closeRequests(loadId, 'pod');
+      await recheckPages(mergedId);
+      const [m] = await sql`select * from documents where id = ${mergedId}`;
+      return docOut(row(m));
+    }
+  }
   // A new scan of the POD or rate con replaces the old one on that load, except: a refusal to sign never replaces a POD,
   // and nothing silently replaces an accepted e-signed POD (the new one lands as "new" and the office picks).
   const docId = id('doc');
@@ -649,6 +665,8 @@ async function saveDocument(s: { companyId: string; userId: string; role: 'offic
   await sql`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "uploadedById", "check", "ocrText", fields, "matchedBy")
     values (${docId}, ${s.companyId}, ${loadId}, ${opts.type}, ${json(pages)}::jsonb, ${s.role}, ${s.userId}, ${signed ? json(signed.check) : null}::jsonb, ${ocrText || null}, ${json(fields)}::jsonb, ${matchedBy})`;
   if (signed) await esign.record(s, docId, await loadFor(s.companyId, loadId!), signed, co);
+  // "Page 1 of 2" with one page in: say which page is missing (from the text; the AI check adds its own reading).
+  if (opts.type === 'pod' && !signed) await pagecheck.runCheck(docId);
   // A refusal keeps the paperwork request open: the office still needs a signed POD.
   if (loadId && !signed?.refused) await closeRequests(loadId, opts.type);
   if (!loadId) notify(s.companyId, { kind: 'scan_unmatched', documentId: docId, actorUserId: s.userId });
@@ -670,6 +688,17 @@ driverEmail.useDocumentSaver({ save: saveDocument, closeRequests, keepsExistingP
 
 /** In-flight background checks (tests can wait on them). */
 export const pendingChecks = new Set<Promise<unknown>>();
+
+/** Pages were merged into a document: run the page check now and the AI check in the background. */
+async function recheckPages(docId: string) {
+  await pagecheck.runCheck(docId);
+  const [d] = await sql`select type, pages, "ocrText" from documents where id = ${docId}`;
+  const pages = (typeof d.pages === 'string' ? JSON.parse(d.pages) : d.pages) as { key: string; contentType: string; sample?: string }[];
+  if (!has.ai() || pages.some((p) => p.sample)) return;
+  const work = documentChecks(docId, d.type, pages, d.ocrText ?? '').catch((e) => console.error('document checks failed', e));
+  pendingChecks.add(work);
+  work.finally(() => pendingChecks.delete(work));
+}
 
 /** Sort an "other" scan by type (Jev, from the phone's text), then check a POD (Jev on the image, vision model if unsure). */
 async function documentChecks(docId: string, type: string, pages: { key: string; contentType: string }[], ocrText: string) {
@@ -694,6 +723,8 @@ async function documentChecks(docId: string, type: string, pages: { key: string;
   await plans.recordCost((await sql`select "companyId" from documents where id = ${docId}`)[0]?.companyId, 'ai_pod_check', files.length * (r.by === 'jev' ? 0.0002 : 0.0004));
   const check = { legible: r.legible && r.isDeliveryDocument, signed: r.signed, note: r.note, by: r.by };
   await sql`update documents set "check" = ${json(check)}::jsonb where id = ${docId}`;
+  // The AI's page markers and signature blocks: "POD page 2 of 2 is missing".
+  await pagecheck.runCheck(docId, r.pages ?? null);
 }
 
 app.post('/loads/:id/documents', async (c) => {
@@ -739,6 +770,19 @@ app.patch('/documents/:id', officeOnly, async (c) => {
   }
   const type = (patch.type as string) ?? doc.type;
   const loadId = (patch.loadId as string | null | undefined) ?? doc.loadId;
+  // Filing the missing POD page from the inbox: it joins the load's POD instead of replacing it.
+  if (loadId && type === 'pod' && (patch.loadId || patch.type) && !doc.esign) {
+    const pg = (typeof doc.pages === 'string' ? JSON.parse(doc.pages) : doc.pages) ?? [];
+    const target = await pagecheck.mergeTarget(loadId, 'pod', pg, doc.ocrText ?? '', doc.id);
+    if (target) {
+      const mergedId = await pagecheck.mergeInto(target, pg, doc.ocrText ?? '');
+      await sql`delete from documents where id = ${doc.id}`;
+      await closeRequests(loadId, 'pod');
+      await recheckPages(mergedId);
+      const [m] = await sql`select * from documents where id = ${mergedId}`;
+      return c.json(docOut(row(m)));
+    }
+  }
   // Only one POD / rate con per load: accepting or attaching a new one replaces the old.
   if (loadId && (type === 'pod' || type === 'rate_con') && (patch.loadId || patch.type || patch.reviewStatus === 'accepted')) {
     await esign.beforeRemove({ loadId, type, keepId: doc.id }, s.userId, 'The office accepted another POD');
@@ -851,7 +895,8 @@ app.post('/loads/:id/accessorials', async (c) => {
   const receipt = [...(pre?.pages ?? []), ...(await storeUploads(s.companyId, `loads/${load.id}/receipts`, asFiles(body.files), asFiles(body.samples)))];
   const co = await company(s.companyId);
   const rule: AccessorialRule = co.settings.rules?.[r.type as AccessorialType] ?? defaultSettings().rules[r.type as AccessorialType];
-  const priced = priceFromRule(r, rule);
+  // Detention follows the load's broker terms (free time, rate, increment, cap) when it has them.
+  const priced = r.type === 'detention' ? priceDetention(r, await ruleForLoad(load, co.settings)) : priceFromRule(r, rule);
   // Integration (plans 07 + 13): the ELD may already have drafted detention for this stop. The GPS report then attaches
   // its visit evidence (and the reported times) to that pending extra instead of making a second one.
   if (evidence && r.stopCity) {
@@ -956,7 +1001,11 @@ async function packetFor(companyId: string, loadId: string, inv: any, sent?: { u
     docs: ordered,
     ...custom,
     // Plan 07: a "Detention record" page after the POD for approved detention with GPS evidence.
-    detention: accs.filter((a) => a.type === 'detention' && a.status === 'approved' && a.evidence).map((a) => ({ arrivedAt: a.arrivedAt, departedAt: a.departedAt, quantity: a.quantity, evidence: a.evidence })),
+    detention: await Promise.all(accs.filter((a) => a.type === 'detention' && a.status === 'approved' && a.evidence).map(async (a) => ({
+      arrivedAt: a.arrivedAt, departedAt: a.departedAt, quantity: a.unit === 'flat' ? undefined : a.quantity, amount: Math.round(a.quantity * a.customerRate * 100) / 100, evidence: a.evidence,
+      // "Broker notified at ..." when the office sent the detention notice for this stop.
+      notice: await detentionNotices.noticeForStop(load.id, a.evidence?.stop?.stopKey),
+    }))),
     timeZone: co.settings?.timeZone || 'America/Chicago',
   });
   const key = `${companyId}/packets/${inv.number}-${load.loadNumber.replace(/[^\w-]/g, '')}.pdf`;
@@ -1225,7 +1274,10 @@ app.post('/loads/:id/paperwork-request', officeOnly, async (c) => {
   // One open request per load: asking again replaces it (and notifies again).
   await sql`update paperwork_requests set "closedAt" = now() where "loadId" = ${load.id} and "closedAt" is null`;
   const reqId = id('pr');
-  const note = (b.note ?? '').trim().slice(0, 300) || null;
+  // A POD missing a page: the note says which one ("Please send POD page 2 with the receiver's signature").
+  const [podCheck] = types.includes('pod') ? await sql`select "pageCheck" from documents where "loadId" = ${load.id} and type = 'pod' and "pageCheck" is not null limit 1` : [];
+  const pc = podCheck ? (typeof podCheck.pageCheck === 'string' ? JSON.parse(podCheck.pageCheck) : podCheck.pageCheck) : null;
+  const note = (b.note ?? '').trim().slice(0, 300) || (pc?.missing?.length ? String(pc.ask) : null);
   await sql`insert into paperwork_requests (id, "companyId", "loadId", "driverId", types, note, "requestedBy") values (${reqId}, ${s.companyId}, ${load.id}, ${load.driverId}, ${json(types)}::jsonb, ${note}, ${s.userId})`;
   notify(s.companyId, { kind: 'paperwork_requested', loadId: load.id, driverId: load.driverId, types, actorUserId: s.userId });
   await driverEmail.emailRequest(s.companyId, { kind: 'paperwork', requestId: reqId });
@@ -1525,6 +1577,7 @@ registerMileage(app);
 collections.routes(app);
 registerTelematics(app);
 gps.registerGps(app, { once });
+detentionNotices.registerDetention(app);
 tracking.registerTracking(app);
 registerIfta(app);
 registerFuelCards(app);

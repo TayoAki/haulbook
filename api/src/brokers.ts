@@ -7,6 +7,7 @@ import { localToIso, type RateCon } from './ai';
 import { officeOnly, type Env } from './auth';
 import { id, json, row, rows, sql } from './db';
 import { authorityFromCheck, checkBroker, fmcsaConfigured, normMc, statusLabel, type BrokerCheck } from './fmcsa';
+import { termsOf } from './detention-terms';
 
 const norm = (x: string) => (x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -94,6 +95,9 @@ export function brokerOut(r: any, settings: any) {
   out.needsPaperPod = !!b.needsPaperPod;
   // Tracking link (plan 08): email the broker a live tracking link when the driver picks up.
   out.autoTrackingLink = !!b.autoTrackingLink;
+  // Per-broker detention terms (detention-terms.ts) and "all POD pages required" (pagecheck.ts).
+  out.detentionTerms = termsOf(b.detentionTerms);
+  out.podAllPages = !!b.podAllPages;
   if (b.fmcsa) out.fmcsa = typeof b.fmcsa === 'string' ? JSON.parse(b.fmcsa) : b.fmcsa;
   if (b.dot) out.dot = b.dot;
   if (b.legalName) out.legalName = b.legalName;

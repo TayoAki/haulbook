@@ -8,6 +8,7 @@ import type {
   DocType,
 } from '../types';
 import { formatMoney, formatDuration, shortCity } from './format';
+import { pageBlockers } from './detention';
 
 export const ACCESSORIAL_LABELS: Record<AccessorialType, string> = {
   detention: 'Detention',
@@ -153,7 +154,9 @@ export function readiness(load: Load, docs: LoadDocument[], accessorials: Access
   const blockers: string[] = [];
   if (load.status === 'booked' || load.status === 'in_transit') blockers.push('Not delivered yet');
   for (const m of missingDocs) blockers.push(`No ${DOC_LABELS[m].toLowerCase()}`);
-  if (pod?.check && !pod.check.signed) blockers.push('POD not signed');
+  // Missing pages (same as the server): "POD page 2 of 2 is missing"; a signature on that page replaces "POD not signed".
+  blockers.push(...pageBlockers(pod?.pageCheck));
+  if (pod?.check && !pod.check.signed && !pod.pageCheck?.signatureMissing) blockers.push('POD not signed');
   if (pod?.check && !pod.check.legible) blockers.push('POD hard to read');
   // Same as the server's billing blockers (api/src/billing.ts): a POD sent back to the driver isn't ready to bill.
   if (pod?.reviewStatus === 'rescan') blockers.push('POD rescan requested');

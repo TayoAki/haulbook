@@ -123,6 +123,7 @@ function Row({ doc, on, onPress }: { doc: LoadDocument; on: boolean; onPress: ()
           {doc.matchedBy === 'ocr' ? <Pill label="Matched by text" tone="blue" icon="sparkles" /> : null}
           {doc.source === 'email' ? <Pill label="Emailed" tone="blue" icon="mail-outline" /> : null}
           {flagged ? <Pill label="Check this" tone="red" icon="alert" /> : null}
+          {doc.pageCheck?.missing?.length ? <Pill label={`Page ${doc.pageCheck.missing.join(', ')} of ${doc.pageCheck.total} missing`} tone="red" icon="documents-outline" /> : null}
         </HStack>
       </View>
     </Pressable>

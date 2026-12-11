@@ -23,6 +23,8 @@ export type NotifyEvent =
   // Plan 07: GPS arrival times. place = facility name or city; time = local clock time, already formatted.
   | { kind: 'truck_arrived'; loadId: string; place: string; time: string; actorUserId: string }
   | { kind: 'free_time_ending'; loadId: string; place: string; time: string; actorUserId?: string }
+  // Per-broker detention terms: the broker's notice deadline comes before the free-time warning.
+  | { kind: 'detention_notice_due'; loadId: string; place: string; time: string; actorUserId?: string }
   // Plan 08: the driver hears when the load's location starts being shared with the broker.
   | { kind: 'tracking_started'; loadId: string; driverIds: (string | null | undefined)[]; actorUserId?: string };
 
@@ -110,6 +112,10 @@ export const MESSAGES: Record<NotifyEvent['kind'], Record<Lang, (x: Ctx) => Text
   tracking_started: {
     en: (x) => ({ title: `Location shared for #${x.n}`, body: 'Your office shared this load\'s location with the broker. It stops at delivery.' }),
     es: (x) => ({ title: `Ubicación compartida de #${x.n}`, body: 'Su oficina compartió la ubicación de esta carga con el bróker. Se detiene al entregar.' }),
+  },
+  detention_notice_due: {
+    en: (x) => ({ title: `#${x.n}: tell the broker by ${x.time}`, body: `${x.place}. Their terms need a detention notice. Open the load to send it.` }),
+    es: (x) => ({ title: `#${x.n}: avise al bróker antes de las ${x.time}`, body: `${x.place}. Sus términos piden aviso de detención. Abra la carga para enviarlo.` }),
   },
   free_time_ending: {
     en: (x) => ({ title: `#${x.n}: free time ends in 30 min`, body: `${x.place}. Detention starts at ${x.time}. Tell the broker now.` }),
@@ -249,10 +255,12 @@ async function plan(companyId: string, ev: NotifyEvent): Promise<{ userIds: stri
       return { userIds: [ev.driverId], ctx: { n: week, route: '' }, data: { route: 'statement', statementId: st.id }, channelId: 'loads' };
     }
     case 'truck_arrived':
+    case 'detention_notice_due':
     case 'free_time_ending': {
       const l = await loadInfo(companyId, ev.loadId);
       if (!l) return null;
-      return { userIds: await officeRecipients(companyId, ev.kind, ev.actorUserId ?? ''), ctx: { n: l.loadNumber, route: route(l), place: ev.place, time: ev.time, who: ev.actorUserId ? await nameOf(ev.actorUserId) : '' }, data: { route: 'load', loadId: l.id }, channelId: 'loads' };
+      // The broker-notice alert follows the "Free time ending" switch.
+      return { userIds: await officeRecipients(companyId, ev.kind === 'detention_notice_due' ? 'free_time_ending' : ev.kind, ev.actorUserId ?? ''), ctx: { n: l.loadNumber, route: route(l), place: ev.place, time: ev.time, who: ev.actorUserId ? await nameOf(ev.actorUserId) : '' }, data: { route: 'load', loadId: l.id }, channelId: 'loads' };
     }
     case 'tracking_started': {
       const l = await loadInfo(companyId, ev.loadId);

@@ -7,7 +7,7 @@
 //   jurisdictionMiles(companyId, truckId, ...) IFTA miles by state, for plan 12
 //   disconnect(companyId, provider)
 // Vendors sit behind adapters (telematics-adapters.ts). Stop detection is the pure StopEvents function.
-import { priceFromRule, defaultSettings, type AccessorialRule } from './billing';
+import { priceDetention, ruleForLoad } from './detention-terms';
 import { id, json, row, rows, sql } from './db';
 import { env } from './env';
 import { placeFor } from './mileage';
@@ -344,12 +344,13 @@ export async function processLoad(companyId: string, l: any, settings: any) {
   let drafted = 0;
   const auto = eldSettingsOut(settings).autoDetentionFromEld && (!env.billingEnforce || (await allows(companyId, 'gps_detention')));
   if (!auto) return { drafted };
-  const rule: AccessorialRule = settings.rules?.detention ?? defaultSettings().rules.detention;
+  // The broker's detention terms (free time, rate, increment, cap) when it has them, else the company's rule.
+  const rule = await ruleForLoad(l, settings);
   for (const s of placed) {
     const arr = events.find((e) => e.stopIndex === s.index && e.kind === 'arrive');
     const dep = events.find((e) => e.stopIndex === s.index && e.kind === 'depart');
     if (!arr || !dep) continue;
-    const priced = priceFromRule({ type: 'detention', arrivedAt: arr.at, departedAt: dep.at }, rule);
+    const priced = priceDetention({ arrivedAt: arr.at, departedAt: dep.at }, rule);
     if (!(priced.quantity > 0)) continue;
     const city = cities[s.index];
     // A driver-reported detention for this stop (no stop given = the delivery) is shown beside the ELD times: no second extra.

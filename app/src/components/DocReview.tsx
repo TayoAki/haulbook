@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { DOC_LABELS } from '../lib/billing';
 import { REJECT_REASONS, RESCAN_REASONS } from '../lib/billingDocs';
+import { pageProblem } from '../lib/detention';
 import { fmtDayTime, shortCity } from '../lib/format';
 import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
@@ -166,6 +167,16 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
 
       {/* Lumper receipt / scale ticket: amounts and weights read off the page */}
       <TicketReadingCard reading={doc.reading} />
+
+      {/* Missing pages: "POD page 2 of 2 is missing" (from the page markers and the AI check) */}
+      {doc.pageCheck?.missing?.length ? (
+        <Card style={{ gap: 6, backgroundColor: colors.redSoft, borderColor: colors.redSoft }}>
+          <Label>Pages</Label>
+          <HStack gap={8} style={{ alignItems: 'flex-start' }}><Icon name="documents-outline" size={18} color={colors.red} /><Body style={{ flex: 1, color: colors.red, fontWeight: '700' }}>{pageProblem(doc)}</Body></HStack>
+          <Muted>{doc.pageCheck.required ? (doc.pageCheck.requiredBy === 'broker' ? 'The broker wants every page.' : 'The rate con asks for every page.') : 'Every page helps the factor.'} When the page comes in, it is added to this document in order.</Muted>
+          {doc.loadId ? <Button small variant="secondary" title="Ask the driver" icon="paper-plane-outline" onPress={() => router.push(`/request/${doc.loadId}`)} style={{ alignSelf: 'flex-start' }} /> : null}
+        </Card>
+      ) : null}
 
       {/* AI check */}
       {doc.check ? (

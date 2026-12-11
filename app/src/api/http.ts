@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import type { HaulbookApi, Snapshot } from './index';
@@ -215,6 +215,10 @@ export function httpApi(token: string): HaulbookApi {
     brokerDetail: (id) => call('GET', `/brokers/${id}`),
     checkBrokerFmcsa: (id) => call('POST', `/brokers/${id}/fmcsa-check`),
     recordBrokerCredit: (id, input) => call<Broker>('PUT', `/brokers/${id}/credit`, input),
+    saveBrokerDetentionTerms: (id, patch) => call<Broker>('PUT', `/brokers/${id}/detention-terms`, patch),
+    loadDetention: (loadId) => call<LoadDetention>('GET', `/loads/${loadId}/detention`),
+    detentionNotices: () => call<DetentionNotice[]>('GET', '/detention-notices'),
+    sendDetentionNotice: (id, email) => call<DetentionNotice>('POST', `/detention-notices/${id}/send`, email),
     loadHistory: (offset, limit, q) => call('GET', `/loads?offset=${offset}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
     officeUsers: () => call<OfficeUser[]>('GET', '/users'),
     addOfficeUser: (input) => call<OfficeUser>('POST', '/users', input),
