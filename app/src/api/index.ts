@@ -60,6 +60,8 @@ import type {
   SubmitMethod,
   QuickBooksMapping,
   Truck,
+  Facility,
+  LoadStops,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
 import { rpm } from '../lib/rpm';
@@ -88,6 +90,8 @@ export interface Snapshot {
   trucks?: Truck[];
   /** Office only: brokers that lost FMCSA authority with loads still open. */
   brokerProblems?: BrokerProblem[];
+  /** Plan 07: facilities the loads point at. */
+  facilities?: Facility[];
 }
 
 export interface BrokerDetail {
@@ -125,7 +129,7 @@ export interface RateConExtraction {
   lowConfidence: (keyof NewLoad)[];
   /** The uploaded pages, so the new load can keep them as its rate confirmation. */
   pages?: DocPage[];
-  stops?: { city: string; type: 'pickup' | 'delivery' }[];
+  stops?: { city: string; type: 'pickup' | 'delivery'; address?: string; name?: string }[];
   /** "rules" = read from the PDF's own text (no AI), "sample" = demo, otherwise the AI model that read it. */
   source?: string;
   /** FMCSA check of the MC on the rate con, and a hint when its email domain differs from the broker's saved one. */
@@ -155,6 +159,10 @@ export interface HaulbookApi {
   reviewDocument(id: string, review: DocumentReview): Promise<LoadDocument>;
   reportAccessorial(report: AccessorialReport, idempotencyKey?: string): Promise<Accessorial>;
   reviewAccessorial(id: string, patch: Partial<Accessorial>): Promise<Accessorial>;
+  /** Plan 07: the load's stops with facility address and pin, GPS visits, and detention ready to report. */
+  loadStops(loadId: string): Promise<LoadStops>;
+  /** Office fixes a facility: address (found on the map again), pin, name or radius. Every load using it follows. */
+  updateFacility(id: string, patch: { address?: string; name?: string; lat?: number; lng?: number; radiusM?: number }): Promise<Facility>;
   draftInvoice(loadId: string): Promise<Invoice>;
   /** Merges rate con + POD + invoice into one PDF per load and submits them to the factor. */
   sendPackets(loadIds: string[], method: SubmitMethod): Promise<Invoice[]>;
@@ -435,6 +443,18 @@ export const mockApi: HaulbookApi = {
     return clone(a);
   },
 
+  // Offline demo: no GPS. Stops come from the load; the buttons stay hidden (gps off).
+  async loadStops(loadId) {
+    const l = must(db.loads.find((x) => x.id === loadId), 'Load');
+    const place = (stopKey: string, label: string, city: string) => ({ stopKey, label, city, lat: null, lng: null, radiusM: 300 });
+    return {
+      gps: { on: false, reason: 'GPS arrival times need the live server.', freeHours: db.settings.rules.detention.freeHours ?? 2 },
+      stops: [place('pickup', 'Pickup', l.pickupCity), ...(l.stops ?? []).map((s, i) => place(`s${i}`, s.type === 'pickup' ? 'Extra pickup' : 'Extra drop', s.city)), place('delivery', 'Delivery', l.deliveryCity)],
+      visits: [],
+      detention: [],
+    };
+  },
+  updateFacility: () => liveOnly(),
   async reviewAccessorial(id, patch) {
     await wait();
     const a = must(db.accessorials.find((x) => x.id === id), 'Accessorial');

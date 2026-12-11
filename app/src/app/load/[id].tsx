@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { LoadMilesCard } from '../../components/miles';
 import { HoursLine, LoadEldCard, useEldHours } from '../../components/eld';
+import { FacilityStops } from '../../components/gps';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -68,6 +69,9 @@ export default function LoadDetail() {
         <Route load={load} />
         <StopsList load={load} />
       </Card>
+
+      <SectionTitle title="Stops and facilities" />
+      <FacilityStops loadId={load.id} onChanged={refresh} />
 
       <Card style={{ paddingVertical: 0 }}>
         <Row label="Broker" value={broker?.name} />

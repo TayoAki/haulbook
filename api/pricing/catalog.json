@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.3",
+  "version": "2026-12-11.4",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },

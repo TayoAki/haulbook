@@ -5,6 +5,8 @@ import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PushRouter, UpdateGate } from '../components/PushAndUpdate';
 import { AppStoreProvider } from '../store/AppStore';
+// Plan 07: defines the background location tasks at the top level (the OS may start the app just to run them).
+import '../lib/tripLocation';
 import { colors } from '../theme';
 
 export default function RootLayout() {
@@ -49,6 +51,8 @@ export default function RootLayout() {
             <Stack.Screen name="scan/[loadId]" options={{ title: 'Scan paperwork', presentation: 'fullScreenModal', headerShown: false }} />
             <Stack.Screen name="esign/[loadId]" options={{ title: t('Receiver signs'), presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="report/[loadId]" options={{ title: t('Report an extra'), presentation: 'modal' }} />
+            <Stack.Screen name="location" options={{ title: t('Location'), presentation: 'modal' }} />
+            <Stack.Screen name="visit/[loadId]" options={{ title: t('Fix time'), presentation: 'modal' }} />
           </Stack>
         </UpdateGate>
       </AppStoreProvider>

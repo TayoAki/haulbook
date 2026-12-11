@@ -21,7 +21,34 @@ export interface RateConFields {
   commodity: string;
   weightLbs: number;
   /** Stops between the first pickup and the final delivery. */
-  stops: { city: string; type: 'pickup' | 'delivery' }[];
+  stops: { city: string; type: 'pickup' | 'delivery'; address?: string; name?: string }[];
+  /** Plan 07: street addresses ("4606 Commerce Dr, Nashville, TN 39256") and facility names, when the rate con has them. */
+  pickupAddress?: string;
+  pickupName?: string;
+  deliveryAddress?: string;
+  deliveryName?: string;
+}
+
+const STREET = /^\s*(\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.' -]{2,40}?\b(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Hwy|Highway|Pkwy|Parkway|Ln|Lane|Way|Ct|Court|Pl|Place|Cir|Circle|Trl|Trail|Fwy|Freeway|Loop|Pike|Row|Sq)\b\.?(?:\s+(?:N|S|E|W|NE|NW|SE|SW))?(?:,?\s*(?:Suite|Ste|Unit|Bldg|Dock|#)\s*[A-Za-z0-9-]+)?)\s*,?\s*$/i;
+const HEADING = /^(?:shipper|consignee|pick\s?up|delivery|drop|stop|origin|destination|receiver|ship from|ship to)\b[:\s]*$/i;
+
+/** The street (and facility name) above or before a "City, ST 12345" match. */
+function addressAt(lines: string[], i: number, cityAt: number, city: string, zip: string) {
+  const before = lines[i].slice(0, cityAt).replace(/[,\s]+$/, '');
+  let street = '', nameLine = '';
+  // Same line: "[Name, ]4606 Commerce Dr, Nashville, TN": the street starts at a house number.
+  for (const m of before.matchAll(/(?:^|[\s,:])(\d{1,6}[A-Z]?\s)/g)) {
+    const at = m.index! + m[0].indexOf(m[1]);
+    if (!STREET.test(before.slice(at))) continue;
+    street = before.slice(at).trim();
+    nameLine = before.slice(0, at).replace(/[,:\s]+$/, '') || (lines[i - 1] ?? '');
+    break;
+  }
+  if (street) { /* found on this line */ }
+  else if (i > 0 && STREET.test(lines[i - 1])) { street = lines[i - 1].trim().replace(/,$/, ''); nameLine = lines[i - 2] ?? ''; }
+  if (!street) return { address: undefined, name: undefined };
+  const name = nameLine.replace(/^\s*\d+\s*[-.)]\s*(?:pick\s?up|delivery|drop|stop)\s*/i, '').replace(/^\s*(?:shipper|consignee|pick\s?up|delivery|drop|stop)\s*[:-]\s*/i, '').trim();
+  return { address: `${street}, ${city}${zip ? ` ${zip}` : ''}`, name: name && !HEADING.test(name) && !/\d{1,2}\/\d{1,2}|\$|#/.test(name) && name.length <= 60 ? name : undefined };
 }
 
 const STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' ');
@@ -93,11 +120,16 @@ export function parseRateCon(text: string, carrierMc = '', carrierCompany = ''):
 
   // Cities in reading order: "City, ST 12345", or "City, ST" mid-sentence. The first is the pickup, the last the final delivery.
   const cities: string[] = [];
-  const cityRe = new RegExp(`([A-Z][A-Za-z.' ]{2,24}),\\s*(${STATES.join('|')})\\b(?=\\s*\\d{5}|\\s+on\\b|\\s*[.;]|\\s*$)`, 'g');
-  for (const l of lines) {
-    if (/remit|headquarters|\bhq\b|mailing/i.test(l)) continue;
-    for (const m of l.matchAll(cityRe)) cities.push(`${m[1].trim().replace(/^(?:\d+\s+)?/, '')}, ${m[2]}`);
-  }
+  const places: { address?: string; name?: string }[] = [];
+  const cityRe = new RegExp(`([A-Z][A-Za-z.' ]{2,24}),\\s*(${STATES.join('|')})\\b(?=\\s*\\d{5}|\\s+on\\b|\\s*[.;]|\\s*$)(\\s*\\d{5}(?:-\\d{4})?)?`, 'g');
+  lines.forEach((l, i) => {
+    if (/remit|headquarters|\bhq\b|mailing/i.test(l)) return;
+    for (const m of l.matchAll(cityRe)) {
+      const city = `${m[1].trim().replace(/^(?:\d+\s+)?/, '')}, ${m[2]}`;
+      cities.push(city);
+      places.push(addressAt(lines, i, m.index! + m[0].indexOf(m[1].trim()), city, (m[3] ?? '').trim()));
+    }
+  });
   // The broker's own address in the letterhead: a top line that also carries its MC, phone, fax or email.
   const letterhead = lines.slice(0, 4).filter((l) => /\bMC\b|USDOT|\bPh\b|Phone|Fax|@/i.test(l)).join(' ');
   const pickupIdx = cities.findIndex((c) => !letterhead.includes(c.split(',')[0]));
@@ -105,7 +137,10 @@ export function parseRateCon(text: string, carrierMc = '', carrierCompany = ''):
     f.pickupCity = cities[pickupIdx];
     f.deliveryCity = cities[cities.length - 1];
     const mid = cities.slice(pickupIdx + 1, -1);
-    f.stops = mid.map((city) => ({ city, type: 'delivery' as const }));
+    f.stops = mid.map((city, k) => ({ city, type: 'delivery' as const, ...defined(places[pickupIdx + 1 + k]) }));
+    const pu = places[pickupIdx], de = places[places.length - 1];
+    if (pu.address) { f.pickupAddress = pu.address; if (pu.name) f.pickupName = pu.name; }
+    if (de.address && cities.length - 1 !== pickupIdx) { f.deliveryAddress = de.address; if (de.name) f.deliveryName = de.name; }
   }
 
   // Dates: skip printed / agreement / booking dates; pickup is the earliest, delivery the latest.
@@ -139,6 +174,8 @@ export function parseRateCon(text: string, carrierMc = '', carrierCompany = ''):
   if (commodity) f.commodity = commodity[1].trim();
   return f;
 }
+
+const defined = (o: { address?: string; name?: string }) => Object.fromEntries(Object.entries(o).filter(([, v]) => v)) as { address?: string; name?: string };
 
 /** Fields that don't hold together. Empty = safe to fill the form without AI. */
 export function validate(f: Partial<RateConFields>, today = new Date()): string[] {

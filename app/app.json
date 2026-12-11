@@ -55,9 +55,16 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "HaulBook records where the receiver signs the proof of delivery, once, when they tap Sign."
+          "locationWhenInUsePermission": "HaulBook uses your location when you tap \"I'm here\" or \"Leaving\" at a pickup or delivery, to record your arrival and departure times as proof for detention pay, and once where the receiver signs an e-signed POD when they tap Sign. Only while you're on a load.",
+          "locationAlwaysAndWhenInUsePermission": "HaulBook records when you arrive at and leave your pickups and deliveries, even when the app is closed, so your detention time is proven without tapping. Only while you're on a load assigned to you; never off duty.",
+          "locationAlwaysPermission": "HaulBook records when you arrive at and leave your pickups and deliveries, even when the app is closed. Only while you're on a load assigned to you.",
+          "motionUsagePermission": false,
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
-      ]
+      ],
+      "expo-task-manager"
     ],
     "scheme": "haulbook",
     "runtimeVersion": {

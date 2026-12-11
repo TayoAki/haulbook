@@ -18,15 +18,19 @@ const AMOUNT: AccessorialType[] = ['fuel', 'lumper', 'tonu'];
 
 /** Driver reports something that changes the final amount. Driver sees time, not dollars; the office prices it. */
 export default function ReportExtra() {
-  const { loadId } = useLocalSearchParams<{ loadId: string }>();
+  // Plan 07: opened from a GPS visit, detention comes filled in with the recorded times.
+  const { loadId, visitId, arrivedAt: gpsIn, departedAt: gpsOut, place } = useLocalSearchParams<{ loadId: string; visitId?: string; arrivedAt?: string; departedAt?: string; place?: string }>();
   const { data, load: getLoad, reportAccessorial } = useStore();
   const load = getLoad(loadId);
+  const fromGps = !!(visitId && gpsIn && gpsOut);
   const [type, setType] = useState<AccessorialType>('detention');
-  const [arrivedAt, setArrived] = useState(load?.deliveryAt ?? new Date().toISOString());
+  const [arrivedAt, setArrived] = useState(fromGps ? gpsIn! : load?.deliveryAt ?? new Date().toISOString());
   const [departedAt, setDeparted] = useState(() => {
+    if (fromGps) return gpsOut!;
     const base = new Date(load?.deliveryAt ?? Date.now());
     return new Date(base.getTime() + 4 * 36e5).toISOString();
   });
+  const changed = fromGps && (arrivedAt !== gpsIn || departedAt !== gpsOut);
   const [days, setDays] = useState(1);
   const [stopCity, setStopCity] = useState('');
   const [amount, setAmount] = useState('');
@@ -63,6 +67,7 @@ export default function ReportExtra() {
       type,
       arrivedAt: type === 'detention' ? arrivedAt : undefined,
       departedAt: type === 'detention' ? departedAt : undefined,
+      visitId: type === 'detention' && fromGps ? visitId : undefined,
       days: type === 'layover' ? days : undefined,
       stopCity: type === 'extra_stop' ? stopCity.trim() : undefined,
       amountPaid: AMOUNT.includes(type) && Number(amount) > 0 ? Number(amount) : undefined,
@@ -99,6 +104,14 @@ export default function ReportExtra() {
       {type === 'detention' ? (
         <>
           <SectionTitle title={t('Time on site')} />
+          {fromGps ? (
+            <HStack gap={8}>
+              <Icon name="location" size={16} color={changed ? colors.amber : colors.green} />
+              <Body style={{ flex: 1, color: changed ? colors.amber : colors.green, fontWeight: '600' }}>
+                {changed ? t('You changed the GPS times. The office will see both.') : `${t('From GPS')}${place ? ` · ${place}` : ''}`}
+              </Body>
+            </HStack>
+          ) : null}
           <DateStepper label={t('Checked in')} value={arrivedAt} onChange={setArrived} />
           <DateStepper label={t('Left')} value={departedAt} onChange={setDeparted} />
           <Card style={{ backgroundColor: colors.navy, borderColor: colors.navy }}>

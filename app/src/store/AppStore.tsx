@@ -9,6 +9,7 @@ import { pushFor } from '../lib/push';
 import type { PushStatus } from '../lib/pushCore';
 import { enqueue, newKey, noteFailure, readJobs, removeJob, type OutboxJob } from '../lib/outbox';
 import { sendOrQueue, type EsignPayload } from '../lib/esignCore';
+import { TripLocation } from '../lib/tripLocation';
 import type { Accessorial, Broker, CreditStatus, DocPage, DocType, Driver, ESignRecord, FmcsaCheck, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
 
 export type Session = StoredSession;
@@ -98,6 +99,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     // This phone stops getting this user's pushes (shared company phones).
     const prev = sessionRef.current;
     if (prev?.mode === 'live' && prev.token) await pushFor(prev.token).disable();
+    // Plan 07: nothing is recorded for a signed-out phone.
+    await TripLocation.stop().catch(() => undefined);
+    TripLocation.setToken(null);
     setSession(null);
     setData(empty);
     setApi(mockApi);
@@ -143,6 +147,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (session?.mode === 'live' && session.token) pushFor(session.token).sync(lang);
   }, [session?.mode, session?.token, lang]);
 
+  // Plan 07: drivers' phones arm (or stop) location for the loads the server says are active. Re-checked on every sync.
+  useEffect(() => {
+    if (session?.mode !== 'live' || session.role !== 'driver' || !session.token) return;
+    TripLocation.setToken(session.token);
+    TripLocation.watchStops(true).catch(() => undefined);
+  }, [session?.mode, session?.role, session?.token]);
+
   // Send whatever the outbox is holding. Stops at the first "no signal"; a job the server refuses keeps its reason.
   const flushOutbox = useCallback(async () => {
     if (flushing.current || sessionRef.current?.mode !== 'live') return;
@@ -172,7 +183,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   // Keep the office inbox and driver load list current: poll while open, refresh when the app comes back.
   useEffect(() => {
     if (!session) return;
-    const tick = () => { refresh(); flushOutbox(); };
+    const tick = () => {
+      refresh();
+      flushOutbox();
+      if (sessionRef.current?.mode === 'live' && sessionRef.current.role === 'driver') TripLocation.watchStops().catch(() => undefined);
+    };
     const t = setInterval(tick, POLL_MS);
     const sub = AppState.addEventListener('change', (st) => st === 'active' && tick());
     return () => {

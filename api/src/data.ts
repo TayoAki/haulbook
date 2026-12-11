@@ -15,6 +15,12 @@ import { fmcsaConfigured } from './fmcsa';
 import { boardLinks } from './boards';
 import { eldBrief, eldSettingsOut } from './telematics';
 import { esignOut } from './esign';
+import { gpsSettingsOut } from './gps';
+import { facilitiesByIds } from './facilities';
+
+/** Plan 07: the facilities the snapshot's loads point at (address and pin of each pickup, stop and delivery). */
+const facilitiesFor = (companyId: string, loads: any[]) =>
+  facilitiesByIds(companyId, loads.flatMap((l) => [l.pickupFacilityId, l.deliveryFacilityId, ...((l.stops ?? []) as any[]).map((s) => s.facilityId)]));
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -65,6 +71,7 @@ export async function settingsOut(companyId: string) {
     brokerChecks: brokerChecks({ ...d, ...c.settings }),
     ...(await mileageSettingsOut(companyId, c.settings)),
     ...eldSettingsOut(c.settings),
+    ...(await gpsSettingsOut(companyId, c.settings)),
     integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus(), eld: await eldBrief(companyId) },
     /** The company's rate con address. Missing when rate cons by email is off. */
     inboundEmail: (await inboundInfo(companyId)) ?? undefined,
@@ -109,6 +116,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       paperworkRequests: rows(requests),
       plan,
       trucks,
+      facilities: await facilitiesFor(companyId, rows(loads)),
       ...(await snapshotPart(companyId, role, userId)),
     };
   }
@@ -133,9 +141,10 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     drivers: rows(me),
     brokers: rows(brokers).map((b: any) => ({ ...b, email: '', mc: '' })),
     paperworkRequests: rows(requests as any[]),
+    facilities: await facilitiesFor(companyId, loads),
     ...(await snapshotPart(companyId, role, userId)),
     // Drivers get the rules (for detention free time) but none of the factoring setup.
-    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations, esignPod: settings.esignPod === true, timeZone: settings.timeZone },
+    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations, esignPod: settings.esignPod === true, gpsArrival: settings.gpsArrival, gps: settings.gps, timeZone: settings.timeZone },
   };
 }
 

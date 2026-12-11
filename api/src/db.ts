@@ -524,6 +524,7 @@ export async function migrate() {
   `);
   await migrateTrucksAndMileage();
   await migrateTelematics();
+  await migrateGps();
 }
 
 /**
@@ -716,6 +717,64 @@ async function migrateTelematics() {
   `);
 }
 
+/**
+ * Plan 07 (GPS arrival and departure). Facilities are reusable pickup / delivery places with an address and a pin;
+ * loads point at them. location_events is the raw upload from the phone (taps, geofence enter / exit, fixes);
+ * stop visits are worked out from it (src/visits.ts). Raw fixes are purged after the company's retention days.
+ */
+async function migrateGps() {
+  await sql.unsafe(`
+  create table if not exists facilities (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    name text not null default '',
+    address text not null,
+    "addressKey" text not null,
+    lat double precision,
+    lng double precision,
+    "radiusM" integer not null default 300,
+    source text check (source in ('geocode', 'office_pin', 'driver_fix')),
+    "geocodeError" text,
+    "createdAt" timestamptz not null default now(),
+    "updatedAt" timestamptz not null default now()
+  );
+  create unique index if not exists facilities_address on facilities ("companyId", "addressKey");
+  alter table loads add column if not exists "pickupFacilityId" text references facilities(id) on delete set null;
+  alter table loads add column if not exists "deliveryFacilityId" text references facilities(id) on delete set null;
+  create table if not exists location_events (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "loadId" text not null references loads(id) on delete cascade,
+    "userId" text not null references users(id) on delete cascade,
+    kind text not null check (kind in ('fix', 'enter', 'exit', 'tap_arrive', 'tap_depart', 'edit_arrive', 'edit_depart')),
+    at timestamptz not null,
+    "receivedAt" timestamptz not null default now(),
+    lat double precision,
+    lng double precision,
+    "accuracyM" double precision,
+    -- '' for points that belong to no stop (raw fixes).
+    "stopKey" text not null default '',
+    source text not null check (source in ('geofence', 'tap', 'update', 'driver_edit')),
+    "batchId" text,
+    "skewMs" bigint not null default 0,
+    reason text
+  );
+  create unique index if not exists location_events_once on location_events ("loadId", "userId", kind, at, "stopKey");
+  create index if not exists location_events_load on location_events ("loadId", at);
+  create index if not exists location_events_purge on location_events (kind, at);
+  -- One office alert per visit and kind (truck arrived, free time ending), whoever's phone sent it.
+  create table if not exists visit_alerts (
+    "visitKey" text not null,
+    kind text not null,
+    "companyId" text not null,
+    "sentAt" timestamptz not null default now(),
+    primary key ("visitKey", kind)
+  );
+  alter table accessorials add column if not exists "visitId" text;
+  alter table accessorials add column if not exists evidence jsonb;
+  `);
+}
+
 const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
 
 /** Normalise a row: numeric strings -> numbers, Dates -> ISO strings, null -> undefined. */
@@ -725,7 +784,7 @@ export function row<T = any>(r: Record<string, unknown>): T {
     if (v === null || v === undefined) continue;
     if (v instanceof Date) out[k] = v.toISOString();
     else if (NUMERIC.has(k)) out[k] = Number(v);
-    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired' || k === 'fmcsa' || k === 'emailedTo' || k === 'esign' || k === 'detail')) out[k] = JSON.parse(v);
+    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired' || k === 'fmcsa' || k === 'emailedTo' || k === 'esign' || k === 'detail' || k === 'evidence')) out[k] = JSON.parse(v);
     else out[k] = v;
   }
   return out as T;

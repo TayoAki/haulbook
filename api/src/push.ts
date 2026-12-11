@@ -19,12 +19,19 @@ export type NotifyEvent =
   | { kind: 'pod_arrived'; loadId: string; documentId: string; actorUserId: string }
   | { kind: 'scan_unmatched'; documentId: string; actorUserId: string }
   | { kind: 'load_delivered'; loadId: string; actorUserId: string }
-  | { kind: 'statement_ready' | 'statement_paid'; statementId: string; driverId: string; actorUserId?: string };
+  | { kind: 'statement_ready' | 'statement_paid'; statementId: string; driverId: string; actorUserId?: string }
+  // Plan 07: GPS arrival times. place = facility name or city; time = local clock time, already formatted.
+  | { kind: 'truck_arrived'; loadId: string; place: string; time: string; actorUserId: string }
+  | { kind: 'free_time_ending'; loadId: string; place: string; time: string; actorUserId?: string };
 
 /** Office events a user can turn on or off in Settings. Default: only "extra charge waiting". */
 export const OFFICE_EVENTS = ['extra_reported', 'pod_arrived', 'scan_unmatched', 'load_delivered'] as const;
 export type OfficeEvent = (typeof OFFICE_EVENTS)[number];
 export const DEFAULT_PREFS: Record<OfficeEvent, boolean> = { extra_reported: true, pod_arrived: false, scan_unmatched: false, load_delivered: false };
+
+/** Plan 07 office alerts. Off until the office user turns them on (Settings → Notifications). */
+export const GPS_EVENTS = ['truck_arrived', 'free_time_ending'] as const;
+export type GpsEvent = (typeof GPS_EVENTS)[number];
 
 const TOKEN_RE = /^Expo(nent)?PushToken\[[^\]]{1,200}\]$/;
 export const isPushToken = (t: unknown): t is string => typeof t === 'string' && TOKEN_RE.test(t);
@@ -45,7 +52,7 @@ const CHANGED = {
 };
 const city = (c?: string) => (c ?? '').split(',')[0].trim();
 
-interface Ctx { n: string; route: string; types?: string[]; docType?: string; extra?: string; status?: string; changed?: Changed[]; who?: string }
+interface Ctx { n: string; route: string; types?: string[]; docType?: string; extra?: string; status?: string; changed?: Changed[]; who?: string; place?: string; time?: string }
 type Text = { title: string; body: string };
 
 export const MESSAGES: Record<NotifyEvent['kind'], Record<Lang, (x: Ctx) => Text>> = {
@@ -93,6 +100,14 @@ export const MESSAGES: Record<NotifyEvent['kind'], Record<Lang, (x: Ctx) => Text
   statement_paid: {
     en: (x) => ({ title: 'Pay recorded', body: `Week of ${x.n} is marked paid. Tap to see it.` }),
     es: (x) => ({ title: 'Pago registrado', body: `La semana del ${x.n} está marcada como pagada. Toque para verla.` }),
+  },
+  truck_arrived: {
+    en: (x) => ({ title: `#${x.n} arrived`, body: `${x.who} at ${x.place}, ${x.time}` }),
+    es: (x) => ({ title: `#${x.n} llegó`, body: `${x.who} en ${x.place}, ${x.time}` }),
+  },
+  free_time_ending: {
+    en: (x) => ({ title: `#${x.n}: free time ends in 30 min`, body: `${x.place}. Detention starts at ${x.time}. Tell the broker now.` }),
+    es: (x) => ({ title: `#${x.n}: el tiempo libre termina en 30 min`, body: `${x.place}. La detención empieza a las ${x.time}. Avise al bróker.` }),
   },
 };
 
@@ -177,11 +192,11 @@ async function loadInfo(companyId: string, loadId?: string | null) {
 }
 const nameOf = async (userId: string) => ((await sql`select name from users where id = ${userId}`)[0]?.name as string | undefined) ?? 'a driver';
 
-async function officeRecipients(companyId: string, kind: OfficeEvent, actorUserId: string) {
+async function officeRecipients(companyId: string, kind: OfficeEvent | GpsEvent, actorUserId: string) {
   const users = await sql`select id, "notifyPrefs" from users where "companyId" = ${companyId} and role = 'office' and active and id <> ${actorUserId}`;
   return users.filter((u: any) => {
     const p = typeof u.notifyPrefs === 'string' ? JSON.parse(u.notifyPrefs) : u.notifyPrefs ?? {};
-    return p[kind] ?? DEFAULT_PREFS[kind];
+    return p[kind] ?? (DEFAULT_PREFS as Record<string, boolean>)[kind] ?? false;
   }).map((u: any) => u.id as string);
 }
 
@@ -226,6 +241,12 @@ async function plan(companyId: string, ev: NotifyEvent): Promise<{ userIds: stri
       const d = new Date(`${st.periodStart}T12:00:00Z`);
       const week = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
       return { userIds: [ev.driverId], ctx: { n: week, route: '' }, data: { route: 'statement', statementId: st.id }, channelId: 'loads' };
+    }
+    case 'truck_arrived':
+    case 'free_time_ending': {
+      const l = await loadInfo(companyId, ev.loadId);
+      if (!l) return null;
+      return { userIds: await officeRecipients(companyId, ev.kind, ev.actorUserId ?? ''), ctx: { n: l.loadNumber, route: route(l), place: ev.place, time: ev.time, who: ev.actorUserId ? await nameOf(ev.actorUserId) : '' }, data: { route: 'load', loadId: l.id }, channelId: 'loads' };
     }
     case 'scan_unmatched':
       return { userIds: await officeRecipients(companyId, ev.kind, ev.actorUserId), ctx: { n: '', route: '', who: await nameOf(ev.actorUserId) }, data: { route: 'doc', documentId: ev.documentId }, channelId: 'paperwork' };
@@ -307,6 +328,12 @@ export async function prefsFor(userId: string): Promise<Record<OfficeEvent, bool
   return Object.fromEntries(OFFICE_EVENTS.map((k) => [k, typeof p[k] === 'boolean' ? p[k] : DEFAULT_PREFS[k]])) as Record<OfficeEvent, boolean>;
 }
 
+export async function gpsPrefsFor(userId: string): Promise<Record<GpsEvent, boolean>> {
+  const [u] = await sql`select "notifyPrefs" from users where id = ${userId}`;
+  const p = typeof u?.notifyPrefs === 'string' ? JSON.parse(u.notifyPrefs) : u?.notifyPrefs ?? {};
+  return Object.fromEntries(GPS_EVENTS.map((k) => [k, p[k] === true])) as Record<GpsEvent, boolean>;
+}
+
 export function pushRoutes(app: Hono<Env>) {
   /** The phone's Expo push token, with its language and app version. Called after sign-in, on app start and on a language change. */
   app.post('/me/push-devices', async (c) => {
@@ -329,7 +356,7 @@ export function pushRoutes(app: Hono<Env>) {
     return r.length ? c.json({ ok: true }) : c.json({ error: 'Not found' }, 404);
   });
 
-  app.get('/me/notifications', async (c) => c.json({ prefs: await prefsFor(c.get('session').userId), configured: has.push() }));
+  app.get('/me/notifications', async (c) => c.json({ prefs: await prefsFor(c.get('session').userId), gps: await gpsPrefsFor(c.get('session').userId), configured: has.push() }));
 
   /** Office users pick which office pushes they get. Drivers can't turn off driver events here (only in the phone's settings). */
   app.patch('/me/notifications', async (c) => {
@@ -338,7 +365,9 @@ export function pushRoutes(app: Hono<Env>) {
     const b = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
     const next = await prefsFor(s.userId);
     for (const k of OFFICE_EVENTS) if (typeof b[k] === 'boolean') next[k] = b[k] as boolean;
-    await sql`update users set "notifyPrefs" = ${json(next)}::jsonb where id = ${s.userId}`;
-    return c.json({ prefs: next, configured: has.push() });
+    const gps = await gpsPrefsFor(s.userId);
+    for (const k of GPS_EVENTS) if (typeof b[k] === 'boolean') gps[k] = b[k] as boolean;
+    await sql`update users set "notifyPrefs" = ${json({ ...next, ...gps })}::jsonb where id = ${s.userId}`;
+    return c.json({ prefs: next, gps, configured: has.push() });
   });
 }

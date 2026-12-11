@@ -13,6 +13,7 @@ import { colors } from '../../theme';
 import type { EmailStatus, LoadBoard, OfficeUser, SubmitMethod } from '../../types';
 
 const BOARDS: LoadBoard[] = ['dat', 'truckstop', '123loadboard'];
+import { GpsSettingsCard } from '../../components/gps';
 
 const ZONES = [
   { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
@@ -121,6 +122,9 @@ export default function Settings() {
         />
         <Row label="E-signed POD" sub="The receiver can sign on the driver's phone. Ask your factor and brokers first; mark brokers that need paper on the Brokers page." icon="create-outline" right={<Toggle value={!!s.esignPod} onChange={(v) => updateSettings({ esignPod: v })} />} last />
       </Card>
+
+      <SectionTitle title="GPS arrival times" />
+      <GpsSettingsCard s={s} save={updateSettings} />
 
       <SectionTitle title="Truck miles" />
       <TruckMilesSettings settings={s} wide={wide} save={updateSettings} />

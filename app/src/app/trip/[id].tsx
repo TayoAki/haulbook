@@ -1,25 +1,32 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
-import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { AccessorialSummary, StatusPill } from '../../components/domain';
+import { DetentionOffers, VisitBadges, openInMaps, useLoadStops, visitText } from '../../components/gps';
 import { Banner, Body, Button, Card, Empty, HStack, Icon, Muted, Progress, Screen, SectionTitle } from '../../components/ui';
+import { t } from '../../lib/i18n';
+import { TripLocation } from '../../lib/tripLocation';
+import type { Level } from '../../lib/tripLocationCore';
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtDayTime, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
+import { getApi } from '../../api';
 import { colors, radius } from '../../theme';
 import type { DocType } from '../../types';
 
 const STEPS = ['Assigned', 'Picked up', 'Delivered', 'Paperwork'];
 
-const openMaps = (q: string) => {
-  const enc = encodeURIComponent(q);
-  Linking.openURL(Platform.OS === 'ios' ? `maps://?q=${enc}` : `https://www.google.com/maps/search/?api=1&query=${enc}`);
-};
 
 /** Driver's view of one load. No rate shown: the driver sees the pickup number, stops and their paperwork. */
 export default function Trip() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, load: getLoad, updateLoad } = useStore();
   const load = getLoad(id);
+  const { stops: gps, reload } = useLoadStops(load?.id);
+  const [level, setLevel] = useState<Level | null>(null);
+  const [tapping, setTapping] = useState<string | null>(null);
+  const [tapNote, setTapNote] = useState<string | null>(null);
+  useEffect(() => { TripLocation.status().then((x) => setLevel(x.level)); }, [gps?.gps.on]);
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
   const docs = data.documents.filter((d) => d.loadId === load.id && d.uploadedBy === 'driver');
@@ -28,14 +35,35 @@ export default function Trip() {
   const step = load.status === 'booked' ? 0 : load.status === 'in_transit' ? 1 : pod ? 3 : 2;
   const podBad = (pod?.check && (!pod.check.signed || !pod.check.legible)) || pod?.reviewStatus === 'rescan';
   const scan = (type: DocType) => router.push({ pathname: '/scan/[loadId]', params: { loadId: load.id, type } });
+  // Plan 07: "I'm here" / "Leaving" at each stop while GPS arrival times are on and the load is active.
+  const recording = !!gps?.gps.on && !!gps.gps.recording;
+  const facility = (fid?: string | null) => (data.facilities ?? []).find((f) => f.id === fid);
+  async function tap(stopKey: string, which: 'arrive' | 'depart', place: string) {
+    setTapping(`${stopKey}:${which}`);
+    setTapNote(null);
+    try {
+      const r = await TripLocation.stamp(load!.id, stopKey, which);
+      if (r.stopped) setTapNote(t('Location is no longer recorded for this load.'));
+      else if (!r.sent) setTapNote(t("Saved on this phone. It sends by itself when you're back in coverage."));
+      const fresh = await getApi().loadStops(load!.id).catch(() => null);
+      await reload();
+      // Over free time: open "Report detention" filled in from GPS.
+      const offer = which === 'depart' ? fresh?.detention.find((d) => d.stopKey === stopKey) : undefined;
+      if (offer) router.push({ pathname: '/report/[loadId]', params: { loadId: load!.id, visitId: offer.visitId, arrivedAt: offer.arrivedAt, departedAt: offer.departedAt, place } });
+    } finally {
+      setTapping(null);
+    }
+  }
+  const pickedUp = async () => { await updateLoad(load.id, { status: 'in_transit', pickedUpAt: new Date().toISOString() }); TripLocation.watchStops(true).catch(() => undefined); };
+  const delivered = async () => { await updateLoad(load.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); TripLocation.watchStops(true).catch(() => undefined); };
 
   return (
     <Screen
       footer={
         load.status === 'booked' ? (
-          <Button title="I've picked up" icon="cube-outline" variant="dark" onPress={() => updateLoad(load.id, { status: 'in_transit', pickedUpAt: new Date().toISOString() })} />
+          <Button title={t("I've picked up")} icon="cube-outline" variant="dark" onPress={pickedUp} />
         ) : load.status === 'in_transit' ? (
-          <Button title="I've delivered" icon="flag-outline" onPress={() => { updateLoad(load.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); scan('pod'); }} />
+          <Button title={t("I've delivered")} icon="flag-outline" onPress={() => { delivered(); scan('pod'); }} />
         ) : !pod || podBad ? (
           <Button title={podBad ? 'Rescan the POD' : 'Scan the signed POD'} icon="camera" onPress={() => scan('pod')} />
         ) : undefined
@@ -55,26 +83,76 @@ export default function Trip() {
         <Text style={st.puText} selectable>{load.pickupNumber || 'Ask dispatch'}</Text>
       </View>
 
+      {recording ? (
+        // Drivers always see when location is in use, for which load, and how to change it.
+        <Card style={{ backgroundColor: colors.blueSoft, borderColor: colors.blueSoft, gap: 6 }}>
+          <HStack gap={8}>
+            <Icon name="location" size={18} color={colors.blue} />
+            <Body style={{ flex: 1, color: colors.blue, fontWeight: '700' }}>
+              {level === 'always' ? `${t('Location on for load')} #${load.loadNumber}` : `${t('Arrival times for load')} #${load.loadNumber}`}
+            </Body>
+          </HStack>
+          <Body style={{ color: colors.blue }}>
+            {level === 'always' ? t('Arrival and departure at your stops are recorded by themselves. Only while this load is active.')
+              : level === 'unsupported' ? t('Tap "I\'m here" and "Leaving" at each stop. The time is recorded.')
+              : t('Tap "I\'m here" and "Leaving" at each stop. Your location is checked once, only when you tap.')}
+          </Body>
+          {level && level !== 'always' && level !== 'unsupported' ? <Button small variant="secondary" title={t('Location settings')} icon="settings-outline" onPress={() => router.push('/location')} style={{ alignSelf: 'flex-start' }} /> : null}
+        </Card>
+      ) : null}
+
+      <DetentionOffers loadId={load.id} stops={gps} />
+
       <Card style={{ gap: 0, paddingVertical: 4 }}>
         {[
-          { kind: 'Pickup', city: load.pickupCity, at: load.pickupAt, doneAt: load.pickedUpAt, color: colors.ink, up: true },
+          { key: 'pickup', kind: 'Pickup', city: load.pickupCity, at: load.pickupAt, doneAt: load.pickedUpAt, color: colors.ink, up: true, fid: load.pickupFacilityId },
           // Extra stops (multi-pick / multi-drop) sit between the first pickup and the final delivery.
-          ...(load.stops ?? []).map((x) => ({ kind: x.type === 'pickup' ? 'Extra pickup' : 'Extra drop', city: x.city, at: x.at, doneAt: undefined as string | undefined, color: colors.ink2, up: x.type === 'pickup' })),
-          { kind: 'Delivery', city: load.deliveryCity, at: load.deliveryAt, doneAt: load.deliveredAt, color: colors.accent, up: false },
-        ].map((s, i, all) => (
-          <View key={`${s.kind}-${i}`} style={[st.stop, i < all.length - 1 && st.line]}>
-            <View style={[st.badge, { backgroundColor: s.color }]}>
-              <Icon name={s.doneAt ? 'checkmark' : s.up ? 'arrow-up' : 'arrow-down'} size={14} color="#fff" />
+          ...(load.stops ?? []).map((x, i) => ({ key: `s${i}`, kind: x.type === 'pickup' ? 'Extra pickup' : 'Extra drop', city: x.city, at: x.at, doneAt: undefined as string | undefined, color: colors.ink2, up: x.type === 'pickup', fid: x.facilityId })),
+          { key: 'delivery', kind: 'Delivery', city: load.deliveryCity, at: load.deliveryAt, doneAt: load.deliveredAt, color: colors.accent, up: false, fid: load.deliveryFacilityId },
+        ].map((s, i, all) => {
+          const place = gps?.stops.find((x) => x.stopKey === s.key);
+          const f = facility(s.fid);
+          const name = place?.name || f?.name;
+          const address = place?.address ?? f?.address;
+          const v = gps?.visits.filter((x) => x.stopKey === s.key).pop();
+          const here = !!v?.arrivedAt && !v.departedAt && !v.flags.includes('no_exit');
+          return (
+            <View key={s.key} style={[st.stop, i < all.length - 1 && st.line]}>
+              <HStack gap={12}>
+                <View style={[st.badge, { backgroundColor: s.color }]}>
+                  <Icon name={s.doneAt || v?.departedAt ? 'checkmark' : s.up ? 'arrow-up' : 'arrow-down'} size={14} color="#fff" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Muted>{t(s.kind)}</Muted>
+                  <Body style={{ fontWeight: '700', fontSize: 17 }}>{name || shortCity(s.city)}</Body>
+                  {address ? <Muted>{address}</Muted> : null}
+                  <Muted>{s.doneAt ? `Done ${fmtDayTime(s.doneAt)}` : s.at ? `Scheduled ${fmtDayTime(s.at)}` : 'Time from dispatch'}</Muted>
+                </View>
+                <Button small variant="secondary" title="Map" icon="navigate-outline" onPress={() => openInMaps(address ?? s.city, place ?? f)} />
+              </HStack>
+              {v ? (
+                <View style={{ marginLeft: 40, gap: 4 }}>
+                  <Body>{visitText(v)}</Body>
+                  <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+                    <VisitBadges v={v} />
+                    {recording ? <Button small variant="ghost" title={t('Fix time')} onPress={() => router.push({ pathname: '/visit/[loadId]', params: { loadId: load.id, stopKey: s.key, place: name || s.city, arrivedAt: v.arrivedAt ?? '', departedAt: v.departedAt ?? '' } })} /> : null}
+                  </HStack>
+                </View>
+              ) : null}
+              {recording && !v?.departedAt ? (
+                <View style={{ marginLeft: 40 }}>
+                  {here ? (
+                    <Button title={t('Leaving')} icon="exit-outline" variant="dark" loading={tapping === `${s.key}:depart`} onPress={() => tap(s.key, 'depart', name || s.city)} />
+                  ) : (
+                    <Button title={t("I'm here")} icon="location" loading={tapping === `${s.key}:arrive`} onPress={() => tap(s.key, 'arrive', name || s.city)} />
+                  )}
+                </View>
+              ) : null}
             </View>
-            <View style={{ flex: 1 }}>
-              <Muted>{s.kind}</Muted>
-              <Body style={{ fontWeight: '700', fontSize: 17 }}>{shortCity(s.city)}</Body>
-              <Muted>{s.doneAt ? `Done ${fmtDayTime(s.doneAt)}` : s.at ? `Scheduled ${fmtDayTime(s.at)}` : 'Time from dispatch'}</Muted>
-            </View>
-            <Button small variant="secondary" title="Map" icon="navigate-outline" onPress={() => openMaps(s.city)} />
-          </View>
-        ))}
+          );
+        })}
       </Card>
+      {tapNote ? <Muted>{tapNote}</Muted> : null}
 
       {load.miles ? <Muted>Trip miles: {load.miles.toLocaleString()} mi</Muted> : null}
 
@@ -109,7 +187,7 @@ export default function Trip() {
 const st = StyleSheet.create({
   pu: { backgroundColor: colors.navy, borderRadius: radius.lg, padding: 14 },
   puText: { fontSize: 30, fontWeight: '800', color: '#fff', letterSpacing: 1.5, fontVariant: ['tabular-nums'] },
-  stop: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
+  stop: { gap: 10, paddingVertical: 12 },
   line: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   badge: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   doc: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },

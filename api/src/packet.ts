@@ -19,6 +19,22 @@ interface PacketInput {
   invoice: { number: string; lines: Line[]; total: number; date: string };
   /** rate con pages first, then POD pages */
   docs: { type: string; pages: { key: string; contentType?: string; sample?: string }[] }[];
+  /** Plan 07: approved detention with GPS evidence. One "Detention record" page each, right after the POD. */
+  detention?: DetentionRecord[];
+  /** For the times on the detention record. */
+  timeZone?: string;
+}
+
+export interface DetentionRecord {
+  arrivedAt?: string;
+  departedAt?: string;
+  quantity: number;
+  evidence: {
+    visit: { arrivedAt?: string; departedAt?: string; arrivedBy?: string; departedBy?: string; distanceM?: number; accuracyM?: number; verified: boolean; flags: string[]; onSiteMinutes?: number; editReason?: string };
+    stop: { label: string; city: string; name?: string | null; address?: string | null; lat?: number | null; lng?: number | null; radiusM?: number };
+    freeHours: number;
+    matchesGps: boolean;
+  };
 }
 
 /** One PDF per load: invoice page, then the rate confirmation, then the signed POD. */
@@ -31,7 +47,12 @@ export async function buildPacket(p: PacketInput): Promise<Uint8Array> {
 
   drawInvoice(pdf.addPage(LETTER), font, bold, p);
 
-  for (const doc of p.docs) {
+  const lastPod = p.docs.map((d) => d.type).lastIndexOf('pod');
+  const detentionPages = () => (p.detention ?? []).forEach((d) => drawDetention(pdf.addPage(LETTER), font, bold, p, d));
+  // After the POD; with no POD yet, after the rate confirmation; with neither, right after the invoice.
+  const after = lastPod >= 0 ? lastPod : p.docs.map((d) => d.type).lastIndexOf('rate_con');
+  if (after < 0) detentionPages();
+  for (const [di, doc] of p.docs.entries()) {
     for (const pg of doc.pages as { key: string; contentType?: string; sample?: string }[]) {
       if (pg.sample) {
         drawSamplePage(pdf.addPage(LETTER), font, bold, doc.type, p.load);
@@ -47,6 +68,7 @@ export async function buildPacket(p: PacketInput): Promise<Uint8Array> {
         page.drawText(safe(`${DOC_LABELS[doc.type] ?? doc.type}: this page could not be embedded (${type}).`), { x: 48, y: 700, size: 12, font, color: ink });
       }
     }
+    if (di === after) detentionPages();
   }
   return pdf.save();
 }
@@ -73,6 +95,55 @@ export async function placeFile(pdf: PDFDocument, bold: PDFFont, data: Uint8Arra
   page.drawText(safe(header), { x: margin, y: LETTER[1] - margin - 10, size: 9, font: bold, color: grey });
   page.drawImage(img, { x: (LETTER[0] - w) / 2, y: margin + reserveBottom + (maxH - h) / 2, width: w, height: h });
   return [page];
+}
+
+const HOW: Record<string, string> = { geofence: 'Automatic (geofence)', tap: 'Driver tap with GPS', driver_edit: 'Corrected by the driver' };
+const FLAG: Record<string, string> = {
+  clock_skew: "Phone clock was off at upload", no_exit: 'Departure not recorded', far_from_facility: 'GPS point outside the facility radius',
+  edited: 'Time corrected by the driver', no_pin: 'Facility had no map pin',
+};
+
+/** Text only (no map image): load, facility, times, on site, free hours, how each time was recorded, distance and accuracy. */
+function drawDetention(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput, d: DetentionRecord) {
+  const L = 54;
+  let y = LETTER[1] - 64;
+  const tz = p.timeZone || 'America/Chicago';
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz, timeZoneName: 'short' }) : 'Not recorded');
+  const t = (s: string, x: number, yy: number, size = 11, f = font, color = ink) => page.drawText(safe(s), { x, y: yy, size, font: f, color });
+  const v = d.evidence.visit, st = d.evidence.stop;
+  t('DETENTION RECORD', L, y, 22, bold);
+  y -= 20;
+  t(`Load #${p.load.loadNumber} - ${p.invoice.number}`, L, y, 11, font, grey);
+  y -= 34;
+  const onSite = d.arrivedAt && d.departedAt ? Math.round((Date.parse(d.departedAt) - Date.parse(d.arrivedAt)) / 6e4) : null;
+  const rows: [string, string][] = [
+    ['Facility', st.name || st.city],
+    ['Address', st.address || st.city],
+    ['Stop', st.label],
+    ['Arrived', when(d.arrivedAt)],
+    ['Departed', when(d.departedAt)],
+    ['On site', onSite !== null ? `${Math.floor(onSite / 60)} h ${onSite % 60} min` : '-'],
+    ['Free time', `${d.evidence.freeHours} hours`],
+    ['Detention billed', `${d.quantity} hours`],
+    ['Arrival recorded by', HOW[v.arrivedBy ?? ''] ?? '-'],
+    ['Departure recorded by', HOW[v.departedBy ?? ''] ?? '-'],
+    ['Distance from facility', v.distanceM !== undefined ? `${v.distanceM} m (facility radius ${st.radiusM ?? 300} m)` : 'Inside the facility geofence'],
+    ['GPS accuracy', v.accuracyM !== undefined ? `${Math.round(v.accuracyM)} m` : '-'],
+    ['Facility pin', st.lat != null && st.lng != null ? `${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}` : 'None'],
+    ['GPS-verified', v.verified ? 'Yes' : 'No'],
+  ];
+  for (const [k, val] of rows) {
+    t(k, L, y, 10, font, grey);
+    t(val, L + 160, y, 11, bold);
+    y -= 22;
+  }
+  const notes = [...v.flags.map((f) => FLAG[f] ?? f), ...(d.evidence.matchesGps ? [] : ['Times on the claim differ from the GPS times']), ...(v.editReason ? [`Driver's reason: ${v.editReason}`] : [])];
+  if (notes.length) {
+    y -= 8;
+    t('Notes', L, y, 10, bold, grey);
+    for (const n of notes) { y -= 16; t(`- ${n}`, L, y, 10); }
+  }
+  t('Times and positions were recorded by the HaulBook driver app on the driver\'s phone.', L, 60, 9, font, grey);
 }
 
 function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput) {

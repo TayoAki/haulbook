@@ -1,4 +1,6 @@
 import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { TripLocation } from '../../lib/tripLocation';
 import { Body, Card, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Segmented } from '../../components/ui';
 import { useLang, type Lang } from '../../lib/i18n';
 import { ACCESSORIAL_LABELS, driverAmount } from '../../lib/billing';
@@ -84,6 +86,8 @@ export default function Pay() {
         </>
       ) : null}
 
+      <LocationRow />
+
       <SectionTitle title={`${t('Language')} · Idioma`} />
       <Segmented<Lang> value={lang} onChange={setLang} options={[{ value: 'en', label: 'English' }, { value: 'es', label: 'Español' }]} />
 
@@ -92,5 +96,28 @@ export default function Pay() {
       </Card>
       <HStack style={{ justifyContent: 'center' }}><Muted>{t('Settlements are paid by the office.')}</Muted></HStack>
     </Screen>
+  );
+}
+
+/** Plan 07: what location is doing on this phone, for which load, and a way to change it. */
+function LocationRow() {
+  const { t } = useLang();
+  const { data } = useStore();
+  const [st, setSt] = useState<Awaited<ReturnType<typeof TripLocation.status>> | null>(null);
+  useEffect(() => { TripLocation.status().then(setSt).catch(() => undefined); }, [data.loads]);
+  if (!data.settings?.gpsArrival || !st) return null;
+  const loads = st.armed.loads.map((l) => `#${l.loadNumber}`).join(', ');
+  const levelText = { always: t('Allowed all the time'), while_using: t('Only when you tap at a stop'), denied: t('Off in phone settings'), undetermined: t('Not set up'), unsupported: t('Phone app only') }[st.level];
+  const on = st.armed.geofences || st.armed.updates;
+  return (
+    <>
+      <SectionTitle title={t('Location')} />
+      <Card style={{ paddingVertical: 0 }}>
+        <Row label={on ? `${t('On for load')} ${loads}` : t('Not recording now')} sub={`${levelText}. ${t('Only while you are on a load.')}`} icon={on ? 'location' : 'location-outline'}
+          onPress={() => router.push('/location')} />
+        <Row label={t('Phone settings')} sub={st.queued ? `${st.queued} ${t('waiting to send')}` : st.armed.lastUpload ? `${t('Last sent')} ${new Date(st.armed.lastUpload).toLocaleString()}` : undefined}
+          icon="settings-outline" onPress={() => TripLocation.openSettings()} last />
+      </Card>
+    </>
   );
 }
