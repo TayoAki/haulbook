@@ -10,6 +10,8 @@ import type { Catalog, CatalogPlan } from './plans';
  *   hb_<plan>_<month|year>_c<catalogId>          base price
  *   hb_<plan>_driver_<month|year>_c<catalogId>   each extra driver
  *   hb_<plan>_seat_<month|year>_c<catalogId>     each extra office seat
+ *   hb_<plan>_truck_<month|year>_c<catalogId>    each active truck past the included ones (Track: every truck)
+ * A plan with monthlyCents 0 and a truck price (Track) has no base line: its subscription is the truck line alone.
  */
 
 const base = () => env.stripe.apiBase || 'https://api.stripe.com';
@@ -47,12 +49,13 @@ async function call<T = any>(method: 'GET' | 'POST' | 'DELETE', path: string, pa
   return body as T;
 }
 
-const lk = (plan: string, part: '' | 'driver' | 'seat', interval: 'month' | 'year', catalogId: number) =>
+type Part = '' | 'driver' | 'seat' | 'truck';
+const lk = (plan: string, part: Part, interval: 'month' | 'year', catalogId: number) =>
   `hb_${plan}${part ? `_${part}` : ''}_${interval}_c${catalogId}`;
 
 function parseLookup(key: string) {
-  const m = /^hb_([a-z0-9_]+?)(?:_(driver|seat))?_(month|year)_c(\d+)$/.exec(key ?? '');
-  return m ? { plan: m[1], part: (m[2] ?? '') as '' | 'driver' | 'seat', interval: m[3] as 'month' | 'year', catalogId: Number(m[4]) } : null;
+  const m = /^hb_([a-z0-9_]+?)(?:_(driver|seat|truck))?_(month|year)_c(\d+)$/.exec(key ?? '');
+  return m ? { plan: m[1], part: (m[2] ?? '') as Part, interval: m[3] as 'month' | 'year', catalogId: Number(m[4]) } : null;
 }
 
 /** Create the Stripe Products and Prices a catalog version needs. Safe to run again. */
@@ -71,15 +74,16 @@ export async function syncCatalog(catalogId: number) {
     }
     for (const interval of ['month', 'year'] as const) {
       const months = interval === 'year' ? cat.annualMonthsCharged : 1;
-      const wanted: [string, number][] = [[lk(p.key, '', interval, catalogId), (interval === 'year' && p.annualCents) || p.monthlyCents * months]];
+      const wanted: [string, number][] = perTruckOnly(p) ? [] : [[lk(p.key, '', interval, catalogId), (interval === 'year' && p.annualCents) || p.monthlyCents * months]];
       if (p.drivers.extraCents) wanted.push([lk(p.key, 'driver', interval, catalogId), p.drivers.extraCents * months]);
       if (p.officeSeats.extraCents) wanted.push([lk(p.key, 'seat', interval, catalogId), p.officeSeats.extraCents * months]);
+      if (p.trucks?.extraCents) wanted.push([lk(p.key, 'truck', interval, catalogId), p.trucks.extraCents * months]);
       const have = await call<{ data: { lookup_key: string }[] }>('GET', 'prices', { lookup_keys: Object.fromEntries(wanted.map(([k], i) => [i, k])), limit: 10 });
       for (const [key, amount] of wanted) {
         if (have.data.some((x) => x.lookup_key === key)) continue;
         await call('POST', 'prices', {
           product: productId, currency: cat.currency, unit_amount: amount, lookup_key: key, tax_behavior: 'exclusive',
-          recurring: { interval }, metadata: { plan: p.key, catalogId, part: key.includes('_driver_') ? 'driver' : key.includes('_seat_') ? 'seat' : 'base' },
+          recurring: { interval }, metadata: { plan: p.key, catalogId, part: parseLookup(key)?.part || 'base' },
         }, `price-${key}`);
         created.push(key);
       }
@@ -96,17 +100,23 @@ async function priceIds(keys: string[]) {
   return map;
 }
 
-/** The subscription lines for a plan at today's usage: base + extra drivers + extra seats. */
-async function lines(planKey: string, catalogId: number, interval: 'month' | 'year', usage: { drivers: number; officeSeats: number }) {
+/** Track: no base price, billed per truck only. */
+const perTruckOnly = (p: CatalogPlan) => !p.monthlyCents && !!p.trucks?.extraCents;
+
+/** The subscription lines for a plan at today's usage: base + extra drivers + extra seats + trucks (Track). */
+async function lines(planKey: string, catalogId: number, interval: 'month' | 'year', usage: { drivers: number; officeSeats: number; trucks?: number }) {
   const cat = (await plans.catalogById(catalogId)) as Catalog;
   const p = cat.plans.find((x) => x.key === planKey) as CatalogPlan;
   if (!p || p.contactSales) throw new plans.PlanError(422, p ? `${p.name} is set up with our team. Contact sales.` : `Unknown plan "${planKey}"`);
   const extra = (a: CatalogPlan['drivers'], used: number) => (a.included === null || !a.extraCents ? 0 : Math.max(0, used - a.included));
-  const want: [string, number][] = [[lk(p.key, '', interval, catalogId), 1]];
+  const want: [string, number][] = perTruckOnly(p) ? [] : [[lk(p.key, '', interval, catalogId), 1]];
   const d = extra(p.drivers, usage.drivers);
   const s = extra(p.officeSeats, usage.officeSeats);
   if (d) want.push([lk(p.key, 'driver', interval, catalogId), d]);
   if (s) want.push([lk(p.key, 'seat', interval, catalogId), s]);
+  // Per-truck plans keep their truck line even at 0 trucks (it is the whole subscription); others add it when over.
+  const t = p.trucks ? extra(p.trucks, usage.trucks ?? 0) : 0;
+  if (t || perTruckOnly(p)) want.push([lk(p.key, 'truck', interval, catalogId), t]);
   // A hard limit the company is already over must be fixed before moving to that plan.
   if (p.drivers.included !== null && !p.drivers.extraCents && usage.drivers > p.drivers.included)
     throw new plans.PlanError(422, `${p.name} allows ${p.drivers.included} drivers and you have ${usage.drivers}. Turn some off first.`);
@@ -130,6 +140,7 @@ export async function checkout(companyId: string, company: { name: string; email
   if (view.subscribed) throw new plans.PlanError(409, 'You already have a subscription. Change plans instead.');
   const catalogId = view.latestCatalogId;
   const items = await lines(planKey, catalogId, interval, view.usage);
+  if (!items.some((x) => x.quantity > 0)) throw new plans.PlanError(422, 'Add your trucks first. The Track plan is billed per truck.');
   const customer = await customerFor(companyId, company.name, company.email);
   const ids = await plans.stripeIds(companyId);
   const trialEnd = ids.trialEndsAt ? Math.floor(Date.parse(ids.trialEndsAt) / 1000) : 0;
@@ -161,6 +172,7 @@ export async function changePlan(companyId: string, planKey: string, interval: '
   const sub = await call<any>('GET', `subscriptions/${ids.subscriptionId}`);
   const params: Record<string, unknown> = { proration_behavior: 'create_prorations', metadata: { companyId, planKey, catalogId }, items: {} };
   let i = 0;
+  if (!items.some((x) => x.quantity > 0)) throw new plans.PlanError(422, 'Add your trucks first. The Track plan is billed per truck.');
   for (const it of sub.items.data) (params.items as any)[i++] = { id: it.id, deleted: true };
   for (const it of items) (params.items as any)[i++] = { price: it.price, quantity: it.quantity };
   const updated = await call<any>('POST', `subscriptions/${ids.subscriptionId}`, params);
@@ -222,7 +234,9 @@ export function verifyWebhook(raw: string, header: string | undefined, now = Dat
 export async function applyStripeSubscription(sub: any) {
   const companyId = sub?.metadata?.companyId;
   if (!companyId) return;
-  const baseItem = sub.items?.data?.find((it: any) => parseLookup(it.price?.lookup_key)?.part === '') ?? sub.items?.data?.[0];
+  // Track subscriptions have no base line: their truck line names the plan.
+  const baseItem = sub.items?.data?.find((it: any) => parseLookup(it.price?.lookup_key)?.part === '')
+    ?? sub.items?.data?.find((it: any) => parseLookup(it.price?.lookup_key)?.part === 'truck') ?? sub.items?.data?.[0];
   const parsed = parseLookup(baseItem?.price?.lookup_key);
   const end = sub.current_period_end ?? baseItem?.current_period_end;
   await plans.applySubscription(companyId, {

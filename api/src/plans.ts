@@ -12,7 +12,7 @@ import { env } from './env';
  * (grandfathered) until it's moved. Per-company overrides cover deals and Enterprise.
  */
 
-export type LimitKind = 'officeSeats' | 'drivers' | 'loadsPerMonth';
+export type LimitKind = 'officeSeats' | 'drivers' | 'loadsPerMonth' | 'trucks';
 type Allowance = { included: number | null; extraCents?: number | null; overageCents?: number | null };
 export interface CatalogPlan {
   key: string;
@@ -25,6 +25,10 @@ export interface CatalogPlan {
   officeSeats: Allowance;
   drivers: Allowance;
   loadsPerMonth: Allowance;
+  /** Track plan: billed per active truck (included 0, extraCents = the price per truck). Absent = trucks aren't billed. */
+  trucks?: Allowance;
+  /** "tracking": a tracking-only office (Map, Trucks, Drivers, Settings); everything else answers 402 upgrade. */
+  officeScope?: 'full' | 'tracking';
   features: string[];
 }
 export interface Catalog {
@@ -33,7 +37,7 @@ export interface Catalog {
   currency: string;
   trial: { days: number; plan: string };
   annualMonthsCharged: number;
-  costModel: { perLoadCents: number; hostingPerFleetCents: number; stripePercent: number; stripeFixedCents: number; targetMarginPercent: number };
+  costModel: { perLoadCents: number; hostingPerFleetCents: number; stripePercent: number; stripeFixedCents: number; targetMarginPercent: number; perTrackedTruckCents?: number; mapPerFleetCents?: number };
   features: Record<string, { label: string; status: 'live' | 'coming' }>;
   plans: CatalogPlan[];
 }
@@ -65,6 +69,9 @@ export function validateCatalog(c: any): string[] {
       if (!a || !('included' in a)) bad.push(`${p.key}: ${k}.included is required (null = unlimited)`);
       else if (a.included !== null && !(Number.isInteger(a.included) && a.included >= 0)) bad.push(`${p.key}: ${k}.included must be a whole number or null`);
     }
+    if (p.trucks !== undefined && (!p.trucks || !('included' in p.trucks) || (p.trucks.included !== null && !(Number.isInteger(p.trucks.included) && p.trucks.included >= 0))))
+      bad.push(`${p.key}: trucks.included must be a whole number or null`);
+    if (p.officeScope !== undefined && !['full', 'tracking'].includes(p.officeScope)) bad.push(`${p.key}: officeScope must be full or tracking`);
     for (const f of p.features ?? []) if (!c.features?.[f]) bad.push(`${p.key}: feature "${f}" is not in the features list`);
   }
   if (c.plans && c.trial?.plan && !keys.has(c.trial.plan)) bad.push(`trial.plan "${c.trial.plan}" is not a plan`);
@@ -126,11 +133,12 @@ interface CompanyPlanRow {
   overrides: Partial<CatalogPlan> & { addFeatures?: string[]; removeFeatures?: string[] };
 }
 
-/** Every new company starts a trial on the catalog's trial plan. */
-export async function startTrial(companyId: string) {
+/** Every new company starts a trial on the catalog's trial plan (or another public plan picked at sign-up, e.g. Track). */
+export async function startTrial(companyId: string, planKey?: string) {
   const { id: catalogId, catalog } = await latestCatalog();
   const ends = new Date(Date.now() + catalog.trial.days * 864e5).toISOString();
-  await sql`insert into company_plans ("companyId", "planKey", "catalogId", status, "trialEndsAt") values (${companyId}, ${catalog.trial.plan}, ${catalogId}, 'trialing', ${ends})
+  const key = planKey && catalog.plans.some((p) => p.key === planKey && p.public && !p.contactSales) ? planKey : catalog.trial.plan;
+  await sql`insert into company_plans ("companyId", "planKey", "catalogId", status, "trialEndsAt") values (${companyId}, ${key}, ${catalogId}, 'trialing', ${ends})
     on conflict ("companyId") do nothing`;
 }
 
@@ -156,6 +164,7 @@ function effectivePlan(cat: Catalog, r: CompanyPlanRow): CatalogPlan {
     officeSeats: { ...base.officeSeats, ...(o.officeSeats ?? {}) },
     drivers: { ...base.drivers, ...(o.drivers ?? {}) },
     loadsPerMonth: { ...base.loadsPerMonth, ...(o.loadsPerMonth ?? {}) },
+    ...(base.trucks || o.trucks ? { trucks: { ...(base.trucks ?? { included: null }), ...(o.trucks ?? {}) } } : {}),
     features: [...features],
   };
 }
@@ -172,19 +181,21 @@ async function usage(companyId: string) {
       (select count(*) from users where "companyId" = ${companyId} and role = 'office' and active) as "officeSeats",
       (select count(*) from users where "companyId" = ${companyId} and role = 'driver' and active) as drivers,
       (select count(*) from loads where "companyId" = ${companyId}
-         and "createdAt" >= (date_trunc('month', now() at time zone ${tz}) at time zone ${tz})) as "loadsPerMonth"`;
-  return { officeSeats: Number(u.officeSeats), drivers: Number(u.drivers), loadsPerMonth: Number(u.loadsPerMonth) };
+         and "createdAt" >= (date_trunc('month', now() at time zone ${tz}) at time zone ${tz})) as "loadsPerMonth",
+      (select count(*) from trucks where "companyId" = ${companyId} and active) as trucks`;
+  return { officeSeats: Number(u.officeSeats), drivers: Number(u.drivers), loadsPerMonth: Number(u.loadsPerMonth), trucks: Number(u.trucks) };
 }
 
 const extraOf = (a: Allowance, used: number) => (a.included === null ? 0 : Math.max(0, used - a.included));
 
-/** Monthly price for this company as it stands: base + extra seats and drivers (annual shown per month). */
-export function priceFor(p: CatalogPlan, used: { officeSeats: number; drivers: number }, interval: 'month' | 'year', cat: Catalog) {
+/** Monthly price for this company as it stands: base + extra seats, drivers and (Track) trucks (annual shown per month). */
+export function priceFor(p: CatalogPlan, used: { officeSeats: number; drivers: number; trucks?: number }, interval: 'month' | 'year', cat: Catalog) {
   const months = interval === 'year' ? cat.annualMonthsCharged : 12;
   const monthly =
     p.monthlyCents +
     extraOf(p.officeSeats, used.officeSeats) * (p.officeSeats.extraCents ?? 0) +
-    extraOf(p.drivers, used.drivers) * (p.drivers.extraCents ?? 0);
+    extraOf(p.drivers, used.drivers) * (p.drivers.extraCents ?? 0) +
+    (p.trucks ? extraOf(p.trucks, used.trucks ?? 0) * (p.trucks.extraCents ?? 0) : 0);
   return { perMonthCents: Math.round((monthly * months) / 12), perIntervalCents: interval === 'year' ? monthly * months : monthly };
 }
 
@@ -196,7 +207,7 @@ export async function planFor(companyId: string) {
   const status = effectiveStatus(r);
   const used = await usage(companyId);
   const notices: { kind: string; text: string }[] = [];
-  const cap = plan.loadsPerMonth.included;
+  const cap = plan.officeScope === 'tracking' ? null : plan.loadsPerMonth.included;
   if (cap !== null && used.loadsPerMonth >= cap)
     notices.push({ kind: 'loads', text: `${used.loadsPerMonth} of ${cap} loads this month.${plan.loadsPerMonth.overageCents ? ` Extra loads are $${(plan.loadsPerMonth.overageCents / 100).toFixed(2)} each.` : ''} Upgrade for more.` });
   else if (cap !== null && used.loadsPerMonth >= cap * 0.8) notices.push({ kind: 'loads', text: `${used.loadsPerMonth} of ${cap} loads used this month.` });
@@ -217,7 +228,9 @@ export async function planFor(companyId: string) {
     currentPeriodEnd: r.currentPeriodEnd,
     cancelAtPeriodEnd: r.cancelAtPeriodEnd,
     subscribed: !!r.stripeSubscriptionId,
-    limits: { officeSeats: plan.officeSeats, drivers: plan.drivers, loadsPerMonth: plan.loadsPerMonth },
+    limits: { officeSeats: plan.officeSeats, drivers: plan.drivers, loadsPerMonth: plan.loadsPerMonth, ...(plan.trucks ? { trucks: plan.trucks } : {}) } as Record<'officeSeats' | 'drivers' | 'loadsPerMonth', Allowance> & { trucks?: Allowance },
+    /** "tracking" = Track plan: the office is Map, Trucks, Drivers and Settings. */
+    officeScope: plan.officeScope ?? 'full',
     usage: used,
     features: plan.features,
     price: priceFor(plan, used, r.interval, cat),
@@ -235,10 +248,20 @@ export async function canWrite(companyId: string) {
 }
 
 export async function allows(companyId: string, feature: string) {
+  return (await currentPlan(companyId)).features.includes(feature);
+}
+
+/** The catalog plan (with overrides) the company is on, without usage. */
+export async function currentPlan(companyId: string) {
   const r = await planRow(companyId);
   const cats = await catalogs();
   const cat = cats.byVersion.get(r.catalogId) ?? cats.byVersion.get(cats.latest)!;
-  return effectivePlan(cat, r).features.includes(feature);
+  return effectivePlan(cat, r);
+}
+
+/** Track plan: the company's office is tracking-only. */
+export async function trackingOnly(companyId: string) {
+  return (await currentPlan(companyId)).officeScope === 'tracking';
 }
 
 /** Throws a friendly 402 when the plan doesn't include a feature (only while BILLING_ENFORCE is on). */
@@ -248,6 +271,14 @@ export async function requireFeature(companyId: string, feature: string) {
   const label = catalog.features[feature]?.label ?? feature;
   const on = catalog.plans.filter((p) => p.public && !p.contactSales && p.features.includes(feature)).map((p) => p.name);
   throw new PlanError(402, `${label} isn't on your plan.${on.length ? ` It's on ${on.join(' and ')}.` : ''} Upgrade in Settings → Plan.`, { upgrade: true, feature });
+}
+
+/** The first feature's 402 unless the plan has any of them (ELD connection: "eld" on Pro, "truck_tracking" for the map). */
+export async function requireAnyFeature(companyId: string, features: string[]) {
+  if (!env.billingEnforce) return;
+  const have = (await currentPlan(companyId)).features;
+  if (features.some((f) => have.includes(f))) return;
+  await requireFeature(companyId, features[0]);
 }
 
 /**
@@ -260,14 +291,19 @@ export async function checkLimit(companyId: string, kind: LimitKind, confirmed =
   if (!env.billingEnforce || kind === 'loadsPerMonth') return;
   const p = await planFor(companyId);
   if (p.status === 'comped') return;
-  const a = p.limits[kind];
+  const a = kind === 'trucks' ? p.limits.trucks : p.limits[kind];
+  // Plans that don't bill trucks don't count them.
+  if (!a) return;
   const used = p.usage[kind];
   if (a.included === null || used + 1 <= a.included) return;
-  const noun = kind === 'drivers' ? 'drivers' : 'office seats';
+  const noun = kind === 'drivers' ? 'drivers' : kind === 'trucks' ? 'trucks' : 'office seats';
+  const one = kind === 'drivers' ? 'driver' : kind === 'trucks' ? 'truck' : 'office seat';
   if (a.extraCents === null || a.extraCents === undefined)
     throw new PlanError(402, `Your ${p.name} plan includes ${a.included} ${noun}. Upgrade in Settings → Plan, or turn one off first.`, { upgrade: true, limit: kind });
   if (p.subscribed && !confirmed)
-    throw new PlanError(402, `This adds an extra ${noun === 'drivers' ? 'driver' : 'office seat'} at $${(a.extraCents / 100).toFixed(2)} a month.`, { confirm: true, limit: kind, extraCents: a.extraCents });
+    throw new PlanError(402, kind === 'trucks'
+      ? `This adds a truck at $${(a.extraCents / 100).toFixed(2)} a month (${used + 1} trucks in all).`
+      : `This adds an extra ${one} at $${(a.extraCents / 100).toFixed(2)} a month.`, { confirm: true, limit: kind, extraCents: a.extraCents });
 }
 
 // ---------------------------------------------------------------- admin and Stripe-facing updates
@@ -339,7 +375,9 @@ export async function marginReport() {
     const overage = p.limits.loadsPerMonth.included !== null && p.limits.loadsPerMonth.overageCents ? Math.max(0, Number(loads) - p.limits.loadsPerMonth.included) * p.limits.loadsPerMonth.overageCents : 0;
     const rev = revenue + overage;
     const measured = Number(micros) / 1e4; // cents
-    const cost = Number(loads) * cm.perLoadCents + cm.hostingPerFleetCents + measured + (rev ? (rev * cm.stripePercent) / 100 + cm.stripeFixedCents : 0);
+    // Tracked trucks: stored positions per truck, plus the map loads per fleet (see pricing/README.md, Track plan).
+    const tracking = p.features.includes('truck_tracking') ? (p.usage.trucks ?? 0) * (cm.perTrackedTruckCents ?? 0) + (cm.mapPerFleetCents ?? 0) : 0;
+    const cost = Number(loads) * cm.perLoadCents + cm.hostingPerFleetCents + tracking + measured + (rev ? (rev * cm.stripePercent) / 100 + cm.stripeFixedCents : 0);
     const margin = rev ? Math.round(((rev - cost) / rev) * 1000) / 10 : null;
     out.push({ companyId: c.id, name: c.name, plan: p.key, status: p.status, loads30d: Number(loads), revenueCents: rev, costCents: Math.round(cost), measuredCostCents: Math.round(measured), marginPercent: margin, belowTarget: margin !== null && margin < cm.targetMarginPercent });
   }

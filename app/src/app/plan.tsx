@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Text, useWindowDimensions, View } from 'react-native';
 import { getApi } from '../api';
+import { trackApi } from '../api/track';
 import { Banner, Body, Button, Card, H1, H2, HStack, Icon, Muted, Pill, Screen, SectionTitle, Segmented } from '../components/ui';
 import { fmtDay } from '../lib/format';
 import { useStore } from '../store/AppStore';
@@ -26,7 +27,7 @@ function allowance(a: PlanAllowance, one: string, many: string) {
   return `${a.included.toLocaleString()} ${noun}${extra}${over}`;
 }
 
-function Meter({ label, used, a }: { label: string; used: number; a: PlanAllowance }) {
+function Meter({ label, used, a, note }: { label: string; used: number; a: PlanAllowance; note?: string }) {
   const pct = a.included ? Math.min(100, Math.round((used / a.included) * 100)) : 0;
   const over = a.included !== null && used > a.included;
   return (
@@ -42,14 +43,14 @@ function Meter({ label, used, a }: { label: string; used: number; a: PlanAllowan
           <View style={{ width: `${pct}%`, height: 8, borderRadius: 4, backgroundColor: over ? colors.red : pct >= 80 ? colors.amber : colors.green }} />
         </View>
       ) : (
-        <Muted>Unlimited</Muted>
+        <Muted>{note ?? 'Unlimited'}</Muted>
       )}
     </View>
   );
 }
 
 export default function PlanScreen() {
-  const { refresh, ready } = useStore();
+  const { refresh, ready, session } = useStore();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const [info, setInfo] = useState<PlanInfo | null>(null);
@@ -81,7 +82,12 @@ export default function PlanScreen() {
     setErr(null);
     setDone(null);
     try {
-      if (info.plan.subscribed) {
+      // Track plan trial → another plan's trial (or back): same trial days, nothing lost. Paying comes later.
+      if (!info.plan.subscribed && info.plan.status === 'trialing' && p.key !== info.plan.key && (info.plan.officeScope === 'tracking' || p.officeScope === 'tracking') && session?.token) {
+        await trackApi.switchTrial(session.token, p.key);
+        setDone(p.officeScope === 'tracking' ? `You're on the ${p.name} trial now.` : `You're on the ${p.name} trial now. Loads, dispatch and billing are open; your trucks, drivers and map are as they were.`);
+        await Promise.all([load(), refresh()]);
+      } else if (info.plan.subscribed) {
         await getApi().planChange(p.key, interval);
         setDone(`You're on ${p.name} now. The difference is prorated on your next invoice.`);
         await Promise.all([load(), refresh()]);
@@ -120,7 +126,11 @@ export default function PlanScreen() {
   const { plan, billing, choices, features } = info;
   const st = STATUS[plan.status] ?? STATUS.active;
   const trialDays = plan.trialEndsAt ? Math.max(0, Math.ceil((Date.parse(plan.trialEndsAt) - openedAt) / 864e5)) : 0;
-  const yearlySaving = choices.find((c) => !c.contactSales);
+  const yearlySaving = choices.find((c) => !c.contactSales && c.monthlyCents);
+  const trackPlan = choices.find((c) => c.officeScope === 'tracking');
+  const full = choices.filter((c) => c.officeScope !== 'tracking');
+  const onTrack = plan.officeScope === 'tracking';
+  const trucks = plan.usage.trucks ?? 0;
 
   return (
     <Screen>
@@ -146,7 +156,8 @@ export default function PlanScreen() {
           {plan.subscribed ? <Button small variant="secondary" title="Manage billing" icon="card-outline" loading={busy === 'portal'} onPress={manage} /> : null}
         </HStack>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 18 }}>
-          <Meter label="Loads this month" used={plan.usage.loadsPerMonth} a={plan.limits.loadsPerMonth} />
+          {plan.limits.trucks ? <Meter label="Trucks" used={trucks} a={{ included: null }} note={`${money(plan.limits.trucks.extraCents ?? 0)} a month each, while in service`} /> : null}
+          {onTrack ? null : <Meter label="Loads this month" used={plan.usage.loadsPerMonth} a={plan.limits.loadsPerMonth} />}
           <Meter label="Drivers" used={plan.usage.drivers} a={plan.limits.drivers} />
           <Meter label="Office seats" used={plan.usage.officeSeats} a={plan.limits.officeSeats} />
         </View>
@@ -176,8 +187,38 @@ export default function PlanScreen() {
         </View>
       </HStack>
 
+      {trackPlan ? (() => {
+        const p = trackPlan;
+        const per = p.trucks?.extraCents ?? 0;
+        const perYear = p.annualTruckCents ?? per * 10;
+        const current = onTrack && (plan.status !== 'trialing' || plan.subscribed) && plan.interval === interval;
+        return (
+          <Card style={{ gap: 10, borderWidth: onTrack ? 2 : 1, borderColor: onTrack ? colors.accent : colors.line, borderRadius: radius.lg }}>
+            <View style={{ flexDirection: wide ? 'row' : 'column', gap: 14, alignItems: wide ? 'center' : 'flex-start' }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <HStack gap={8}><Body style={{ fontWeight: '800', fontSize: 18 }}>{p.name}</Body>{onTrack ? <Pill label="Your plan" tone="accent" /> : null}</HStack>
+                <Muted>{p.tagline} · live map from your ELD or drivers' phones, tracking links, {p.officeSeats.included} office seats, unlimited drivers. No loads or billing.</Muted>
+              </View>
+              <View style={{ minWidth: 170 }}>
+                <Text style={{ fontSize: 26, fontWeight: '800', color: colors.ink, fontVariant: ['tabular-nums'] }}>
+                  {money(interval === 'year' ? perYear / 12 : per)}<Text style={{ fontSize: 15, fontWeight: '600', color: colors.ink2 }}>/truck/mo</Text>
+                </Text>
+                {interval === 'year' ? <Muted>Billed {money(perYear)} per truck yearly</Muted> : null}
+                {onTrack ? <Muted>{trucks} {trucks === 1 ? 'truck' : 'trucks'} now = {money(trucks * (interval === 'year' ? perYear : per))} a {interval}</Muted> : null}
+              </View>
+              {current ? <Button title="Your plan" variant="secondary" disabled onPress={() => {}} /> : (
+                <Button title={onTrack ? `Choose ${p.name}` : plan.subscribed ? `Switch to ${p.name}` : `Choose ${p.name}`}
+                  disabled={(!billing.enabled && (onTrack || !(plan.status === 'trialing' && !plan.subscribed))) || !!busy || (onTrack && !trucks)} loading={busy === p.key} onPress={() => choose(p)} />
+              )}
+            </View>
+            {onTrack && !trucks ? <Muted>Add your trucks first; Track is billed per active truck.</Muted> : null}
+            {onTrack ? <Banner tone="blue" icon="arrow-up-circle-outline" title="Upgrade to Fleet any time" body="Loads, dispatch, invoices, factoring and driver pay. Your trucks, drivers, positions and links stay as they are." /> : null}
+          </Card>
+        );
+      })() : null}
+
       <View style={{ flexDirection: wide ? 'row' : 'column', gap: 12, alignItems: 'stretch' }}>
-        {choices.map((p, i) => {
+        {full.map((p, i) => {
           const current = p.key === plan.key && (plan.status !== 'trialing' || plan.subscribed) && plan.interval === interval;
           const price = interval === 'year' ? p.annualCents / 12 : p.monthlyCents;
           return (
@@ -205,8 +246,8 @@ export default function PlanScreen() {
                     <Body style={{ flex: 1, fontSize: 14 }}>{t}</Body>
                   </HStack>
                 ))}
-                {i > 0 ? <Muted style={{ marginTop: 4 }}>Everything in {choices[i - 1].name}, plus:</Muted> : null}
-                {p.features.filter((f) => i === 0 || !choices[i - 1].features.includes(f)).map((f) => (
+                {i > 0 ? <Muted style={{ marginTop: 4 }}>Everything in {full[i - 1].name}, plus:</Muted> : null}
+                {p.features.filter((f) => i === 0 || !full[i - 1].features.includes(f)).map((f) => (
                   <HStack key={f} gap={8} style={{ alignItems: 'flex-start' }}>
                     <Icon name={features[f]?.status === 'coming' ? 'time-outline' : 'checkmark'} size={16} color={features[f]?.status === 'coming' ? colors.ink3 : colors.green} />
                     <Body style={{ flex: 1, fontSize: 14, color: features[f]?.status === 'coming' ? colors.ink2 : colors.ink }}>
@@ -222,8 +263,8 @@ export default function PlanScreen() {
                 <Button title="Your plan" variant="secondary" disabled onPress={() => {}} />
               ) : (
                 <Button
-                  title={plan.subscribed ? `Switch to ${p.name}` : `Choose ${p.name}`}
-                  disabled={!billing.enabled || !!busy}
+                  title={onTrack && !plan.subscribed && plan.status === 'trialing' ? `Upgrade to ${p.name}` : plan.subscribed ? `Switch to ${p.name}` : `Choose ${p.name}`}
+                  disabled={(!billing.enabled && !(onTrack && !plan.subscribed && plan.status === 'trialing')) || !!busy}
                   loading={busy === p.key}
                   onPress={() => choose(p)}
                 />

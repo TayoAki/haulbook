@@ -260,10 +260,14 @@ async function syncProvider(companyId: string, p: Provider, opts: { full?: boole
       res.unmatched += s.unmatched;
     });
     if (r.more) res.more = true;
-    const d = await processTrucks(companyId, touched);
-    res.loads = d.loads;
-    res.drafted = d.drafted;
-    if (opts.full || !conn.iftaAt || Date.now() - Date.parse(conn.iftaAt) > IFTA_EVERY_MS) res.ifta = await syncIfta(companyId, p, a, ctx, trucks);
+    // Track plan: an ELD connected only for the truck map (truck_tracking without "eld") stores positions, nothing more.
+    const fullEld = !env.billingEnforce || (await allows(companyId, 'eld'));
+    if (fullEld) {
+      const d = await processTrucks(companyId, touched);
+      res.loads = d.loads;
+      res.drafted = d.drafted;
+      if (opts.full || !conn.iftaAt || Date.now() - Date.parse(conn.iftaAt) > IFTA_EVERY_MS) res.ifta = await syncIfta(companyId, p, a, ctx, trucks);
+    }
     await ctx.save({ lastSyncAt: new Date().toISOString(), lastError: null });
   } catch (e) {
     if (e instanceof EldAuthError) {

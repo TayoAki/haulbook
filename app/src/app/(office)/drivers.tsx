@@ -61,11 +61,14 @@ export default function Drivers() {
   const [payFor, setPayFor] = useState<{ week: number; list: Settlement[] } | null>(null);
   const monday = addDays(startOfWeek(new Date()), week * 7);
   const pay = payFor?.week === week ? payFor.list : null;
+  // Track plan: no loads, so no driver pay.
+  const track = data.plan?.officeScope === 'tracking';
   useEffect(() => {
+    if (track) return;
     const from = addDays(startOfWeek(new Date()), week * 7);
     getApi().settlements(from.toISOString(), addDays(from, 7).toISOString()).then((r) => setPayFor({ week, list: r.drivers })).catch(() => setPayFor({ week, list: [] }));
-  }, [week, data.loads.length]);
-  const payCard = (
+  }, [week, data.loads.length, track]);
+  const payCard = track ? null : (
     <>
       <SectionTitle title={`Driver pay · week of ${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`} action={week < 0 ? 'Next week' : 'Last week'} onAction={() => setWeek(week < 0 ? week + 1 : week - 1)} />
       <Card style={{ paddingVertical: 0 }}>

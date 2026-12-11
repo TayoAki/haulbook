@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Route, StatusPill } from '../../components/domain';
 import { PushCard } from '../../components/PushCard';
+import { DutyCard } from '../../components/duty';
 import { Body, Button, Card, Empty, H1, HStack, Icon, Muted, Pill, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtTime, relativeDay, shortCity } from '../../lib/format';
@@ -39,6 +40,7 @@ export default function MyLoads() {
     <Screen safeTop>
       <H1 style={{ marginTop: 4 }}>{t('Hi')}, {me?.name.split(' ')[0]}</H1>
       {me?.truck ? <Muted>{me.truck}</Muted> : null}
+      <DutyCard />
 
       {outbox.length ? (
         <Card style={{ backgroundColor: colors.amberSoft, borderColor: colors.amberSoft, gap: 8 }}>
@@ -139,7 +141,8 @@ export default function MyLoads() {
         <Empty icon="bus-outline" title={t('No loads yet')} body={t('Your office will assign loads here.')} />
       )}
 
-      {data.settings?.integrations.eld?.connected.length ? (
+      {/* Track plan: with on-duty sharing the phone does send location (the duty card says when), so this line would be wrong. */}
+      {data.settings?.integrations.eld?.connected.length && !data.settings?.shareOnDuty ? (
         <HStack style={{ alignItems: 'flex-start' }}>
           <Icon name="navigate-outline" size={16} color={colors.ink3} />
           <Muted style={{ flex: 1 }}>{t("Your truck's ELD shares its location with the office. HaulBook doesn't track your phone, and personal conveyance isn't used.")}</Muted>

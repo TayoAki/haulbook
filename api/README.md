@@ -37,6 +37,8 @@ Live: https://haulbook-api-production.up.railway.app (Railway project `haulbook`
 | `CRON_SECRET` | optional | Protects `/cron/*` |
 | `EXPO_ACCESS_TOKEN` | optional | Expo push (enhanced security). Unset = no pushes sent; phones still register |
 | `MIN_APP_VERSION`, `IOS_STORE_URL`, `ANDROID_STORE_URL` | optional | Older app versions show "Update HaulBook" with a store link |
+| `MAPBOX_PUBLIC_TOKEN` | optional | Track plan: public (pk.) Mapbox token for the live web truck map. URL-restrict it to the app's domain in Mapbox. Unset = map picture + list |
+| `HERE_REVGEOCODE_URL` | optional | Track plan: HERE reverse geocode base for the truck card's nearest city (defaults to HERE's revgeocode host; to `HERE_GEOCODE_URL` when that is a local fake); uses `HERE_API_KEY` |
 | `PRIVACY_POLICY_URL` | optional | Send `/v1/privacy` to a page hosted elsewhere |
 | `DEMO_MODE` | optional | `true` adds the demo company and one-tap demo logins. Turn off for a real launch |
 

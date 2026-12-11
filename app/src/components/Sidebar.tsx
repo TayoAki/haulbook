@@ -9,7 +9,8 @@ import { Icon, type IconName } from './ui';
 export interface NavItem { name: string; label: string; icon: IconName; badge?: number; section?: string; href?: string }
 
 /** Admin sidebar for wide screens (web, tablets). Same routes as the phone's bottom tabs. */
-export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { items: NavItem[] }) {
+/** cta: the orange button at the top (default "Book a load"; the Track plan's is "Add a truck"). */
+export function Sidebar({ state, navigateToTab, items, cta }: BottomTabBarProps & { items: NavItem[]; cta?: { label: string; href: string } }) {
   const { data, session, signOut, loading } = useStore();
   const active = state.routes[state.index]?.name;
   let lastSection: string | undefined;
@@ -23,9 +24,9 @@ export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { i
         </View>
       </View>
 
-      <Pressable accessibilityRole="button" onPress={() => router.push('/load/new')} style={({ pressed }) => [st.cta, pressed && { opacity: 0.85 }]}>
+      <Pressable accessibilityRole="button" onPress={() => router.push((cta?.href ?? '/load/new') as never)} style={({ pressed }) => [st.cta, pressed && { opacity: 0.85 }]}>
         <Icon name="add" size={18} color="#fff" />
-        <Text style={st.ctaText}>Book a load</Text>
+        <Text style={st.ctaText}>{cta?.label ?? 'Book a load'}</Text>
       </Pressable>
 
       <View style={{ gap: 2, marginTop: 8 }}>
