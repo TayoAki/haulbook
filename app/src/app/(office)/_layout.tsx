@@ -56,10 +56,11 @@ export default function OfficeLayout() {
       <Tabs.Screen name="schedule" options={{ title: 'Loads', tabBarIcon: tab('calendar-outline') }} />
       <Tabs.Screen name="billing" options={{ title: 'Billing', tabBarIcon: tab('receipt-outline'), tabBarBadge: ready || undefined }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: tab('settings-outline') }} />
-      {/* Reached from Settings on phones, from the sidebar on wide screens. */}
-      <Tabs.Screen name="drivers" options={{ title: 'Drivers', href: wide ? undefined : null, tabBarIcon: tab('people-outline') }} />
-      <Tabs.Screen name="brokers" options={{ title: 'Brokers', href: wide ? undefined : null, tabBarIcon: tab('business-outline') }} />
-      <Tabs.Screen name="documents" options={{ title: 'Documents', href: wide ? undefined : null, tabBarIcon: tab('folder-open-outline') }} />
+      {/* Reached from Settings on phones (no tab button there), from the sidebar on wide screens. A null href would make
+          the route unreachable on phones, so only the button is hidden. */}
+      <Tabs.Screen name="drivers" options={{ title: 'Drivers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('people-outline') }} />
+      <Tabs.Screen name="brokers" options={{ title: 'Brokers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('business-outline') }} />
+      <Tabs.Screen name="documents" options={{ title: 'Documents', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('folder-open-outline') }} />
     </Tabs>
   );
 }
