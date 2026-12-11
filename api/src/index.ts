@@ -11,6 +11,7 @@ import { migrateVault } from './qbo';
 import { setBrokerAuthority } from './brokerAuthority';
 import { fmcsaAuthorityLookup } from './fmcsa';
 import { sealPlainRows } from './secrets';
+import { registerTrackingPages } from './tracking';
 
 if (!env.databaseUrl || !env.jwtSecret) {
   console.error('DATABASE_URL and JWT_SECRET must be set.');
@@ -29,10 +30,14 @@ await ensureCatalog();
 await migrateVault().catch((e) => console.error('QuickBooks vault migration failed', e));
 
 const app = new Hono();
-app.use('*', logger());
+// Public tracking links (/t/<token>) are kept out of the request log: the path is the secret.
+const log = logger();
+app.use('*', (c, next) => (c.req.path.startsWith('/t/') ? next() : log(c, next)));
 // The mobile app sends no Origin; the web build of the app does.
 app.use('/v1/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
 app.route('/v1', api);
+// Plan 08: the broker's tracking page, served by the API (no app bundle).
+registerTrackingPages(app);
 
 // The web build of the app is served from storage under web/ (uploaded by scripts/upload-web.ts).
 // Unknown paths fall back to index.html so app routes like /home work on refresh.

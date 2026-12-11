@@ -3,7 +3,7 @@
 // background task is defined at the top level, as TaskManager requires (the OS may start the app just to run it).
 //
 //   TripLocation.watchStops()          arm geofences for the active loads the server lists (Always permission)
-//   TripLocation.shareLive(loadId, t)  plan 08: live updates while a broker link is open (not built yet: no-op)
+//   TripLocation.shareLive(loadId, t)  plan 08: live updates while a broker link is open (re-syncs with the server)
 //   TripLocation.stamp(loadId, stop, 'arrive' | 'depart')   "I'm here" / "Leaving" with one GPS fix
 //   TripLocation.stop()                stop everything on this phone
 //   TripLocation.status()              permission level, what is running, last upload
@@ -83,10 +83,14 @@ const deps: core.TripDeps = {
       const tk = await token();
       return tk ? tripLocationApi.upload(tk, loadId, body, batchId) : 'retry';
     },
+    async level(lv) {
+      const tk = await token();
+      if (tk) await tripLocationApi.level(tk, lv);
+    },
   },
   now: () => new Date(),
   newKey,
-  notice: (n) => ({ title: `HaulBook · #${n}`, body: t('Recording arrival and departure times at your stops.') }),
+  notice: (n, mode) => ({ title: `HaulBook · #${n}`, body: mode === 'share' ? `${t('Sharing location with the broker for')} #${n}` : t('Recording arrival and departure times at your stops.') }),
 };
 
 // ---- the background task (top level)
@@ -112,8 +116,8 @@ export const TripLocation = {
     lastSync = Date.now();
     return core.sync(deps);
   },
-  /** Plan 08 (broker tracking link) will start continuous updates here. Not built yet. */
-  shareLive: async (_loadId: string, _until: string) => ({ started: false as const, reason: 'Live sharing comes with the broker tracking link.' }),
+  /** Plan 08: the snapshot shows an open broker link on this load. Re-syncs; live updates run while the server lists it. */
+  shareLive: async (loadId: string, until: string) => { lastSync = Date.now(); return core.shareLive(deps, loadId, until); },
   stamp: (loadId: string, stopKey: string, which: 'arrive' | 'depart') => core.stamp(deps, loadId, stopKey, which),
   correct: (loadId: string, stopKey: string, which: 'arrive' | 'depart', at: string, reason: string) => core.correct(deps, loadId, stopKey, which, at, reason),
   flush: () => core.flush(deps),

@@ -14,6 +14,7 @@ import type { EmailStatus, LoadBoard, OfficeUser, SubmitMethod } from '../../typ
 
 const BOARDS: LoadBoard[] = ['dat', 'truckstop', '123loadboard'];
 import { GpsSettingsCard } from '../../components/gps';
+import { TrackingSettingsCard } from '../../components/tracking';
 
 const ZONES = [
   { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
@@ -125,6 +126,7 @@ export default function Settings() {
 
       <SectionTitle title="GPS arrival times" />
       <GpsSettingsCard s={s} save={updateSettings} />
+      <TrackingSettingsCard s={s} save={updateSettings} />
 
       <SectionTitle title="Truck miles" />
       <TruckMilesSettings settings={s} wide={wide} save={updateSettings} />

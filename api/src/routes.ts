@@ -34,6 +34,7 @@ import { eldSettings, sync as telematicsSync, telematicsStatus } from './telemat
 import * as esign from './esign';
 import * as gps from './gps';
 import { linkLoadFacilities } from './facilities';
+import * as tracking from './tracking';
 
 export const api = new Hono<Env>();
 
@@ -54,6 +55,8 @@ api.onError((err, c) => {
   if (err instanceof esign.EsignError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
+  const trk = tracking.trackingErrorStatus(err);
+  if (trk) return c.json(bad((err as Error).message), trk);
   const gs = gps.gpsErrorStatus(err);
   if (gs) return c.json(gps.gpsErrorBody(err), gs);
   const ms = mileageErrorStatus(err);
@@ -160,7 +163,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -272,6 +275,8 @@ api.get('/files/:key{.+}', async (c) => {
 // QuickBooks: OAuth callback, reconnect and disconnect pages, webhooks (api/src/qbo-sync.ts).
 qboSync.registerPublic(api);
 registerTelematicsPublic(api);
+// Plan 08: the office's signed map picture URL.
+tracking.registerTrackingPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -563,6 +568,8 @@ app.patch('/loads/:id', async (c) => {
   if (s.role === 'office' && ('pickupAddress' in b || 'deliveryAddress' in b || 'stops' in b))
     await linkLoadFacilities(s.companyId, load.id, b, { geocode: (await gps.gpsState(s.companyId)).on });
   const after = await loadFor(s.companyId, load.id);
+  // Plan 08: tracking links follow delivery (expiry); pickup may send a broker its link.
+  await tracking.afterLoadChange(s.companyId, load, after, s.userId);
   if (s.role === 'office') {
     // Newly assigned drivers hear "new load"; drivers already on it hear what changed.
     const added = [after.driverId, after.coDriverId].filter((d) => d && d !== load.driverId && d !== load.coDriverId);
@@ -1211,6 +1218,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if ('loadBoards' in b) {
     try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
   }
+  Object.assign(next, await tracking.trackingSettings(s.companyId, b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1266,13 +1274,13 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
 
 app.post('/brokers', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }>();
+  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }>();
   // With FMCSA on, an MC alone is enough: the legal name comes from FMCSA.
   if (!b.name?.trim() && !(b.mc?.trim() && fmcsaConfigured())) return c.json(bad('Broker name is required.'), 422);
   let terms: number | undefined;
   try { terms = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
   const bid = id('b');
-  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays", "needsPaperPod") values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS}, ${b.needsPaperPod === true})`;
+  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays", "needsPaperPod", "autoTrackingLink") values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS}, ${b.needsPaperPod === true}, ${b.autoTrackingLink === true})`;
   // FMCSA check (plan 15); it also stores the authority Collections shows.
   const check = b.mc?.trim() ? await checkCompanyBroker(s.companyId, bid, { fillName: !b.name?.trim() }) : null;
   const [saved] = await sql`select * from brokers where id = ${bid}`;
@@ -1281,12 +1289,14 @@ app.post('/brokers', officeOnly, async (c) => {
 
 app.patch('/brokers/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }>();
+  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
   try { if (collections.cleanTerms(b.termsDays) !== undefined) patch.termsDays = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
   // E-signed POD: this broker wants the receiver's own paper, so the phone doesn't offer e-signing on its loads.
   if (b.needsPaperPod !== undefined) patch.needsPaperPod = b.needsPaperPod === true;
+  // Plan 08: "send tracking link at pickup" for this broker.
+  if (b.autoTrackingLink !== undefined) patch.autoTrackingLink = b.autoTrackingLink === true;
   if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
   // A new billing email clears the "bounced" flag.
   if (b.email !== undefined) patch.emailBouncedAt = null;
@@ -1439,5 +1449,6 @@ registerMileage(app);
 collections.routes(app);
 registerTelematics(app);
 gps.registerGps(app, { once });
+tracking.registerTracking(app);
 
 api.route('/', app);

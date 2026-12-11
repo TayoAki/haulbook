@@ -13,6 +13,7 @@ import { FacilityError, facilityById, geocodeFacility, pinFromDriver, stopPlaces
 import { geocoderConfigured } from './mileage';
 import { allows, requireFeature } from './plans';
 import { notify } from './push';
+import { sharesFor } from './tracking';
 import { DEFAULT_RULES, overFreeTime, visitsFor, type EventKind, type LocEvent, type StopPlace, type Visit } from './visits';
 
 export class GpsError extends Error {
@@ -323,13 +324,15 @@ export function registerGps(app: Hono<Env>, deps: { once: Once }) {
       and (status in ('booked', 'in_transit') or (status = 'delivered' and "deliveredAt" > now() - make_interval(mins => ${rules.afterDeliveryMinutes})))
       order by (status = 'in_transit') desc, (status = 'booked') desc, "pickupAt" limit 3`);
     const loads = [];
+    // Plan 08: loads whose broker tracking link is open get live updates (share.until) on the phone.
+    const shares = await sharesFor(mine.map((x) => x.id));
     let budget = 18; // iOS monitors at most 20 regions per app
     for (const l of mine.filter((x) => windowFor(x, rules, 'any'))) {
       const { stops, visits } = await visitsOfLoad(s.companyId, l, settings);
       // Geofences for the stops not yet left (at most 12: pickup, up to 10 stops, delivery).
       const left = new Set(visits.filter((v) => v.departedAt).map((v) => v.stopKey));
       loads.push({
-        loadId: l.id, loadNumber: l.loadNumber, status: l.status,
+        loadId: l.id, loadNumber: l.loadNumber, status: l.status, share: shares.get(l.id) ?? null,
         regions: stops.filter((x) => x.lat != null && x.lng != null && !left.has(x.stopKey)).slice(0, Math.min(12, budget))
           .map((x) => ({ identifier: `${l.id}|${x.stopKey}`, latitude: x.lat!, longitude: x.lng!, radius: x.radiusM ?? DEFAULT_RULES.radiusM, place: x.name || x.city })),
       });

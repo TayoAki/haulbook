@@ -92,6 +92,8 @@ export function brokerOut(r: any, settings: any) {
   out.termsDays = b.termsDays ?? 30;
   // E-signed POD (plan 06): this broker wants the receiver's own paper POD.
   out.needsPaperPod = !!b.needsPaperPod;
+  // Tracking link (plan 08): email the broker a live tracking link when the driver picks up.
+  out.autoTrackingLink = !!b.autoTrackingLink;
   if (b.fmcsa) out.fmcsa = typeof b.fmcsa === 'string' ? JSON.parse(b.fmcsa) : b.fmcsa;
   if (b.dot) out.dot = b.dot;
   if (b.legalName) out.legalName = b.legalName;

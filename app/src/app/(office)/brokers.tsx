@@ -15,17 +15,18 @@ import type { Broker, DaysToPay } from '../../types';
 export default function Brokers() {
   const { data, addBroker, updateBroker } = useStore();
   const [editId, setEditId] = useState<string | null>(null);
-  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30), needsPaperPod: !!b.needsPaperPod }); setAdding(true); };
+  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30), needsPaperPod: !!b.needsPaperPod, autoTrackingLink: !!b.autoTrackingLink }); setAdding(true); };
   const bounced = data.brokers.filter((b) => b.emailBouncedAt);
   const wide = useWide();
   const [adding, setAdding] = useState(false);
-  const blank = { name: '', email: '', mc: '', terms: '30', needsPaperPod: false };
+  const blank = { name: '', email: '', mc: '', terms: '30', needsPaperPod: false, autoTrackingLink: false };
   const [f, setF] = useState(blank);
   // Days-to-pay from this company's own history (and other fleets', when shared). Live server only.
   const [dtp, setDtp] = useState<Record<string, DaysToPay>>({});
   useEffect(() => { getApi().daysToPay().then(setDtp).catch(() => setDtp({})); }, [data.invoices.length]);
   const authority = (b: Broker) => (b.fmcsa ? (b.fmcsa.brokerAuthority === 'active' ? `FMCSA: ${b.fmcsa.legalName}, authority active` : b.fmcsa.brokerAuthority === 'inactive' ? `FMCSA: ${b.fmcsa.legalName}, authority NOT active` : '') : '');
   const termsOk = /^\d{1,3}$/.test(f.terms.trim()) && Number(f.terms) <= 180;
+  const tracking = !!data.settings?.trackingLinks;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fmcsaOn = !!data.settings?.integrations?.fmcsa;
@@ -43,7 +44,7 @@ export default function Brokers() {
     setBusy(true);
     setErr(null);
     try {
-      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms), needsPaperPod: f.needsPaperPod };
+      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms), needsPaperPod: f.needsPaperPod, autoTrackingLink: f.autoTrackingLink };
       if (editId) await updateBroker(editId, input);
       else {
         const b = await addBroker(input);
@@ -78,6 +79,15 @@ export default function Brokers() {
           </View>
         </HStack>
       ) : null}
+      {tracking ? (
+        <HStack gap={10}>
+          <Toggle value={f.autoTrackingLink} onChange={(v) => setF({ ...f, autoTrackingLink: v })} />
+          <View style={{ flex: 1 }}>
+            <Body>Send tracking link at pickup</Body>
+            <Muted>{f.email ? `Emailed to ${f.email} when the driver picks up.` : 'Needs an email. Without one, the load page asks you to share it.'}</Muted>
+          </View>
+        </HStack>
+      ) : null}
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
       <HStack gap={8}>
         <Button small variant="secondary" title="Cancel" onPress={() => { setAdding(false); setEditId(null); setF(blank); }} />
@@ -99,7 +109,7 @@ export default function Brokers() {
         {!adding && err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
         <Card style={{ paddingVertical: 0 }}>
           {data.brokers.map((b, i) => (
-            <Row key={b.id} label={b.name} sub={[b.mc, b.email, `${b.termsDays ?? 30}-day terms`, ...daysToPayLines(dtp[b.id]), fmcsaOn ? '' : authority(b), b.emailBouncedAt ? 'Billing email bounced' : '', data.settings.esignPod && b.needsPaperPod ? 'Needs paper POD' : ''].filter(Boolean).join(' · ')} icon="business-outline"
+            <Row key={b.id} label={b.name} sub={[b.mc, b.email, `${b.termsDays ?? 30}-day terms`, ...daysToPayLines(dtp[b.id]), fmcsaOn ? '' : authority(b), b.emailBouncedAt ? 'Billing email bounced' : '', data.settings.esignPod && b.needsPaperPod ? 'Needs paper POD' : '', tracking && b.autoTrackingLink ? 'Tracking link at pickup' : ''].filter(Boolean).join(' · ')} icon="business-outline"
               right={<HStack gap={6}>{fmcsaPill(b) ?? (credit ? creditPill(b) : null)}<Button small variant="secondary" title="Edit" onPress={() => edit(b)} /></HStack>}
               onPress={() => router.push(`/broker/${b.id}`)} last={i === data.brokers.length - 1} />
           ))}
@@ -127,6 +137,7 @@ export default function Brokers() {
           { key: 'terms', title: 'Terms', width: 80, align: 'right', render: (b) => `${b.termsDays ?? 30} days` },
           { key: 'dtp', title: 'Days to pay', flex: 1.5, render: (b) => { const l = daysToPayLines(dtp[b.id]); return l.length ? <View>{l.map((x) => <Muted key={x}>{x}</Muted>)}</View> : '—'; } },
           { key: 'email', title: 'Billing email', flex: 2, render: (b) => (b.emailBouncedAt ? <HStack gap={6}><Body numberOfLines={1} style={{ flexShrink: 1 }}>{b.email || '—'}</Body><Pill label="Billing email bounced" tone="red" /></HStack> : b.email || '—') },
+          ...(tracking ? [{ key: 'track', title: 'Tracking at pickup', width: 150, render: (b: Broker) => (b.autoTrackingLink ? <Pill label="Auto" tone="blue" icon="share-outline" /> : '—') }] : []),
           { key: 'edit', title: '', width: 70, align: 'right', render: (b) => <Button small variant="secondary" title="Edit" onPress={() => edit(b)} /> },
           { key: 'loads', title: 'Loads', width: 90, align: 'right', render: (b) => String(stats(b).loads) },
           { key: 'active', title: 'Active', width: 90, align: 'right', render: (b) => String(stats(b).active) },

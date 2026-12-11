@@ -118,6 +118,16 @@ export const env = {
   /** Store pages for the update screen. */
   iosStoreUrl: e('IOS_STORE_URL'),
   androidStoreUrl: e('ANDROID_STORE_URL'),
+  // Broker tracking link (plan 08): Mapbox Static Images (map picture) and Directions (driving-traffic ETA), server side only.
+  mapbox: {
+    /** Secret token restricted to Static Images and Directions. Unset = no map picture; ETA is a labelled straight-line estimate. */
+    token: e('MAPBOX_SERVER_TOKEN'),
+    /** Tests point this at a fake Mapbox. */
+    apiBase: e('MAPBOX_API_BASE', 'https://api.mapbox.com').replace(/\/$/, ''),
+    style: e('MAPBOX_STYLE', 'mapbox/streets-v12'),
+  },
+  /** Public tracking page: most requests an hour per link and per IP (page and map picture both count). */
+  trackingRatePerHour: Number(e('TRACKING_RATE_PER_HOUR', '60')),
   /** Optional: send /v1/privacy to a privacy policy hosted elsewhere instead of api/legal/privacy.html. */
   privacyPolicyUrl: e('PRIVACY_POLICY_URL'),
   /** Network days-to-pay across fleets that opted in (plan 09). Off until enough fleets share. */
@@ -170,4 +180,5 @@ export const has = {
     if (p === 'geotab') return true;
     return !!(t[p].clientId && t[p].clientSecret && env.publicUrl);
   },
+  mapbox: () => !!env.mapbox.token,
 };

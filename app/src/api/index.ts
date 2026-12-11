@@ -6,7 +6,7 @@ import * as seed from '../data/mock';
 import { buildInvoiceLines, priceFromRule, sumLines } from '../lib/billing';
 import { uid } from '../lib/format';
 import type { EsignPayload } from '../lib/esignCore';
-import type {
+import type { NewTrackingLink, WhereIsTruck,
   Accessorial,
   Broker,
   BrokerEvent,
@@ -163,6 +163,13 @@ export interface HaulbookApi {
   loadStops(loadId: string): Promise<LoadStops>;
   /** Office fixes a facility: address (found on the map again), pin, name or radius. Every load using it follows. */
   updateFacility(id: string, patch: { address?: string; name?: string; lat?: number; lng?: number; radiusM?: number }): Promise<Facility>;
+  /** Plan 08: "Where's my truck" and the load's tracking link history. */
+  whereIsTruck(loadId: string): Promise<WhereIsTruck>;
+  /** Make a tracking link (the old one stops working). The URL is shown only in this answer. emailTo: send it too. */
+  createTrackingLink(loadId: string, emailTo?: string[]): Promise<NewTrackingLink>;
+  revokeTrackingLink(linkId: string): Promise<void>;
+  /** The office copied or shared the link: kept in the history. */
+  trackingLinkSent(linkId: string, via: 'copy' | 'share'): Promise<void>;
   draftInvoice(loadId: string): Promise<Invoice>;
   /** Merges rate con + POD + invoice into one PDF per load and submits them to the factor. */
   sendPackets(loadIds: string[], method: SubmitMethod): Promise<Invoice[]>;
@@ -199,7 +206,7 @@ export interface HaulbookApi {
   /** Stripe's billing portal: card, invoices, cancel. */
   planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
-  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }): Promise<Broker>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }): Promise<Broker>;
   /** Broker with its FMCSA and credit history, and the credit-check links. */
   brokerDetail(id: string): Promise<BrokerDetail>;
   /** "Check now" with FMCSA (live server only). */
@@ -212,7 +219,7 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }): Promise<Broker>;
   /** Email a sent invoice again, to the broker's billing email as it is now. */
   resendInvoice(invoiceId: string): Promise<Invoice>;
   // Rate cons by email
@@ -455,6 +462,11 @@ export const mockApi: HaulbookApi = {
     };
   },
   updateFacility: () => liveOnly(),
+  // Offline demo: no location, so no tracking links.
+  whereIsTruck: () => liveOnly(),
+  createTrackingLink: () => liveOnly(),
+  revokeTrackingLink: () => liveOnly(),
+  trackingLinkSent: async () => undefined,
   async reviewAccessorial(id, patch) {
     await wait();
     const a = must(db.accessorials.find((x) => x.id === id), 'Accessorial');

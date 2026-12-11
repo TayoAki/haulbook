@@ -22,7 +22,9 @@ export type NotifyEvent =
   | { kind: 'statement_ready' | 'statement_paid'; statementId: string; driverId: string; actorUserId?: string }
   // Plan 07: GPS arrival times. place = facility name or city; time = local clock time, already formatted.
   | { kind: 'truck_arrived'; loadId: string; place: string; time: string; actorUserId: string }
-  | { kind: 'free_time_ending'; loadId: string; place: string; time: string; actorUserId?: string };
+  | { kind: 'free_time_ending'; loadId: string; place: string; time: string; actorUserId?: string }
+  // Plan 08: the driver hears when the load's location starts being shared with the broker.
+  | { kind: 'tracking_started'; loadId: string; driverIds: (string | null | undefined)[]; actorUserId?: string };
 
 /** Office events a user can turn on or off in Settings. Default: only "extra charge waiting". */
 export const OFFICE_EVENTS = ['extra_reported', 'pod_arrived', 'scan_unmatched', 'load_delivered'] as const;
@@ -104,6 +106,10 @@ export const MESSAGES: Record<NotifyEvent['kind'], Record<Lang, (x: Ctx) => Text
   truck_arrived: {
     en: (x) => ({ title: `#${x.n} arrived`, body: `${x.who} at ${x.place}, ${x.time}` }),
     es: (x) => ({ title: `#${x.n} llegó`, body: `${x.who} en ${x.place}, ${x.time}` }),
+  },
+  tracking_started: {
+    en: (x) => ({ title: `Location shared for #${x.n}`, body: 'Your office shared this load\'s location with the broker. It stops at delivery.' }),
+    es: (x) => ({ title: `Ubicación compartida de #${x.n}`, body: 'Su oficina compartió la ubicación de esta carga con el bróker. Se detiene al entregar.' }),
   },
   free_time_ending: {
     en: (x) => ({ title: `#${x.n}: free time ends in 30 min`, body: `${x.place}. Detention starts at ${x.time}. Tell the broker now.` }),
@@ -247,6 +253,11 @@ async function plan(companyId: string, ev: NotifyEvent): Promise<{ userIds: stri
       const l = await loadInfo(companyId, ev.loadId);
       if (!l) return null;
       return { userIds: await officeRecipients(companyId, ev.kind, ev.actorUserId ?? ''), ctx: { n: l.loadNumber, route: route(l), place: ev.place, time: ev.time, who: ev.actorUserId ? await nameOf(ev.actorUserId) : '' }, data: { route: 'load', loadId: l.id }, channelId: 'loads' };
+    }
+    case 'tracking_started': {
+      const l = await loadInfo(companyId, ev.loadId);
+      if (!l) return null;
+      return { userIds: ev.driverIds.filter(Boolean) as string[], ctx: { n: l.loadNumber, route: route(l) }, data: { route: 'trip', loadId: l.id }, channelId: 'loads' };
     }
     case 'scan_unmatched':
       return { userIds: await officeRecipients(companyId, ev.kind, ev.actorUserId), ctx: { n: '', route: '', who: await nameOf(ev.actorUserId) }, data: { route: 'doc', documentId: ev.documentId }, channelId: 'paperwork' };
