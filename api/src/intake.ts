@@ -9,6 +9,7 @@ import { matchBroker, rateConForm } from './brokers';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
 import * as mail from './mail';
+import * as factorImport from './factor-import';
 import { recordCost } from './plans';
 import { extFor, fileUrl, putFile } from './storage';
 
@@ -189,6 +190,14 @@ export async function processInbound(inboundId: string) {
       const isPdf = type.includes('pdf') || /\.pdf$/i.test(name);
       const isHeicName = /heic|heif/.test(type) || /\.hei[cf]$/i.test(name);
       const isImage = type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(name) || isHeicName;
+      // A CSV / Excel statement from the factor's address: a pending factor import for the office to review (factor-import.ts).
+      if (await factorImport.isFactorStatement(cid, m.fromAddr, name, type)) {
+        const data = a.size > MAX_FILE ? null : await mail.download(a.download_url, MAX_FILE);
+        if (data) {
+          const ok = await factorImport.queueFromEmail(cid, { filename: name, data, fromAddr: m.fromAddr }).then(() => true, (e) => { console.error('factor statement from email not read', (e as Error).message); return false; });
+          if (ok) { made++; continue; }
+        }
+      }
       if (!isPdf && !isImage) { notDocs.push({ id: a.id, name }); continue; }
       if (isImage && a.size > 0 && a.size < MIN_IMAGE) continue; // logo or signature image
       const refuse = (reason: string) => addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, reason, knownSender }).then(() => made++);

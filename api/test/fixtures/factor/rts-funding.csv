@@ -1,0 +1,7 @@
+Schedule #,Invoice #,Load #,Debtor,Invoice Amount,Advance,Fee,Reserve,Purchase Date,Status
+S-7781,INV-1001,L-501,Bluewater Logistics LLC,"2,500.00","$2,425.00",$50.00,$25.00,12/01/2026,Purchased
+S-7781,,L-502,Summit Freight,3100.00,3007.00,62.00,31.00,12/01/2026,Purchased
+S-7781,,,Summit Freight Inc,1800.00,1746.00,36.00,18.00,,Funded
+S-7781,INV-9999,X-1,Nobody Brokerage,999.00,969.03,19.98,9.99,12/01/2026,Purchased
+,,,,,,,,,
+Total,,,,"8,199.00","8,147.03",,,,
