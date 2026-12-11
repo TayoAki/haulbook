@@ -25,6 +25,7 @@ import type {
   Settlement,
   Settings,
   SubmitMethod,
+  QuickBooksMapping,
 } from '../types';
 
 export interface Snapshot {
@@ -95,7 +96,7 @@ export interface HaulbookApi {
   /** The factor advanced the money. */
   markFunded(invoiceId: string, amount?: number): Promise<Invoice>;
   /** Push (or re-push) one invoice to QuickBooks. Safe to retry. */
-  syncQuickBooks(invoiceId: string): Promise<Invoice>;
+  syncQuickBooks(invoiceId: string, opts?: { usePrefix?: boolean }): Promise<Invoice>;
   requestPaperwork(loadId: string, types: DocType[], note?: string): Promise<PaperworkRequest>;
   closePaperworkRequest(id: string): Promise<void>;
   /** amount below the total records a short pay. */
@@ -105,7 +106,12 @@ export interface HaulbookApi {
   extractRateCon(pages: DocPage[]): Promise<RateConExtraction>;
   updateSettings(patch: Partial<Settings> & { companyName?: string; mcNumber?: string }): Promise<Settings>;
   saveFactorFtp(cfg: FtpSettings): Promise<Settings>;
-  quickBooksConnectUrl(): Promise<string>;
+  /** startFresh: connect a different QuickBooks company and forget the old one's ids. */
+  quickBooksConnectUrl(opts?: { startFresh?: boolean }): Promise<string>;
+  disconnectQuickBooks(): Promise<void>;
+  /** Income accounts and products/services from QuickBooks, and the current choice. */
+  quickBooksMapping(): Promise<QuickBooksMapping>;
+  setQuickBooksMapping(choice: { incomeAccountId?: string | null; itemId?: string | null }): Promise<QuickBooksMapping>;
   addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
   /** HaulBook plan: what you have, what you use, and the plans you can pick. */
   getPlan(): Promise<PlanInfo>;
@@ -412,6 +418,18 @@ export const mockApi: HaulbookApi = {
 
   async quickBooksConnectUrl() {
     throw new Error('QuickBooks connects on the live server, not in the offline demo.');
+  },
+
+  async disconnectQuickBooks() {
+    throw new Error('QuickBooks needs the live server. Offline demo only.');
+  },
+
+  async quickBooksMapping() {
+    throw new Error('QuickBooks needs the live server. Offline demo only.');
+  },
+
+  async setQuickBooksMapping() {
+    throw new Error('QuickBooks needs the live server. Offline demo only.');
   },
 
   async addDriver(input) {

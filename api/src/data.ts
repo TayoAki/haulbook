@@ -6,6 +6,7 @@ import { fileUrl, storageKind } from './storage';
 import { defaultSettings } from './billing';
 import { draftsFor, inboundInfo, verificationsFor } from './intake';
 import { invoiceEmailStates } from './mail';
+import { integrationInfo as quickbooksInfo } from './qbo';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -23,8 +24,7 @@ export async function integrationsFor(companyId: string) {
   const r = await sql`select provider from integrations where "companyId" = ${companyId}`;
   const set = new Set(r.map((x: any) => x.provider));
   return {
-    quickbooks: set.has('quickbooks'),
-    quickbooksAvailable: has.qbo(),
+    ...(await quickbooksInfo(companyId)),
     factorFtp: set.has('factor_ftp'),
     email: has.email(),
     /** Rate cons by email (Resend Receiving). */
@@ -64,7 +64,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       sql`select d.* from documents d left join loads l on l.id = d."loadId" where d."companyId" = ${companyId}
           and (l."pickupAt" > now() - interval '120 days' or (d."loadId" is null and d."uploadedAt" > now() - interval '60 days'))`,
       sql`select a.* from accessorials a join loads l on l.id = a."loadId" where a."companyId" = ${companyId} and l."pickupAt" > now() - interval '120 days'`,
-      sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
+      sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
       sql`select id, name, phone, truck, active from users where "companyId" = ${companyId} and role = 'driver' order by name`,
       sql`select id, name, email, mc, "emailBouncedAt" from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),

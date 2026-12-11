@@ -7,7 +7,7 @@ import { recordCost } from './plans';
 
 export interface Attachment { filename: string; content: Uint8Array }
 
-export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork';
+export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice';
 
 export interface MailMessage {
   to: string[];

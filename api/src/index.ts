@@ -7,6 +7,7 @@ import { api } from './routes';
 import { ensureDemo } from './demo';
 import { ensureCatalog } from './plans';
 import { getFile } from './storage';
+import { migrateVault } from './qbo';
 
 if (!env.databaseUrl || !env.jwtSecret) {
   console.error('DATABASE_URL and JWT_SECRET must be set.');
@@ -16,6 +17,8 @@ if (!env.databaseUrl || !env.jwtSecret) {
 await migrate();
 await ensureDemo();
 await ensureCatalog();
+// QuickBooks tokens left readable (or under an old key) are encrypted with QBO_TOKEN_KEY.
+await migrateVault().catch((e) => console.error('QuickBooks vault migration failed', e));
 
 const app = new Hono();
 app.use('*', logger());

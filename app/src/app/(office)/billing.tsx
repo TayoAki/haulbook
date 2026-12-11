@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { LoadCard } from '../../components/domain';
+import { QuickBooksBanner } from '../../components/QuickBooks';
 import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import type { Invoice } from '../../types';
@@ -125,6 +126,7 @@ export default function Billing() {
       {tab === 'sent' ? (
         <>
           <Muted>Each invoice moves through exported, submitted, funded and paid. QuickBooks is optional and syncs alongside.</Muted>
+          {data.settings ? <QuickBooksBanner s={data.settings} /> : null}
           {rowErr ? <Banner tone="red" title="Not done" body={rowErr} /> : null}
           {sent.length ? (
             sent.map((inv) => {
@@ -142,7 +144,7 @@ export default function Billing() {
                     {inv.emailStatus ? <Pill {...emailPill(inv.emailStatus.status)} /> : null}
                     {inv.fundedAt ? <Pill label={`Funded ${formatMoney(inv.fundedAmount ?? inv.total)}`} tone="blue" icon="cash-outline" /> : null}
                     {data.settings.integrations.quickbooks || qb !== 'not_connected' ? (
-                      <Pill label={qb === 'synced' ? 'In QuickBooks' : qb === 'error' ? 'QuickBooks failed' : qb === 'voided' ? 'Voided in QuickBooks' : qb === 'deleted' ? 'Deleted in QuickBooks' : 'Not in QuickBooks'} tone={qb === 'synced' ? 'neutral' : qb === 'not_connected' ? 'neutral' : 'red'} />
+                      <Pill label={qb === 'synced' ? 'In QuickBooks' : qb === 'error' ? 'QuickBooks failed' : qb === 'waiting' ? 'Waiting for QuickBooks' : qb === 'voided' ? 'Voided in QuickBooks' : qb === 'deleted' ? 'Deleted in QuickBooks' : 'Not in QuickBooks'} tone={qb === 'synced' || qb === 'not_connected' ? 'neutral' : qb === 'waiting' ? 'amber' : 'red'} />
                     ) : null}
                   </HStack>
                   {inv.qboError && qb !== 'synced' ? <Muted style={{ color: colors.red, marginTop: 4 }}>{inv.qboError}</Muted> : null}
@@ -161,8 +163,11 @@ export default function Billing() {
                       }} />
                     ) : null}
                     {inv.status === 'sent' ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => act(`p${inv.id}`, () => markPaid(inv.id))} /> : null}
-                    {data.settings.integrations.quickbooks && qb !== 'synced' ? (
+                    {data.settings.integrations.quickbooks && qb !== 'synced' && inv.qboErrorCode !== 'number_clash' ? (
                       <Link label={qb === 'error' ? 'Retry QuickBooks' : 'Sync to QuickBooks'} busy={rowBusy === `q${inv.id}`} onPress={() => act(`q${inv.id}`, () => syncQuickBooks(inv.id))} />
+                    ) : null}
+                    {data.settings.integrations.quickbooks && inv.qboErrorCode === 'number_clash' ? (
+                      <Link label={`Sync as ${data.settings.quickbooksNumberPrefix || 'HB-'}${inv.number}`} busy={rowBusy === `q${inv.id}`} onPress={() => act(`q${inv.id}`, () => syncQuickBooks(inv.id, { usePrefix: true }))} />
                     ) : null}
                   </HStack>
                 </Card>

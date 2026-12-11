@@ -1,10 +1,12 @@
 // One fleet, booked load to paid invoice: booking from DAT, driver scans, extra-charge approval, a missing-paperwork
 // request, batch packet export, submitted → funded tracked separately, and the optional QuickBooks sync
 // (retry-safe, packet attached, webhook reconcile) against a fake QuickBooks.
-// Needs the API started with QBO_API_BASE=http://127.0.0.1:3199 QBO_WEBHOOK_VERIFIER=test-verifier QBO_CLIENT_ID=x QBO_CLIENT_SECRET=y.
+// Needs the API started with QBO_API_BASE=http://127.0.0.1:4103 QBO_WEBHOOK_VERIFIER=test-verifier QBO_CLIENT_ID=x QBO_CLIENT_SECRET=y
+// QBO_TOKEN_KEY=<32+ chars> (see dev.sh). The fake Intuit is test/fake-qbo.ts.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { createHmac } from 'node:crypto';
+import { connectQuickBooks, fake } from './fake-qbo';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -33,55 +35,10 @@ const scan = (type: string, ocrText = '') => {
   return f;
 };
 
-// ---- fake QuickBooks
+// ---- fake QuickBooks (shared fake Intuit: OAuth + Accounting API)
 const REALM = `realm-${rnd()}`;
-const qb = { invoices: new Map<string, any>(), creates: 0, updates: 0, attachments: 0, failNextAttach: false, nextId: 100 };
-const fake = Bun.serve({
-  port: Number(Bun.env.FAKE_QBO_PORT ?? 3199),
-  async fetch(req) {
-    const u = new URL(req.url);
-    const path = u.pathname.replace(/^\/v3\/company\/[^/]+\//, '');
-    const ok = (j: unknown) => Response.json(j);
-    if (path === 'query') {
-      const q = u.searchParams.get('query') ?? '';
-      if (/from Customer/i.test(q)) return ok({ QueryResponse: {} });
-      if (/from Item/i.test(q)) return ok({ QueryResponse: { Item: [{ Id: '1' }] } });
-      if (/from Account/i.test(q)) return ok({ QueryResponse: { Account: [{ Id: '9' }] } });
-      const doc = q.match(/DocNumber = '([^']+)'/)?.[1];
-      if (doc) return ok({ QueryResponse: { Invoice: [...qb.invoices.values()].filter((i) => i.DocNumber === doc) } });
-      const ids = [...q.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-      return ok({ QueryResponse: { Invoice: ids.map((i) => qb.invoices.get(i)).filter(Boolean) } });
-    }
-    if (path === 'customer') return ok({ Customer: { Id: '55' } });
-    if (path.startsWith('invoice/') && req.method === 'GET') {
-      const inv = qb.invoices.get(path.split('/')[1]);
-      return inv ? ok({ Invoice: inv }) : new Response('not found', { status: 400 });
-    }
-    if (path === 'invoice') {
-      const b: any = await req.json();
-      const total = b.Line.reduce((t: number, l: any) => t + l.Amount, 0);
-      if (b.Id) {
-        qb.updates++;
-        const cur = qb.invoices.get(b.Id);
-        Object.assign(cur, { Line: b.Line, TotalAmt: total, Balance: total - (cur.TotalAmt - cur.Balance), SyncToken: String(Number(cur.SyncToken) + 1) });
-        return ok({ Invoice: cur });
-      }
-      qb.creates++;
-      const inv = { Id: String(qb.nextId++), SyncToken: '0', DocNumber: b.DocNumber, Line: b.Line, TotalAmt: total, Balance: total };
-      qb.invoices.set(inv.Id, inv);
-      return ok({ Invoice: inv });
-    }
-    if (path === 'upload') {
-      if (qb.failNextAttach) { qb.failNextAttach = false; return new Response('busy', { status: 503 }); }
-      const f = await req.formData();
-      expect(String(f.get('file_metadata_01') instanceof Blob ? await (f.get('file_metadata_01') as Blob).text() : '')).toContain('"Invoice"');
-      qb.attachments++;
-      return ok({ AttachableResponse: [{ Attachable: { Id: `a${qb.attachments}` } }] });
-    }
-    return new Response('?', { status: 404 });
-  },
-});
-afterAll(() => { fake.stop(); db.close(); });
+const qb = fake.realm(REALM);
+afterAll(() => { db.close(); });
 
 describe('one fleet: booked load to paid invoice', () => {
   let office = '', companyId = '', driver = { id: '', token: '' }, loadId = '', invId = '';
@@ -94,10 +51,13 @@ describe('one fleet: booked load to paid invoice', () => {
     const p = `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
     const d = await call('POST', '/drivers', office, { name: 'Marcus', phone: p, pin: '4321' });
     driver = { id: d.json.id, token: (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token };
-    // Stand-in for the OAuth callback: tokens that won't need refreshing.
-    await db`insert into integrations ("companyId", provider, data) values (${companyId}, 'quickbooks', ${JSON.stringify({ realmId: REALM, accessToken: 'x', refreshToken: 'y', expiresAt: Date.now() + 36e5 })}::jsonb)`;
+    // Connect the way the office does: Connect → approve at Intuit → callback with a one-time state.
+    const cb = await connectQuickBooks(API, office, REALM);
+    expect(cb.status).toBe(200);
+    expect(cb.html).toContain('QuickBooks is connected');
     const snap = await call('GET', '/snapshot', office);
     expect(snap.json.settings.integrations.quickbooks).toBe(true);
+    expect(snap.json.settings.integrations.quickbooksCompany).toBe(qb.companyName);
     expect(snap.json.settings.integrations.dat.mode).toBe('link');
     expect(snap.json.settings.factorMethod).toBe('export');
   });

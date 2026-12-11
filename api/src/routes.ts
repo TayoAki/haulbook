@@ -12,7 +12,7 @@ import * as emailIn from './intake';
 import { matchBroker, rateConForm } from './brokers';
 import { buildPacket } from './packet';
 import { PDFDocument } from 'pdf-lib';
-import * as qbo from './qbo';
+import * as qboSync from './qbo-sync';
 import { seedSample } from './seed';
 import { DEMO_CO, DEMO_USERS, demoEnabled, resetDemo } from './demo';
 import * as plans from './plans';
@@ -34,6 +34,7 @@ class HttpError extends Error {
 }
 api.onError((err, c) => {
   if (err instanceof HttpError) return c.json(bad(err.message), err.status);
+  if (err instanceof qboSync.QboHttpError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   console.error(err);
@@ -134,7 +135,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -242,22 +243,8 @@ api.get('/files/:key{.+}', async (c) => {
   return new Response(f.data, { headers: { 'content-type': f.contentType, 'cache-control': 'private, max-age=3600' } });
 });
 
-/** QuickBooks sends the user back here after they approve the connection. */
-api.get('/integrations/quickbooks/callback', async (c) => {
-  const companyId = qbo.verifyState(c.req.query('state') ?? '');
-  const code = c.req.query('code');
-  const realmId = c.req.query('realmId');
-  const done = (msg: string) =>
-    c.html(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:17px system-ui;padding:40px;text-align:center"><h2>${escapeHtml(msg)}</h2><p>You can close this window and go back to HaulBook.</p></body>`);
-  if (!companyId || !code || !realmId) return done('QuickBooks connection failed');
-  try {
-    await qbo.exchangeCode(companyId, code, realmId);
-    return done('QuickBooks is connected');
-  } catch (e) {
-    console.error(e);
-    return done('QuickBooks connection failed');
-  }
-});
+// QuickBooks: OAuth callback, reconnect and disconnect pages, webhooks (api/src/qbo-sync.ts).
+qboSync.registerPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -270,31 +257,12 @@ api.post('/cron/:job', async (c) => {
     try {
       if (c.req.param('job') === 'eod') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eod_reports')) ? 'not on plan' : await sendEod(cid);
       else if (c.req.param('job') === 'plans') out[cid] = await plansJob(cid);
-      else if (c.req.param('job') === 'quickbooks-payments') out[cid] = await syncPayments(cid);
+      else if (c.req.param('job').startsWith('quickbooks-')) out[cid] = await qboSync.cronJob(c.req.param('job'), cid);
     } catch (e) {
       out[cid] = String(e);
     }
   }
   return c.json(out);
-});
-
-// QuickBooks webhooks: Intuit posts here when an invoice or payment changes. Answer fast, reconcile after.
-api.post('/integrations/quickbooks/webhook', async (c) => {
-  const raw = await c.req.text();
-  if (!qbo.verifyWebhook(raw, c.req.header('intuit-signature'))) return c.json(bad('Bad signature'), 401);
-  let events: ReturnType<typeof qbo.webhookEvents> = [];
-  try {
-    events = qbo.webhookEvents(JSON.parse(raw));
-  } catch {
-    return c.json(bad('Bad payload'), 400);
-  }
-  const realms = [...new Set(events.filter((e) => ['invoice', 'payment'].includes(e.entity)).map((e) => e.realmId).filter(Boolean))];
-  const work = (async () => {
-    for (const realm of realms) for (const cid of await qbo.companiesForRealm(realm)) await syncPayments(cid).catch((e) => console.error('QuickBooks webhook sync failed', e));
-  })();
-  pendingChecks.add(work);
-  work.finally(() => pendingChecks.delete(work));
-  return c.json({ ok: true });
 });
 
 // Resend: inbound mail (rate cons by email) and delivery events for sent mail. Svix-signed.
@@ -377,6 +345,7 @@ admin.patch('/companies/:id/plan', async (c) => {
   await stripe.syncQuantities(c.req.param('id')!).catch(() => {});
   return c.json(view);
 });
+qboSync.registerAdmin(admin);
 api.route('/admin', admin);
 
 // ---------------------------------------------------------------- signed in
@@ -945,7 +914,7 @@ app.post('/invoices/:id/resend', officeOnly, async (c) => {
   return c.json((await invoicesOut([inv.id]))[0]);
 });
 
-const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid"`;
+const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid"`;
 async function invoicesOut(ids: string[]) {
   if (!ids.length) return [];
   return rows(await sql`select ${INVOICE_COLS} from invoices where id in ${sql(ids)} order by number`);
@@ -1031,55 +1000,9 @@ app.post('/invoices/:id/funded', officeOnly, async (c) => {
   return c.json((await invoicesOut([cur.id]))[0]);
 });
 
-// ---- QuickBooks sync (optional). Approved invoices = exported or sent.
-
-async function autoSync(companyId: string, invIds: string[]) {
-  const co = await company(companyId);
-  if (co.settings?.quickbooksAutoSync === false || !(await qbo.load(companyId))) return;
-  for (const i of invIds) await syncToQuickBooks(companyId, i).catch(() => {});
-}
-
-/** Create or update one invoice in QuickBooks and attach its packet. Retrying is safe. */
-async function syncToQuickBooks(companyId: string, invId: string) {
-  const [r] = await sql`select * from invoices where id = ${invId} and "companyId" = ${companyId}`;
-  if (!r) throw new HttpError(404, 'Not found');
-  const inv = row<any>(r);
-  if (inv.status === 'draft') throw new HttpError(409, 'Approve the invoice (export or send it) before it goes to QuickBooks.');
-  const { broker } = await loadContext(companyId, inv.loadId);
-  if (!broker) {
-    await sql`update invoices set quickbooks = 'error', "qboError" = 'Add the broker to this load first.' where id = ${invId}`;
-    throw new HttpError(422, 'Add the broker to this load first.');
-  }
-  try {
-    const customerId = await qbo.ensureCustomer(companyId, broker);
-    if (!broker.qboCustomerId) await sql`update brokers set "qboCustomerId" = ${customerId} where id = ${broker.id}`;
-    const date = inv.exportedAt ?? inv.sentAt ?? new Date().toISOString();
-    const res = await qbo.upsertInvoice(companyId, { number: inv.number, lines: inv.lines, date, qboId: inv.qboId }, customerId, broker.email || undefined);
-    // Save the QuickBooks id straight away, so a failed attachment retry still updates the same invoice.
-    await sql`update invoices set "qboId" = ${res.id} where id = ${invId}`;
-    const co = await company(companyId);
-    if (co.settings?.quickbooksAttachPacket !== false && inv.packetKey && !inv.qboAttachableId) {
-      const f = await getFile(inv.packetKey);
-      if (f) {
-        const att = await qbo.attachPdf(companyId, res.id, `${inv.number}.pdf`, f.data);
-        await sql`update invoices set "qboAttachableId" = ${att} where id = ${invId}`;
-      }
-    }
-    await sql`update invoices set quickbooks = 'synced', "qboError" = null, "qboSyncedAt" = now() where id = ${invId}`;
-  } catch (e) {
-    const msg = (e as Error).message.slice(0, 300);
-    console.error('QuickBooks sync failed', msg);
-    await sql`update invoices set quickbooks = 'error', "qboError" = ${msg} where id = ${invId}`;
-    throw new HttpError(502, `QuickBooks: ${msg}`);
-  }
-}
-
-app.post('/invoices/:id/quickbooks', officeOnly, async (c) => {
-  const s = c.get('session');
-  if (!(await qbo.load(s.companyId))) return c.json(bad('Connect QuickBooks in Settings first.'), 409);
-  await syncToQuickBooks(s.companyId, c.req.param('id')!);
-  return c.json((await invoicesOut([c.req.param('id')!]))[0]);
-});
+// ---- QuickBooks sync (optional). Approved invoices = exported or sent. See api/src/qbo-sync.ts.
+const autoSync = qboSync.autoSync;
+qboSync.registerApp(app, invoicesOut);
 
 // ---- missing paperwork: the office asks the driver for it
 
@@ -1141,10 +1064,11 @@ app.patch('/settings', officeOnly, async (c) => {
   const b = await c.req.json<any>();
   const co = await company(s.companyId);
   const next = { ...co.settings };
-  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket']) if (k in b) next[k] = b[k];
+  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket', 'quickbooksNumberPrefix']) if (k in b) next[k] = b[k];
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
+  if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1291,50 +1215,6 @@ app.get('/reports/settlements', officeOnly, async (c) => {
   }
   return c.json({ from, to, drivers: [...by.values()] });
 });
-
-// ---- QuickBooks
-
-app.get('/integrations/quickbooks/connect', officeOnly, async (c) => {
-  await plans.requireFeature(c.get('session').companyId, 'quickbooks');
-  try {
-    return c.json({ url: qbo.authorizeUrl(c.get('session').companyId) });
-  } catch (e) {
-    return c.json(bad((e as Error).message), 501);
-  }
-});
-app.post('/integrations/quickbooks/disconnect', officeOnly, async (c) => {
-  await qbo.disconnect(c.get('session').companyId);
-  return c.json({ ok: true });
-});
-app.post('/integrations/quickbooks/sync', officeOnly, async (c) => c.json(await syncPayments(c.get('session').companyId)));
-
-/**
- * Reconcile with QuickBooks: paid there → paid here; part paid → amount received so far;
- * voided or deleted there → flagged for the office (we never delete our copy).
- * Runs from the QuickBooks webhook, the cron job and the "Sync now" button.
- */
-async function syncPayments(companyId: string) {
-  if (!(await qbo.load(companyId))) return { checked: 0, paid: 0, partial: 0, removed: 0 };
-  const open = rows<any>(await sql`select id, "loadId", "qboId", total, quickbooks from invoices where "companyId" = ${companyId} and status in ('exported', 'sent') and "qboId" is not null`);
-  const states = new Map((await qbo.invoiceStates(companyId, open.map((r) => r.qboId))).map((x) => [x.id, x]));
-  let paid = 0, partial = 0, removed = 0;
-  for (const r of open) {
-    const st = states.get(r.qboId);
-    if (!st) continue;
-    if (st.state === 'paid') {
-      await sql`update invoices set status = 'paid', "paidAt" = now(), "amountPaid" = coalesce("amountPaid", total), "paymentNote" = coalesce("paymentNote", 'Paid in QuickBooks') where id = ${r.id}`;
-      await sql`update loads set status = 'paid' where id = ${r.loadId}`;
-      paid++;
-    } else if (st.state === 'partial') {
-      await sql`update invoices set "amountPaid" = ${Math.round((st.total - st.balance) * 100) / 100} where id = ${r.id}`;
-      partial++;
-    } else if (st.state === 'voided' || st.state === 'deleted') {
-      if (r.quickbooks !== st.state) await sql`update invoices set quickbooks = ${st.state}, "qboError" = ${`This invoice was ${st.state} in QuickBooks.`} where id = ${r.id}`;
-      removed++;
-    }
-  }
-  return { checked: open.length, paid, partial, removed };
-}
 
 // ---- DAT
 // Today: "Open DAT" links to DAT One, the load is booked there, and entered here by hand or from the rate con

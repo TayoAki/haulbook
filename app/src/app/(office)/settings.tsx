@@ -1,11 +1,11 @@
 import { datUrl } from '../../lib/format';
-import { router } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, Share, Text, View } from 'react-native';
 import { getApi } from '../../api';
 import { ApiError, auth } from '../../api/http';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
+import { QuickBooksBanner, QuickBooksRows } from '../../components/QuickBooks';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { EmailStatus, OfficeUser, SubmitMethod } from '../../types';
@@ -21,6 +21,8 @@ export default function Settings() {
   const [rotateAsk, setRotateAsk] = useState(false);
   const [seatConfirm, setSeatConfirm] = useState<string | null>(null);
   const wide = useWide();
+  // Intuit's reconnect link opens Settings with ?quickbooks=reconnect.
+  const reconnectLink = useLocalSearchParams<{ quickbooks?: string }>().quickbooks === 'reconnect';
   const s = data.settings;
   const [company, setCompany] = useState({ name: s?.companyName ?? '', mc: s?.mcNumber ?? '' });
   const [factorEmail, setFactorEmail] = useState(s?.factorEmail ?? '');
@@ -68,16 +70,11 @@ export default function Settings() {
     }
   }
 
-  async function connectQuickBooks() {
-    await run('qbo', async () => {
-      const url = await getApi().quickBooksConnectUrl();
-      await WebBrowser.openBrowserAsync(url);
-      await refresh();
-    }, 'If you approved the connection, QuickBooks is now linked.');
-  }
-
   const body = (
     <View style={{ gap: 12 }}>
+      {s.integrations.quickbooksStatus === 'needs_reconnect' || s.integrations.quickbooksReconnectBy ? <QuickBooksBanner s={s} /> : reconnectLink && !s.integrations.quickbooks && s.integrations.quickbooksAvailable ? (
+        <Banner tone="amber" title="Reconnect QuickBooks" body="Tap Connect next to QuickBooks Online below." />
+      ) : null}
       {msg ? <Banner tone={msg.tone} icon={msg.tone === 'green' ? 'checkmark-circle' : 'alert-circle'} title={msg.text} /> : null}
 
       {data.plan ? (
@@ -240,18 +237,7 @@ export default function Settings() {
 
       <SectionTitle title="Connections" />
       <Card style={{ paddingVertical: 0 }}>
-        <Row
-          label="QuickBooks Online"
-          sub={s.integrations.quickbooks ? 'Optional. Approved invoices sync to your QuickBooks company' : s.integrations.quickbooksAvailable ? 'Optional. Invoicing works without it' : 'Optional. Needs QBO_CLIENT_ID / SECRET on the server'}
-          icon="calculator-outline"
-          right={s.integrations.quickbooks ? <Pill label="Connected" tone="green" /> : <Button small variant="secondary" title="Connect" loading={busy === 'qbo'} disabled={!live || !s.integrations.quickbooksAvailable} onPress={connectQuickBooks} />}
-        />
-        {s.integrations.quickbooks ? (
-          <>
-            <Row label="Sync approved invoices automatically" sub="When you export or send a packet" icon="sync-outline" right={<Toggle value={s.quickbooksAutoSync !== false} onChange={(v) => updateSettings({ quickbooksAutoSync: v })} />} />
-            <Row label="Attach the packet PDF" sub="Rate con and signed POD go on the QuickBooks invoice" icon="attach-outline" right={<Toggle value={s.quickbooksAttachPacket !== false} onChange={(v) => updateSettings({ quickbooksAttachPacket: v })} />} />
-          </>
-        ) : null}
+        <QuickBooksRows s={s} live={live} wide={wide} />
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
         <Row label="DAT load board" sub="Find loads on DAT, book them there, then add them here" icon="cloud-download-outline" right={<Button small variant="secondary" title="Open DAT" onPress={() => Linking.openURL(datUrl(s))} />} />
         <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} last />
