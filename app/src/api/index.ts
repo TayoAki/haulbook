@@ -471,7 +471,7 @@ export const mockApi: HaulbookApi = {
     // Offline demo: the e-sign summary is kept; the stamped document and certificate need the live server.
     if (esign) {
       doc.check = { legible: true, signed: !esign.refused, by: 'esign', note: esign.refused ? `Receiver refused to sign: ${esign.refused.reason}` : undefined };
-      doc.esign = { signerName: esign.signerName, signedAt: esign.signedAt, receivedAt: new Date().toISOString(), consentLang: esign.consentLang, gps: esign.gps, exceptions: esign.exceptions, refused: esign.refused, receipt: !!esign.receipt, flags: esign.gps ? [] : ['no_gps'], handedBy: 'driver' };
+      doc.esign = { signerName: esign.signerName, signerRole: type === 'bol' ? 'shipper' : 'receiver', ...(esign.bol ? { bol: esign.bol } : {}), signedAt: esign.signedAt, receivedAt: new Date().toISOString(), consentLang: esign.consentLang, gps: esign.gps, exceptions: esign.exceptions, refused: esign.refused, receipt: !!esign.receipt, flags: esign.gps ? [] : ['no_gps'], handedBy: 'driver' };
       if (!pages.length) doc.pages = [{ uri: 'sample:pod' }];
     }
     db.documents.push(doc);

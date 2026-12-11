@@ -41,7 +41,8 @@ export default function Scan() {
   const [err, setErr] = useState<string | null>(null);
 
   // E-signed POD (plan 06): the receiver signs on this phone. Only when the company turned it on and the broker takes it.
-  const esignOn = canOfferEsign({ role: session?.role, platform: Platform.OS, type, esignPod: data.settings.esignPod, hasLoad: !!load, brokerNeedsPaper: !!data.brokers.find((b) => b.id === load?.brokerId)?.needsPaperPod });
+  // E-signed BOL: the shipper signs at pickup (settings.esignBol, which follows esignPod until set on its own).
+  const esignOn = canOfferEsign({ role: session?.role, platform: Platform.OS, type, esignPod: data.settings.esignPod, esignBol: data.settings.esignBol, hasLoad: !!load, brokerNeedsPaper: !!data.brokers.find((b) => b.id === load?.brokerId)?.needsPaperPod });
   const realPages = pages.filter((p) => !p.uri.startsWith('sample:'));
   // Back from a finished signing: this scan is done too.
   useFocusEffect(useCallback(() => { if (load && takeSigned(load.id)) router.back(); }, [load]));
@@ -200,14 +201,14 @@ export default function Scan() {
       {esignOn && load ? (
         <View style={st.esign}>
           {realPages.length ? (
-            <Pressable accessibilityRole="button" onPress={() => { setSignDraft(load.id, realPages); router.push(`/esign/${load.id}?mode=scan`); }} style={st.esignBtn}>
+            <Pressable accessibilityRole="button" onPress={() => { setSignDraft(load.id, realPages); router.push(`/esign/${load.id}?mode=scan&type=${type}`); }} style={st.esignBtn}>
               <Icon name="create-outline" color={colors.ink} size={18} />
-              <Text style={st.esignText}>{t('Receiver signs on this phone')}</Text>
+              <Text style={st.esignText}>{t(type === 'bol' ? 'Shipper signs on this phone' : 'Receiver signs on this phone')}</Text>
             </Pressable>
           ) : (
-            <Pressable accessibilityRole="button" onPress={() => router.push(`/esign/${load.id}?mode=receipt`)} style={[st.esignBtn, { backgroundColor: 'rgba(255,255,255,0.14)' }]}>
+            <Pressable accessibilityRole="button" onPress={() => router.push(`/esign/${load.id}?mode=receipt&type=${type}`)} style={[st.esignBtn, { backgroundColor: 'rgba(255,255,255,0.14)' }]}>
               <Icon name="receipt-outline" color="#fff" size={18} />
-              <Text style={[st.esignText, { color: '#fff' }]}>{t('No paper: make a delivery receipt')}</Text>
+              <Text style={[st.esignText, { color: '#fff' }]}>{t(type === 'bol' ? 'No paper: make a BOL from the load' : 'No paper: make a delivery receipt')}</Text>
             </Pressable>
           )}
         </View>

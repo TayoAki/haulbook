@@ -1,11 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { BillingPaperwork } from '../../components/BillingPaperwork';
 import { Collections } from '../../components/Collections';
 import { LoadCard } from '../../components/domain';
 import { QuickBooksBanner } from '../../components/QuickBooks';
 import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented } from '../../components/ui';
-import { DOC_LABELS } from '../../lib/billing';
 import type { Invoice } from '../../types';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { dueText } from '../../lib/collections';
@@ -26,7 +26,6 @@ export default function Billing() {
     setRowErr(null);
     try { await fn(); } catch (e) { setRowErr(e instanceof Error ? e.message : 'Failed'); } finally { setRowBusy(null); }
   };
-  const requests = data.paperworkRequests ?? [];
   const [tab, setTab] = useState<Tab>(params.tab ?? 'ready');
   useEffect(() => {
     if (params.tab) setTab(params.tab);
@@ -114,15 +113,16 @@ export default function Billing() {
 
       {tab === 'missing' ? (
         notReady.length ? (
-          notReady.map((l) => {
-            const asked = requests.find((r) => r.loadId === l.id);
-            return (
-              <View key={l.id} style={{ gap: 4 }}>
+          <>
+            <Muted>Send a scan back to the driver or ask for what's missing, right here.</Muted>
+            {notReady.map((l) => (
+              <View key={l.id} style={{ gap: 6 }}>
                 <LoadCard load={l} onPress={() => router.push(`/load/${l.id}`)} />
-                {asked ? <Muted style={{ marginLeft: 4 }}>Driver asked for {asked.types.map((t) => DOC_LABELS[t] ?? t).join(', ').toLowerCase()} · {fmtDay(asked.createdAt)}</Muted> : null}
+                {/* Rescan / "Ask the driver" without leaving Billing: same endpoints as the document inbox. */}
+                <BillingPaperwork load={l} />
               </View>
-            );
-          })
+            ))}
+          </>
         ) : (
           <Empty icon="sparkles-outline" title="No gaps" body="Every delivered load has its paperwork." />
         )

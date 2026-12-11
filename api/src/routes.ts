@@ -174,7 +174,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -1228,6 +1228,11 @@ app.patch('/settings', officeOnly, async (c) => {
     next.brokerChecks = { ...(co.settings.brokerChecks ?? {}), ...bc };
   }
   if ('esignPod' in b) next.esignPod = b.esignPod === true;
+  // E-signed BOL at pickup: true/false sets it on its own; null goes back to following esignPod.
+  if ('esignBol' in b) {
+    if (b.esignBol === null) delete next.esignBol;
+    else next.esignBol = b.esignBol === true;
+  }
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);

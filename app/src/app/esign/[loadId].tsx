@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { SignaturePad } from '../../components/SignaturePad';
 import { Button, Checkbox, Icon, PaperThumb } from '../../components/ui';
 import { clearSignDraft, esignDeps, markSigned, takeSignDraft } from '../../lib/esign';
-import { buildEsign, CONSENT, receiptFromLoad, type Capture, type EsignPayload, type StrokePoint } from '../../lib/esignCore';
+import { buildEsign, cleanBol, consentFor, receiptFromLoad, type Capture, type EsignDocType, type EsignPayload, type StrokePoint } from '../../lib/esignCore';
 import { useLang } from '../../lib/i18n';
 import { isQueued, useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
@@ -19,24 +19,32 @@ const R = {
     commodity: 'Commodity', weight: 'Weight', exceptions: 'Shortage or damage? Write it here (optional)', exceptionsPh: 'e.g. 2 cases damaged', name: 'Your printed name',
     sign: 'Sign here with your finger', clear: 'Clear', button: 'Sign', thanks: 'Thank you', back: 'Please give the phone back to the driver.', driver: "I'm the driver",
     tap: 'Tap a page to see it larger.', close: 'Close',
+    // BOL at pickup (the shipper signs)
+    titleBol: 'Bill of lading', receiptBol: 'Bill of lading', shipment: 'The shipment', pieces: 'Pieces', pallets: 'Pallets', weightKnown: 'Weight (lbs), if known', seal: 'Seal #',
+    slc: 'Shipper load and count: the shipper loaded and counted the freight, the driver did not', exceptionsBol: 'Anything to note? (optional)', exceptionsBolPh: 'e.g. 1 pallet shrink-wrap torn',
   },
   es: {
     title: 'Prueba de entrega', pages: 'Lo que va a firmar', receipt: 'Recibo de entrega', carrier: 'Transportista', load: 'Carga #', pickup: 'Recogida #', from: 'Desde', to: 'Hasta',
     commodity: 'Mercancía', weight: 'Peso', exceptions: '¿Faltante o daño? Escríbalo aquí (opcional)', exceptionsPh: 'p. ej. 2 cajas dañadas', name: 'Su nombre en letra de molde',
     sign: 'Firme aquí con el dedo', clear: 'Borrar', button: 'Firmar', thanks: 'Gracias', back: 'Devuelva el teléfono al chofer, por favor.', driver: 'Soy el chofer',
     tap: 'Toque una página para verla más grande.', close: 'Cerrar',
+    titleBol: 'Conocimiento de embarque', receiptBol: 'Conocimiento de embarque', shipment: 'El envío', pieces: 'Piezas', pallets: 'Tarimas', weightKnown: 'Peso (lb), si se sabe', seal: 'Sello #',
+    slc: 'Cargado y contado por el remitente: el remitente cargó y contó la mercancía, el chofer no', exceptionsBol: '¿Algo que anotar? (opcional)', exceptionsBolPh: 'p. ej. 1 tarima con el plástico roto',
   },
 };
 
 const REASONS = ['Company policy: paper only', 'No one to sign', 'Disputes the load', 'No time'];
 
 /**
- * The receiver signs the POD on the driver's phone (plan 06). The driver hands the phone over, the receiver reviews
+ * The receiver signs the POD on the driver's phone (plan 06), or, with type=bol, the shipper signs the bill of lading
+ * at pickup (same screens, plus pieces / pallets / weight / seal # / shipper load and count). The driver hands the phone over, the receiver reviews
  * the pages (or the delivery receipt made from the load), notes exceptions, types a name, agrees and signs, and gives
  * the phone back. It sends like any scan: with no signal it waits in the outbox.
  */
 export default function ESign() {
-  const { loadId, mode } = useLocalSearchParams<{ loadId: string; mode?: 'scan' | 'receipt' }>();
+  const { loadId, mode, type } = useLocalSearchParams<{ loadId: string; mode?: 'scan' | 'receipt'; type?: EsignDocType }>();
+  const docType: EsignDocType = type === 'bol' ? 'bol' : 'pod';
+  const isBol = docType === 'bol';
   const { load: getLoad, data, addDocument } = useStore();
   const { t, lang: driverLang } = useLang();
   const { width } = useWindowDimensions();
@@ -57,6 +65,7 @@ export default function ESign() {
   const [busy, setBusy] = useState(false);
   const [big, setBig] = useState<number | null>(null);
   const [result, setResult] = useState<'sent' | 'queued' | null>(null);
+  const [bol, setBol] = useState({ pieces: '', pallets: '', weightLbs: load?.weightLbs ? String(load.weightLbs) : '', sealNumber: '', shipperLoadCount: false });
   const [err, setErr] = useState<string | null>(null);
   const r = R[lang];
 
@@ -72,14 +81,14 @@ export default function ESign() {
 
   const capture = (o: Partial<Capture>): Capture => ({
     signerName: name, lang, shownAt: shownAt || new Date().toISOString(), consentedAt, signedAt: new Date().toISOString(),
-    exceptions, strokes, padAspect: aspect, receipt, ...o,
+    exceptions, strokes, padAspect: aspect, receipt, ...(isBol ? { bol: cleanBol(bol) } : {}), ...o,
   });
 
   async function sign() {
     setBusy(true);
     try {
       // The time, GPS fix and hashes are taken now, while the receiver is at the phone.
-      setPayload(await buildEsign(esignDeps, capture({}), pages));
+      setPayload(await buildEsign(esignDeps, capture({}), pages, docType));
       setStep('giveback');
     } finally {
       setBusy(false);
@@ -90,7 +99,7 @@ export default function ESign() {
     setStep('sending');
     setErr(null);
     try {
-      const doc = await addDocument(load!.id, 'pod', pages, undefined, p);
+      const doc = await addDocument(load!.id, docType, pages, undefined, p);
       setResult(isQueued(doc) ? 'queued' : 'sent');
       markSigned(load!.id);
       setStep('done');
@@ -103,7 +112,7 @@ export default function ESign() {
   async function refuse() {
     setBusy(true);
     try {
-      const p = await buildEsign(esignDeps, capture({ refused: { reason: reason.trim() || 'No reason given' }, strokes: [], consentedAt: undefined, shownAt: shownAt || new Date().toISOString() }), pages);
+      const p = await buildEsign(esignDeps, capture({ refused: { reason: reason.trim() || 'No reason given' }, strokes: [], consentedAt: undefined, shownAt: shownAt || new Date().toISOString() }), pages, docType);
       setPayload(p);
       await send(p);
     } finally {
@@ -116,13 +125,13 @@ export default function ESign() {
     return (
       <SafeAreaView style={[st.dark, st.center]}>
         <Icon name="phone-portrait-outline" size={56} color="#fff" />
-        <Text style={st.whiteBig}>{t('Hand the phone to the receiver')}</Text>
+        <Text style={st.whiteBig}>{t(isBol ? 'Hand the phone to the shipper' : 'Hand the phone to the receiver')}</Text>
         <Text style={st.dim}>
-          #{load.loadNumber} · {receipt ? t('Delivery receipt made from the load') : `${pages.length} ${pages.length === 1 ? t('page') : t('pages')}`}
+          #{load.loadNumber} · {receipt ? t(isBol ? 'Bill of lading made from the load' : 'Delivery receipt made from the load') : `${pages.length} ${pages.length === 1 ? t('page') : t('pages')}`}
         </Text>
         <View style={{ alignSelf: 'stretch', gap: 10, marginTop: 32 }}>
           <Button title={t('Hand over')} icon="arrow-forward" onPress={() => { setShownAt(new Date().toISOString()); setStep('receiver'); }} />
-          <Button title={t("Receiver won't sign")} variant="secondary" onPress={() => { setShownAt(new Date().toISOString()); setStep('refuse'); }} />
+          <Button title={t(isBol ? "Shipper won't sign" : "Receiver won't sign")} variant="secondary" onPress={() => { setShownAt(new Date().toISOString()); setStep('refuse'); }} />
           <Button title={t('Cancel')} variant="secondary" onPress={() => router.back()} />
         </View>
       </SafeAreaView>
@@ -135,8 +144,8 @@ export default function ESign() {
       <SafeAreaView style={st.light}>
         <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
           <Text style={st.h1}>{t('Refused to sign')}</Text>
-          <Text style={st.muted}>{t('The office sees this right away. Their POD request stays open.')}</Text>
-          <Text style={st.label}>{t("Receiver's name")}</Text>
+          <Text style={st.muted}>{t(isBol ? 'The office sees this right away.' : 'The office sees this right away. Their POD request stays open.')}</Text>
+          <Text style={st.label}>{t(isBol ? "Shipper's name" : "Receiver's name")}</Text>
           <TextInput style={st.input} value={name} onChangeText={setName} autoCapitalize="words" placeholder="J. Ruiz" placeholderTextColor={colors.ink3} />
           <Text style={st.label}>{t('Reason')}</Text>
           <View style={st.chips}>
@@ -189,11 +198,11 @@ export default function ESign() {
         </View>
         <Text style={st.whiteBig}>{refused ? t('Refusal saved') : `${t('Signed by')} ${name.trim()}`}</Text>
         <Text style={st.dim}>
-          {result === 'queued' ? t("No signal right now. It sends by itself when you're back in coverage.") : refused ? t('The office has it. They will tell you what they need.') : t('The office has the signed POD.')}
+          {result === 'queued' ? t("No signal right now. It sends by itself when you're back in coverage.") : refused ? t('The office has it. They will tell you what they need.') : t(isBol ? 'The office has the signed BOL.' : 'The office has the signed POD.')}
         </Text>
         <View style={{ alignSelf: 'stretch', gap: 10, marginTop: 32 }}>
           <Button title={t('Done')} onPress={() => router.back()} />
-          <Button title={t('Report an extra charge')} variant="secondary" onPress={() => router.replace(`/report/${load.id}`)} />
+          {isBol ? null : <Button title={t('Report an extra charge')} variant="secondary" onPress={() => router.replace(`/report/${load.id}`)} />}
         </View>
       </SafeAreaView>
     );
@@ -207,7 +216,7 @@ export default function ESign() {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled" scrollEnabled={big === null}>
           <View style={st.row}>
-            <Text style={[st.h1, { flex: 1 }]}>{r.title}</Text>
+            <Text style={[st.h1, { flex: 1 }]}>{isBol ? r.titleBol : r.title}</Text>
             <View style={st.langs}>
               {(['en', 'es'] as const).map((l) => (
                 <Pressable key={l} accessibilityRole="button" onPress={() => setLang(l)} style={[st.lang, lang === l && st.langOn]}>
@@ -220,7 +229,7 @@ export default function ESign() {
           <Text style={st.label}>{r.pages}</Text>
           {receipt ? (
             <View style={st.receipt}>
-              <Text style={st.receiptTitle}>{r.receipt.toUpperCase()}</Text>
+              <Text style={st.receiptTitle}>{(isBol ? r.receiptBol : r.receipt).toUpperCase()}</Text>
               {([[r.carrier, receipt.carrier], [r.load, receipt.loadNumber], [r.pickup, receipt.pickupNumber || '-'], [r.from, receipt.from], [r.to, receipt.to], [r.commodity, receipt.commodity || '-'], [r.weight, receipt.weightLbs ? `${receipt.weightLbs.toLocaleString('en-US')} lbs` : '-']] as const).map(([k, v]) => (
                 <View key={k} style={st.receiptRow}>
                   <Text style={st.receiptKey}>{k}</Text>
@@ -241,15 +250,37 @@ export default function ESign() {
             </>
           )}
 
-          <Text style={st.label}>{r.exceptions}</Text>
-          <TextInput style={[st.input, { minHeight: 64 }]} value={exceptions} onChangeText={setExceptions} multiline placeholder={r.exceptionsPh} placeholderTextColor={colors.ink3} maxLength={500} />
+          {isBol ? (
+            <>
+              <Text style={st.label}>{r.shipment}</Text>
+              <View style={st.bolGrid}>
+                {([['pieces', r.pieces], ['pallets', r.pallets], ['weightLbs', r.weightKnown]] as const).map(([k, label]) => (
+                  <View key={k} style={st.bolCell}>
+                    <Text style={st.muted}>{label}</Text>
+                    <TextInput style={st.input} value={bol[k]} onChangeText={(v) => setBol({ ...bol, [k]: v.replace(/[^\d,]/g, '') })} keyboardType="number-pad" maxLength={9} />
+                  </View>
+                ))}
+                <View style={st.bolCell}>
+                  <Text style={st.muted}>{r.seal}</Text>
+                  <TextInput style={st.input} value={bol.sealNumber} onChangeText={(v) => setBol({ ...bol, sealNumber: v })} autoCapitalize="characters" autoCorrect={false} maxLength={40} />
+                </View>
+              </View>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: bol.shipperLoadCount }} onPress={() => setBol({ ...bol, shipperLoadCount: !bol.shipperLoadCount })} style={st.consent}>
+                <Checkbox checked={bol.shipperLoadCount} onPress={() => setBol({ ...bol, shipperLoadCount: !bol.shipperLoadCount })} />
+                <Text style={st.consentText}>{r.slc}</Text>
+              </Pressable>
+            </>
+          ) : null}
+
+          <Text style={st.label}>{isBol ? r.exceptionsBol : r.exceptions}</Text>
+          <TextInput style={[st.input, { minHeight: 64 }]} value={exceptions} onChangeText={setExceptions} multiline placeholder={isBol ? r.exceptionsBolPh : r.exceptionsPh} placeholderTextColor={colors.ink3} maxLength={500} />
 
           <Text style={st.label}>{r.name}</Text>
           <TextInput style={[st.input, { fontSize: 22 }]} value={name} onChangeText={setName} autoCapitalize="words" autoCorrect={false} maxLength={80} />
 
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!consentedAt }} onPress={() => setConsentedAt(consentedAt ? undefined : new Date().toISOString())} style={st.consent}>
             <Checkbox checked={!!consentedAt} onPress={() => setConsentedAt(consentedAt ? undefined : new Date().toISOString())} />
-            <Text style={st.consentText}>{CONSENT[lang]}</Text>
+            <Text style={st.consentText}>{consentFor(docType, lang)}</Text>
           </Pressable>
 
           <SignaturePad hint={r.sign} clearLabel={r.clear} height={210} onChange={(s, a) => { setStrokes(s); setAspect(a); }} />
@@ -288,6 +319,8 @@ const st = StyleSheet.create({
   receiptRow: { flexDirection: 'row', gap: 10 },
   receiptKey: { width: 110, fontSize: 15, color: colors.ink3 },
   receiptVal: { flex: 1, fontSize: 16, fontWeight: '700', color: colors.ink },
+  bolGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  bolCell: { flexGrow: 1, flexBasis: 140, gap: 4 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.surfaceAlt },
   chipOn: { backgroundColor: colors.ink },

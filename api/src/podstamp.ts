@@ -1,5 +1,6 @@
 // E-signed POD document (plan 06): the receiver's signature, printed name, time and GPS stamped onto the last
 // POD page, then a signature certificate page. Pure: bytes in, bytes out (no database), so it is tested as a function.
+// The same stamp serves the bill of lading signed by the shipper at pickup (signerRole 'shipper', with BOL fields).
 import { createHash } from 'node:crypto';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { placeFile, safe } from './packet';
@@ -18,10 +19,24 @@ export interface Receipt {
   weightLbs?: number;
 }
 
-/** documents.esign: present only for e-signed (or refused) PODs. */
+/** What the shipper confirms on an e-signed BOL at pickup (all optional except what the shipper filled in). */
+export interface BolFields {
+  pieces?: number;
+  pallets?: number;
+  weightLbs?: number;
+  sealNumber?: string;
+  /** "Shipper load and count": the driver didn't count the freight; the shipper loaded and counted it. */
+  shipperLoadCount?: boolean;
+}
+
+export type SignerRole = 'receiver' | 'shipper';
+
+/** documents.esign: present only for e-signed (or refused) PODs and BOLs. */
 export interface ESignRecord {
   signerName: string;
-  signerRole: 'receiver';
+  /** receiver = POD at delivery; shipper = BOL at pickup. */
+  signerRole: SignerRole;
+  bol?: BolFields;
   consentText: string;
   consentLang: 'en' | 'es';
   consentedAt?: string;
@@ -75,6 +90,25 @@ export function when(iso: string | undefined, tz: string) {
     return d.toISOString();
   }
 }
+/** Words that change between the receiver's POD and the shipper's BOL. */
+export function roleWords(role: SignerRole | undefined) {
+  return role === 'shipper'
+    ? { doc: 'Bill of lading', docShort: 'BOL', who: 'shipper', Who: 'Shipper', sigLabel: 'SHIPPED BY (SHIPPER SIGNATURE)', refusedLabel: 'SHIPPER REFUSED TO SIGN' }
+    : { doc: 'Proof of delivery', docShort: 'POD', who: 'receiver', Who: 'Receiver', sigLabel: 'RECEIVED BY (CONSIGNEE SIGNATURE)', refusedLabel: 'RECEIVER REFUSED TO SIGN' };
+}
+
+/** One line for the BOL fields the shipper confirmed (empty when none). */
+export function bolLine(b?: BolFields) {
+  if (!b) return '';
+  return [
+    b.pieces != null ? `${b.pieces.toLocaleString('en-US')} pieces` : '',
+    b.pallets != null ? `${b.pallets.toLocaleString('en-US')} pallets` : '',
+    b.weightLbs != null ? `${b.weightLbs.toLocaleString('en-US')} lbs` : '',
+    b.sealNumber ? `Seal # ${b.sealNumber}` : '',
+    b.shipperLoadCount ? 'Shipper load and count' : '',
+  ].filter(Boolean).join(' · ');
+}
+
 const gpsText = (g?: ESignRecord['gps']) => (g ? `${g.lat.toFixed(5)}, ${g.lng.toFixed(5)} (within ${Math.round(g.accuracyM)} m)` : 'Not available');
 
 function wrap(text: string, font: PDFFont, size: number, maxW: number, maxLines = 99) {
@@ -135,7 +169,8 @@ function drawStamp(page: PDFPage, font: PDFFont, bold: PDFFont, rec: ESignRecord
   const rx = x0 + 24 + sigW;
   const rw = x0 + w - 10 - rx;
 
-  t(rec.refused ? 'RECEIVER REFUSED TO SIGN' : 'RECEIVED BY (CONSIGNEE SIGNATURE)', lx, top - 16, 8, bold, rec.refused ? red : grey);
+  const rw0 = roleWords(rec.signerRole);
+  t(rec.refused ? rw0.refusedLabel : rw0.sigLabel, lx, top - 16, 8, bold, rec.refused ? red : grey);
   if (rec.refused) {
     wrap(`Reason: ${rec.refused.reason}`, font, 10, sigW, 5).forEach((l, i) => t(l, lx, top - 40 - i * 13, 10));
   } else {
@@ -149,7 +184,7 @@ function drawStamp(page: PDFPage, font: PDFFont, bold: PDFFont, rec: ESignRecord
   }
   page.drawLine({ start: { x: lx, y: y0 + 46 }, end: { x: lx + sigW, y: y0 + 46 }, thickness: 0.8, color: ink });
   t(rec.signerName, lx, y0 + 30, 12, bold);
-  t(rec.refused ? 'Name given by the receiver' : 'Printed name (receiver)', lx, y0 + 16, 8, font, grey);
+  t(rec.refused ? `Name given by the ${rw0.who}` : `Printed name (${rw0.who})`, lx, y0 + 16, 8, font, grey);
 
   let y = top - 16;
   const right = (s: string, size = 9, f = font, color = ink) => {
@@ -164,6 +199,7 @@ function drawStamp(page: PDFPage, font: PDFFont, bold: PDFFont, rec: ESignRecord
   right(`GPS: ${gpsText(rec.gps)}`);
   right(`Load #${ctx.load.loadNumber}${ctx.load.pickupNumber ? `   Pickup ${ctx.load.pickupNumber}` : ''}`);
   right(`Collected on ${ctx.driverName}'s phone for ${ctx.company.name}`);
+  if (bolLine(rec.bol)) right(bolLine(rec.bol), 9, bold);
   if (rec.exceptions) {
     y -= 2;
     for (const l of wrap(`Exceptions: ${rec.exceptions}`, bold, 9, rw, 3)) {
@@ -175,17 +211,17 @@ function drawStamp(page: PDFPage, font: PDFFont, bold: PDFFont, rec: ESignRecord
   t(`Record ${ctx.docId}. Signature certificate on the next page.`, rx, y0 + 8, 7, font, grey);
 }
 
-const EVENT_LABELS: Record<string, string> = {
-  shown: 'Pages shown to the receiver',
-  consented: 'Receiver agreed to sign electronically',
-  signed: 'Receiver signed',
-  refused: 'Receiver refused to sign',
+const eventLabels = (role?: SignerRole): Record<string, string> => ({
+  shown: `Pages shown to the ${roleWords(role).who}`,
+  consented: `${roleWords(role).Who} agreed to sign electronically`,
+  signed: `${roleWords(role).Who} signed`,
+  refused: `${roleWords(role).Who} refused to sign`,
   uploaded: 'Received by the HaulBook server',
-  stamped: 'Signed POD document made',
+  stamped: `Signed ${roleWords(role).docShort} document made`,
   viewed: 'Viewed by the office',
   sent_in_packet: 'Sent in an invoice packet',
   rejected: 'Rejected by the office',
-};
+});
 
 function drawCertificate(pdf: PDFDocument, font: PDFFont, bold: PDFFont, rec: ESignRecord, ctx: Ctx) {
   let page = pdf.addPage(LETTER);
@@ -202,7 +238,8 @@ function drawCertificate(pdf: PDFDocument, font: PDFFont, bold: PDFFont, rec: ES
   };
   t('Signature certificate', L, y, 22, bold);
   y -= 18;
-  t(rec.refused ? 'Proof of delivery: receiver refused to sign' : 'Proof of delivery signed electronically on HaulBook', L, y, 10, font, grey);
+  const rw = roleWords(rec.signerRole);
+  t(rec.refused ? `${rw.doc}: ${rw.who} refused to sign` : `${rw.doc} signed electronically on HaulBook`, L, y, 10, font, grey);
   y -= 26;
   const tz = ctx.company.timeZone;
   const rows: [string, string][] = [
@@ -215,10 +252,11 @@ function drawCertificate(pdf: PDFDocument, font: PDFFont, bold: PDFFont, rec: ES
     ['Received at', `${when(rec.receivedAt, tz)}  (${rec.receivedAt}, server clock)`],
     ['Consent', rec.consentedAt ? `"${rec.consentText}" (${rec.consentLang === 'es' ? 'Spanish' : 'English'}), agreed ${when(rec.consentedAt, tz)}` : 'Not given'],
     ['GPS', rec.gps ? `${gpsText(rec.gps)}, fix at ${when(rec.gps.at, tz)}` : 'Not available (location off or denied)'],
+    ...(rec.bol ? [['Shipment', bolLine(rec.bol) || 'Nothing filled in'] as [string, string]] : []),
     ['Exceptions', rec.exceptions || 'None written'],
     ['Collected by', `${ctx.driverName} (driver, ${rec.handedBy}), on the driver's phone`],
     ['Device', `${rec.deviceId}, HaulBook ${rec.appVersion}, phone time zone ${rec.tz}`],
-    ['Paperwork', rec.receipt ? 'Delivery receipt made from the load (no paper at the dock)' : `${rec.pagesSha256.length} scanned page${rec.pagesSha256.length === 1 ? '' : 's'}`],
+    ['Paperwork', rec.receipt ? `${rec.signerRole === 'shipper' ? 'Bill of lading' : 'Delivery receipt'} made from the load (no paper at the dock)` : `${rec.pagesSha256.length} scanned page${rec.pagesSha256.length === 1 ? '' : 's'}`],
     ['Flags', rec.flags.length ? rec.flags.join(', ') : 'None'],
     ['Record', ctx.docId],
   ];
@@ -253,7 +291,7 @@ function drawCertificate(pdf: PDFDocument, font: PDFFont, bold: PDFFont, rec: ES
   for (const e of ctx.events) {
     room(14);
     t(when(e.at, tz), L, y, 8.5, font, grey);
-    t(`${EVENT_LABELS[e.kind] ?? e.kind}${e.actor ? ` (${e.actor})` : ''}`, L + 170, y, 9);
+    t(`${eventLabels(rec.signerRole)[e.kind] ?? e.kind}${e.actor ? ` (${e.actor})` : ''}`, L + 170, y, 9);
     y -= 13;
   }
 }
@@ -264,31 +302,32 @@ function drawCertificate(pdf: PDFDocument, font: PDFFont, bold: PDFFont, rec: ES
  */
 export async function stampPod(input: Ctx & { pages: { data: Uint8Array; contentType: string }[]; esign: ESignRecord }): Promise<{ pdf: Uint8Array; sha256: string; pageCount: number }> {
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`Proof of delivery, load ${safe(input.load.loadNumber)}`);
+  const rw = roleWords(input.esign.signerRole);
+  pdf.setTitle(`${rw.doc}, load ${safe(input.load.loadNumber)}`);
   pdf.setProducer('HaulBook');
-  pdf.setSubject(input.esign.refused ? 'Receiver refused to sign' : `Signed electronically by ${safe(input.esign.signerName)}`);
+  pdf.setSubject(input.esign.refused ? `${rw.Who} refused to sign` : `Signed electronically by ${safe(input.esign.signerName)}`);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const header = `Proof of delivery - Load #${input.load.loadNumber}`;
+  const header = `${rw.doc} - Load #${input.load.loadNumber}`;
 
   const files = input.pages;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     const last = i === files.length - 1;
     if (!last) {
-      await placeFile(pdf, bold, f.data, f.contentType, header).catch(() => unreadable(pdf, font, f.contentType));
+      await placeFile(pdf, bold, f.data, f.contentType, header).catch(() => unreadable(pdf, font, f.contentType, rw.doc));
       continue;
     }
     if (!f.contentType.includes('pdf')) {
       const added = await placeFile(pdf, bold, f.data, f.contentType, header, STAMP_H).catch(() => null);
-      const page = added?.[0] ?? unreadable(pdf, font, f.contentType);
+      const page = added?.[0] ?? unreadable(pdf, font, f.contentType, rw.doc);
       drawStamp(page, font, bold, input.esign, input);
       continue;
     }
     // PDF: copy all but its last page; the last page is redrawn smaller above the stamp band.
     const src = await PDFDocument.load(f.data, { ignoreEncryption: true }).catch(() => null);
     if (!src || !src.getPageCount()) {
-      drawStamp(unreadable(pdf, font, f.contentType), font, bold, input.esign, input);
+      drawStamp(unreadable(pdf, font, f.contentType, rw.doc), font, bold, input.esign, input);
       continue;
     }
     const idx = src.getPageIndices();
@@ -315,16 +354,20 @@ export async function stampPod(input: Ctx & { pages: { data: Uint8Array; content
   return { pdf: bytes, sha256: sha256(bytes), pageCount: pdf.getPageCount() };
 }
 
-function unreadable(pdf: PDFDocument, font: PDFFont, type: string) {
+function unreadable(pdf: PDFDocument, font: PDFFont, type: string, doc = 'Proof of delivery') {
   const page = pdf.addPage(LETTER);
-  page.drawText(safe(`Proof of delivery: this page could not be embedded (${type}). The original file is kept with the load.`), { x: 48, y: 700, size: 11, font, color: ink });
+  page.drawText(safe(`${doc}: this page could not be embedded (${type}). The original file is kept with the load.`), { x: 48, y: 700, size: 11, font, color: ink });
   return page;
 }
 
-/** One-page delivery receipt filled from the load (no rate), for deliveries with no paper to sign. */
-export async function drawReceipt(r: Receipt, deliveredAt: string, tz: string): Promise<Uint8Array> {
+/**
+ * One-page delivery receipt filled from the load (no rate), for deliveries with no paper to sign.
+ * kind 'bol': the same page as a short-form bill of lading for a pickup with no paper BOL.
+ */
+export async function drawReceipt(r: Receipt, deliveredAt: string, tz: string, kind: 'pod' | 'bol' = 'pod'): Promise<Uint8Array> {
+  const bol = kind === 'bol';
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`Delivery receipt, load ${safe(r.loadNumber)}`);
+  pdf.setTitle(`${bol ? 'Bill of lading' : 'Delivery receipt'}, load ${safe(r.loadNumber)}`);
   pdf.setProducer('HaulBook');
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -332,9 +375,9 @@ export async function drawReceipt(r: Receipt, deliveredAt: string, tz: string): 
   const L = 60;
   let y = LETTER[1] - 80;
   const t = (s: string, x: number, yy: number, size = 11, f = font, color = ink) => page.drawText(safe(s), { x, y: yy, size, font: f, color });
-  t('DELIVERY RECEIPT', L, y, 22, bold);
+  t(bol ? 'BILL OF LADING' : 'DELIVERY RECEIPT', L, y, 22, bold);
   y -= 20;
-  t(`Made on HaulBook for ${r.carrier}. No paper bill of lading at delivery.`, L, y, 9, font, grey);
+  t(bol ? `Short form, made on HaulBook for ${r.carrier}. No paper bill of lading at pickup. Not negotiable.` : `Made on HaulBook for ${r.carrier}. No paper bill of lading at delivery.`, L, y, 9, font, grey);
   y -= 34;
   const rows: [string, string][] = [
     ['Carrier', r.carrier],
@@ -344,7 +387,7 @@ export async function drawReceipt(r: Receipt, deliveredAt: string, tz: string): 
     ['To', r.to],
     ['Commodity', r.commodity || '-'],
     ['Weight', r.weightLbs ? `${r.weightLbs.toLocaleString('en-US')} lbs` : '-'],
-    ['Delivered', when(deliveredAt, tz)],
+    [bol ? 'Shipped' : 'Delivered', when(deliveredAt, tz)],
   ];
   for (const [k, v] of rows) {
     t(k, L, y, 10, font, grey);
@@ -353,6 +396,6 @@ export async function drawReceipt(r: Receipt, deliveredAt: string, tz: string): 
   }
   y -= 10;
   for (let i = 0; i < 6; i++) page.drawLine({ start: { x: L, y: y - i * 24 }, end: { x: LETTER[0] - L, y: y - i * 24 }, thickness: 0.5, color: line });
-  t('Received the goods above in apparent good order, except as noted.', L, y - 6 * 24 - 10, 10);
+  t(bol ? 'Received by the carrier from the shipper in apparent good order, except as noted.' : 'Received the goods above in apparent good order, except as noted.', L, y - 6 * 24 - 10, 10);
   return pdf.save();
 }

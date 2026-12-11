@@ -61,6 +61,10 @@ export interface LoadDocument {
 export type ESignFlag = 'clock_skew' | 'hash_mismatch' | 'no_gps' | 'receipt_differs';
 export interface ESignSummary {
   signerName: string;
+  /** receiver = POD at delivery; shipper = BOL at pickup. Missing on old records = receiver. */
+  signerRole?: 'receiver' | 'shipper';
+  /** BOL only: what the shipper confirmed. */
+  bol?: { pieces?: number; pallets?: number; weightLbs?: number; sealNumber?: string; shipperLoadCount?: boolean };
   signedAt: string;
   receivedAt: string;
   consentLang: 'en' | 'es';
@@ -588,6 +592,8 @@ export interface Settings {
   loadBoards?: LoadBoard[];
   /** E-signed POD: the receiver can sign on the driver's phone. Off until the owner turns it on. */
   esignPod?: boolean;
+  /** E-signed BOL at pickup (shipper signs). Unset = follows esignPod. */
+  esignBol?: boolean;
   officeEmails?: string[];
   /** The company's rate con address (rate cons by email). Missing when that's off on the server. */
   inboundEmail?: { address: string; retired: { address: string; retiredAt: string }[]; enabled: boolean; sample: boolean };

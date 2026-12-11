@@ -1,11 +1,28 @@
 // E-signed POD (plan 06): intake of a POD signed on the driver's phone, the append-only signature event log,
 // the stamped POD document and the office's views of it. The paper-scan POD path is unchanged when no e-sign part is sent.
 // Off unless the company turns on settings.esignPod (after checking with its factor and brokers).
+// The same flow signs the bill of lading at pickup (signerRole 'shipper'): gated by settings.esignBol, which
+// follows esignPod until the owner sets it on its own (see esignAllowed).
 import type { Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
 import { id, json, row, rows, sql } from './db';
 import { fileUrl, getFile, putFile } from './storage';
-import { drawReceipt, receiptCanon, sha256, stampPod, strokesCanon, type ESignFlag, type ESignRecord, type Receipt, type StrokePoint } from './podstamp';
+import { drawReceipt, receiptCanon, roleWords, sha256, stampPod, strokesCanon, type BolFields, type ESignFlag, type ESignRecord, type Receipt, type StrokePoint } from './podstamp';
+
+/** Document types that can be e-signed on the driver's phone, and who signs each. */
+export const ESIGN_TYPES = { pod: 'receiver', bol: 'shipper' } as const;
+export type EsignType = keyof typeof ESIGN_TYPES;
+export const isEsignType = (t: string): t is EsignType => t in ESIGN_TYPES;
+
+/**
+ * Is e-signing on for this document type? POD: settings.esignPod. BOL: settings.esignBol when the owner set it,
+ * otherwise the same as esignPod (one switch covers both until the owner separates them).
+ */
+export function esignAllowed(settings: any, type: string) {
+  if (type === 'pod') return settings?.esignPod === true;
+  if (type === 'bol') return typeof settings?.esignBol === 'boolean' ? settings.esignBol : settings?.esignPod === true;
+  return false;
+}
 
 export class EsignError extends Error {
   constructor(public status: 403 | 404 | 409 | 422, msg: string) {
@@ -39,13 +56,23 @@ interface ESignIn {
   strokes: StrokePoint[][];
   padAspect?: number;
   receipt?: Receipt;
+  bol?: BolFields;
   pagesSha256: string[];
   strokesSha256: string;
   appVersion: string;
   deviceId: string;
 }
 
-export function parseEsign(raw: unknown): ESignIn {
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e7 ? Math.round(v) : undefined);
+function parseBol(v: unknown): BolFields | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const b = v as any;
+  const out: BolFields = { pieces: count(b.pieces), pallets: count(b.pallets), weightLbs: count(b.weightLbs), sealNumber: str(b.sealNumber, 40) || undefined, shipperLoadCount: b.shipperLoadCount === true || undefined };
+  for (const k of Object.keys(out) as (keyof BolFields)[]) if (out[k] === undefined) delete out[k];
+  return out;
+}
+
+export function parseEsign(raw: unknown, role: 'receiver' | 'shipper' = 'receiver'): ESignIn {
   let b: any;
   try {
     b = parse(raw);
@@ -54,7 +81,7 @@ export function parseEsign(raw: unknown): ESignIn {
   }
   if (!b || typeof b !== 'object') throw new EsignError(422, 'The signature record could not be read.');
   const signerName = str(b.signerName, 80);
-  if (!signerName) throw new EsignError(422, "The receiver's printed name is required.");
+  if (!signerName) throw new EsignError(422, `The ${role}'s printed name is required.`);
   if (!iso(b.signedAt)) throw new EsignError(422, 'The signature has no time.');
   const refused = b.refused && typeof b.refused === 'object' ? { reason: str(b.refused.reason, 300) || 'No reason given' } : undefined;
   const strokes: StrokePoint[][] = Array.isArray(b.strokes)
@@ -62,7 +89,7 @@ export function parseEsign(raw: unknown): ESignIn {
     : [];
   if (!refused) {
     if (!strokes.length) throw new EsignError(422, 'The signature is empty.');
-    if (!iso(b.consentedAt)) throw new EsignError(422, 'The receiver must agree to sign electronically.');
+    if (!iso(b.consentedAt)) throw new EsignError(422, `The ${role} must agree to sign electronically.`);
   }
   const g = b.gps;
   const gps = g && num(g.lat) && num(g.lng) && Math.abs(g.lat) <= 90 && Math.abs(g.lng) <= 180
@@ -87,6 +114,7 @@ export function parseEsign(raw: unknown): ESignIn {
     strokes: refused ? [] : strokes,
     padAspect: num(b.padAspect) ? b.padAspect : undefined,
     receipt,
+    bol: role === 'shipper' ? parseBol(b.bol) : undefined,
     pagesSha256: Array.isArray(b.pagesSha256) ? b.pagesSha256.slice(0, 50).map((h: unknown) => str(h, 64).toLowerCase()) : [],
     strokesSha256: str(b.strokesSha256, 64).toLowerCase(),
     appVersion: str(b.appVersion, 30) || 'unknown',
@@ -120,13 +148,15 @@ type Session = { companyId: string; userId: string; role: 'office' | 'driver' };
 type StoreUploads = (companyId: string, prefix: string, files: unknown[]) => Promise<{ key: string; contentType: string }[]>;
 export type Accepted = { input: ESignIn; record: Omit<ESignRecord, 'stampedKey' | 'stampedSha256'>; pages: { key: string; contentType: string }[]; check: Record<string, unknown>; refused: boolean };
 
-/** Check and store an e-signed POD upload. Throws EsignError when e-signing isn't allowed here. */
+/** Check and store an e-signed POD (receiver) or BOL (shipper) upload. Throws EsignError when e-signing isn't allowed here. */
 export async function accept(s: Session, o: { load: any | null; type: string; raw: unknown; files: unknown[]; settings: any; companyName: string }, storeUploads: StoreUploads): Promise<Accepted> {
   if (s.role !== 'driver') throw new EsignError(403, "Only the driver's phone collects e-signatures.");
-  if (o.type !== 'pod') throw new EsignError(422, 'Only a POD can be e-signed.');
+  if (!isEsignType(o.type)) throw new EsignError(422, 'Only a POD or a bill of lading can be e-signed.');
   if (!o.load) throw new EsignError(422, 'E-signing needs a load.');
-  if (!o.settings?.esignPod) throw new EsignError(403, 'E-signed POD is off for this company. Scan the paper POD.');
-  const input = parseEsign(o.raw);
+  const role = ESIGN_TYPES[o.type];
+  const words = roleWords(role);
+  if (!esignAllowed(o.settings, o.type)) throw new EsignError(403, `E-signed ${words.docShort} is off for this company. Scan the paper ${words.docShort}.`);
+  const input = parseEsign(o.raw, role);
   const flags = new Set<ESignFlag>();
   const now = Date.now();
   const prefix = `${s.companyId}/loads/${o.load.id}`;
@@ -139,7 +169,7 @@ export async function accept(s: Session, o: { load: any | null; type: string; ra
     const { carrier: _c, ...a } = input.receipt;
     const { carrier: _m, ...b } = mine;
     if (receiptCanon({ carrier: '', ...a }) !== receiptCanon({ carrier: '', ...b })) flags.add('receipt_differs');
-    const pdf = await drawReceipt(input.receipt, input.signedAt, o.settings?.timeZone || 'America/Chicago');
+    const pdf = await drawReceipt(input.receipt, input.signedAt, o.settings?.timeZone || 'America/Chicago', o.type);
     const key = `${prefix}/${id('f')}.pdf`;
     await putFile(key, pdf, 'application/pdf');
     pages = [{ key, contentType: 'application/pdf' }];
@@ -157,7 +187,8 @@ export async function accept(s: Session, o: { load: any | null; type: string; ra
 
   const record: Accepted['record'] = {
     signerName: input.signerName,
-    signerRole: 'receiver',
+    signerRole: role,
+    ...(input.bol ? { bol: input.bol } : {}),
     consentText: input.consentText,
     consentLang: input.consentLang,
     consentedAt: input.consentedAt,
@@ -181,7 +212,7 @@ export async function accept(s: Session, o: { load: any | null; type: string; ra
     flags: [...flags],
   };
   const note = input.refused
-    ? `Receiver refused to sign: ${input.refused.reason}`
+    ? `${words.Who} refused to sign: ${input.refused.reason}`
     : flags.has('hash_mismatch') ? 'E-signed, but the pages changed after signing. Check before accepting.' : undefined;
   const check = { signed: !input.refused, legible: true, by: 'esign', ...(note ? { note } : {}) };
   return { input, record, pages, check, refused: !!input.refused };
@@ -264,6 +295,8 @@ export function packetDocs<T extends { type: string; pages: any; esign?: any; re
   }
   return docs
     .filter((d) => d.type !== 'pod' || pods.includes(d))
+    // A shipper's refusal to sign a BOL is for the office, not the broker's packet.
+    .filter((d) => d.type !== 'bol' || !parse(d.esign)?.refused)
     .map((d) => {
       const e = parse(d.esign);
       return e?.stampedKey ? { ...d, pages: [{ key: e.stampedKey, contentType: 'application/pdf' }] } : d;
@@ -271,7 +304,7 @@ export function packetDocs<T extends { type: string; pages: any; esign?: any; re
 }
 
 export async function noteSent(companyId: string, docs: any[], invoiceNumber: string, actorUserId?: string) {
-  for (const d of docs) if (d.type === 'pod' && d.esign) await logEvent(companyId, d.id, 'sent_in_packet', { actorUserId, loadId: d.loadId, detail: { clock: 'server', invoice: invoiceNumber } });
+  for (const d of docs) if (isEsignType(d.type) && d.esign) await logEvent(companyId, d.id, 'sent_in_packet', { actorUserId, loadId: d.loadId, detail: { clock: 'server', invoice: invoiceNumber } });
 }
 
 /** The summary the app gets on every document (no strokes; the office asks for the full record). */
@@ -280,6 +313,8 @@ export function esignOut(raw: unknown) {
   if (!e) return undefined;
   return {
     signerName: e.signerName,
+    signerRole: e.signerRole ?? 'receiver',
+    ...(e.bol ? { bol: e.bol } : {}),
     signedAt: e.signedAt,
     receivedAt: e.receivedAt,
     consentLang: e.consentLang,
@@ -294,7 +329,7 @@ export function esignOut(raw: unknown) {
 }
 
 export function registerEsign(app: Hono<Env>) {
-  /** Office: the full e-sign record of a POD, with its event log. Opening it is logged ("viewed"). */
+  /** Office: the full e-sign record of a POD or BOL, with its event log. Opening it is logged ("viewed"). */
   app.get('/documents/:id/esign', officeOnly, async (c) => {
     const s = c.get('session');
     const [d] = await sql`select * from documents where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
@@ -320,15 +355,15 @@ export function registerEsign(app: Hono<Env>) {
     });
   });
 
-  /** Office: is this PDF the signed POD HaulBook made? (An edited copy has a different hash.) */
+  /** Office: is this PDF a signed POD or BOL HaulBook made? (An edited copy has a different hash.) */
   app.post('/esign/verify', officeOnly, async (c) => {
     const s = c.get('session');
     const body = await c.req.parseBody();
     const f = body.file;
     if (!(f instanceof File)) return c.json({ error: 'Upload the PDF to check.' }, 422);
     const h = sha256(new Uint8Array(await f.arrayBuffer()));
-    const [d] = await sql`select d.id, d."loadId", l."loadNumber" from documents d left join loads l on l.id = d."loadId"
+    const [d] = await sql`select d.id, d."loadId", d.type, l."loadNumber" from documents d left join loads l on l.id = d."loadId"
       where d."companyId" = ${s.companyId} and (d.esign #>> '{}')::jsonb ->> 'stampedSha256' = ${h}`;
-    return c.json(d ? { match: true, sha256: h, documentId: d.id, loadId: d.loadId, loadNumber: d.loadNumber } : { match: false, sha256: h });
+    return c.json(d ? { match: true, sha256: h, documentId: d.id, type: d.type, loadId: d.loadId, loadNumber: d.loadNumber } : { match: false, sha256: h });
   });
 }

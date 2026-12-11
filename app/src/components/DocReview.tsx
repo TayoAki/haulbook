@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { DOC_LABELS } from '../lib/billing';
+import { REJECT_REASONS, RESCAN_REASONS } from '../lib/billingDocs';
 import { fmtDayTime, shortCity } from '../lib/format';
 import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
@@ -167,7 +168,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
         <Card style={{ gap: 6 }}>
           <Label>Pre-billing check</Label>
           <HStack gap={8}><Icon name={doc.check.legible ? 'checkmark-circle' : 'close-circle'} size={18} color={doc.check.legible ? colors.green : colors.red} /><Body>Readable</Body></HStack>
-          <HStack gap={8}><Icon name={doc.check.signed ? 'checkmark-circle' : 'close-circle'} size={18} color={doc.check.signed ? colors.green : colors.red} /><Body>Signed by the receiver</Body></HStack>
+          <HStack gap={8}><Icon name={doc.check.signed ? 'checkmark-circle' : 'close-circle'} size={18} color={doc.check.signed ? colors.green : colors.red} /><Body>{doc.esign?.signerRole === 'shipper' ? 'Signed by the shipper' : doc.type === 'bol' ? 'Signed' : 'Signed by the receiver'}</Body></HStack>
           {doc.check.note ? <Muted style={{ color: warn ? colors.red : colors.ink3 }}>{doc.check.note}</Muted> : null}
         </Card>
       ) : null}
@@ -206,10 +207,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
           <Chips
             value={note}
             onChange={setNote}
-            options={(mode === 'rescan'
-              ? ['Signature is missing', 'Page is blurry', 'Part of the page is cut off', 'Wrong document', 'Scan every page']
-              : ['Wrong load', 'Duplicate', 'Not a delivery document']
-            ).map((n) => ({ value: n, label: n }))}
+            options={(mode === 'rescan' ? RESCAN_REASONS : REJECT_REASONS).map((n) => ({ value: n, label: n }))}
           />
           <Field label="Note" value={note} onChangeText={setNote} placeholder={mode === 'rescan' ? 'Shown to the driver with the request' : 'For the office record'} />
           <HStack gap={8}>

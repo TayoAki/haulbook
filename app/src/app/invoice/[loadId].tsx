@@ -1,6 +1,7 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { BillingPaperwork } from '../../components/BillingPaperwork';
 import { InvoiceLines } from '../../components/domain';
 import { Banner, Body, Button, Card, Empty, Field, H2, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle } from '../../components/ui';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
@@ -166,6 +167,13 @@ export default function InvoicePacket() {
       </ScrollView>
 
       {previewErr ? <Banner tone="red" title={previewErr} /> : null}
+      {/* Each document with "Ask for rescan", and "Ask the driver" for missing paperwork (plan: rescan from inside Billing). */}
+      {!sent || existing!.status === 'exported' ? (
+        <>
+          <SectionTitle title="Paperwork" />
+          <BillingPaperwork load={load} title={false} />
+        </>
+      ) : null}
       <SectionTitle title="Checks before billing" />
       <Card style={{ gap: 10 }}>
         {checks.map((c) => (

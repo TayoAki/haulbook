@@ -156,7 +156,7 @@ export function invoiceRecord(p: InvoiceData): Record<string, string> {
 /** Merge record for the packet cover. */
 export function coverRecord(p: InvoiceData): Record<string, string> {
   const inv = invoiceRecord(p);
-  const contents = [`Invoice ${p.invoice.number}`, ...(p.docs ?? []).map((d) => `${DOC_LABELS[d.type] ?? d.type}${d.type === 'pod' && d.esign ? ' (e-signed)' : ''}`)];
+  const contents = [`Invoice ${p.invoice.number}`, ...(p.docs ?? []).map((d) => `${DOC_LABELS[d.type] ?? d.type}${(d.type === 'pod' || d.type === 'bol') && d.esign ? ' (e-signed)' : ''}`)];
   const pick = ['CompanyName', 'CompanyMC', 'RemitTo', 'InvoiceNumber', 'InvoiceDate', 'BrokerName', 'BrokerMC', 'LoadNumber', 'PickupNumber', 'Route', 'PickupDate', 'DeliveredDate', 'Total'];
   return { ...Object.fromEntries(pick.map((k) => [k, inv[k]])), Contents: contents.join('\n') };
 }

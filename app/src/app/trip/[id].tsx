@@ -1,6 +1,6 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { AccessorialSummary, StatusPill } from '../../components/domain';
 import { DetentionOffers, VisitBadges, openInMaps, useLoadStops, visitText } from '../../components/gps';
 import { Banner, Body, Button, Card, Empty, HStack, Icon, Muted, Progress, Screen, SectionTitle } from '../../components/ui';
@@ -14,6 +14,7 @@ import { useStore } from '../../store/AppStore';
 import { getApi } from '../../api';
 import { colors, radius } from '../../theme';
 import type { DocType } from '../../types';
+import { canOfferEsign } from '../../lib/esignCore';
 
 const STEPS = ['Assigned', 'Picked up', 'Delivered', 'Paperwork'];
 
@@ -21,7 +22,7 @@ const STEPS = ['Assigned', 'Picked up', 'Delivered', 'Paperwork'];
 /** Driver's view of one load. No rate shown: the driver sees the pickup number, stops and their paperwork. */
 export default function Trip() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data, load: getLoad, updateLoad } = useStore();
+  const { data, load: getLoad, updateLoad, session } = useStore();
   const { t } = useLang();
   const load = getLoad(id);
   const { stops: gps, reload } = useLoadStops(load?.id);
@@ -63,7 +64,14 @@ export default function Trip() {
       setTapping(null);
     }
   }
-  const pickedUp = async () => { await updateLoad(load.id, { status: 'in_transit', pickedUpAt: new Date().toISOString() }); TripLocation.watchStops(true).catch(() => undefined); };
+  // E-signed BOL: when the shipper can sign on this phone, "I've picked up" goes straight to the BOL (like "I've delivered" goes to the POD).
+  const bolEsign = canOfferEsign({ role: session?.role, platform: Platform.OS, type: 'bol', esignPod: data.settings?.esignPod, esignBol: data.settings?.esignBol, hasLoad: true, brokerNeedsPaper: !!data.brokers.find((b) => b.id === load.brokerId)?.needsPaperPod });
+  const hasBol = data.documents.some((d) => d.loadId === load.id && d.type === 'bol');
+  const pickedUp = async () => {
+    await updateLoad(load.id, { status: 'in_transit', pickedUpAt: new Date().toISOString() });
+    TripLocation.watchStops(true).catch(() => undefined);
+    if (bolEsign && !hasBol) scan('bol');
+  };
   const delivered = async () => { await updateLoad(load.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); TripLocation.watchStops(true).catch(() => undefined); };
 
   return (
@@ -85,6 +93,9 @@ export default function Trip() {
       </HStack>
       <Progress steps={STEPS} current={step} />
 
+      {bolEsign && !hasBol && load.status === 'in_transit' ? (
+        <Banner tone="blue" icon="create-outline" title={t('Get the BOL signed')} body={t('The shipper can sign the bill of lading on this phone.')} action={t('Shipper signs on this phone')} onAction={() => scan('bol')} />
+      ) : null}
       {podBad ? <Banner tone="red" title="The office needs a new POD scan" body={pod?.reviewNote || pod?.check?.note || 'The page was hard to read.'} /> : null}
 
       <View style={st.pu}>

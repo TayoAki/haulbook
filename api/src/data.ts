@@ -14,7 +14,7 @@ import { brokerChecks, brokerOut, brokerProblems, problemLine } from './brokers'
 import { fmcsaConfigured } from './fmcsa';
 import { boardLinks } from './boards';
 import { eldBrief, eldSettingsOut } from './telematics';
-import { esignOut } from './esign';
+import { esignAllowed, esignOut } from './esign';
 import { gpsSettingsOut } from './gps';
 import { facilitiesByIds } from './facilities';
 import { sharesFor, trackingSettingsOut } from './tracking';
@@ -149,7 +149,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     facilities: await facilitiesFor(companyId, loads),
     ...(await snapshotPart(companyId, role, userId)),
     // Drivers get the rules (for detention free time) but none of the factoring setup.
-    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations, ifta: !!(settings as any).ifta, esignPod: settings.esignPod === true, gpsArrival: settings.gpsArrival, gps: settings.gps, timeZone: settings.timeZone },
+    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations, ifta: !!(settings as any).ifta, esignPod: settings.esignPod === true, esignBol: esignAllowed(settings, 'bol'), gpsArrival: settings.gpsArrival, gps: settings.gps, timeZone: settings.timeZone },
   };
 }
 

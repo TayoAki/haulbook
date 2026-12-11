@@ -155,6 +155,9 @@ export function readiness(load: Load, docs: LoadDocument[], accessorials: Access
   for (const m of missingDocs) blockers.push(`No ${DOC_LABELS[m].toLowerCase()}`);
   if (pod?.check && !pod.check.signed) blockers.push('POD not signed');
   if (pod?.check && !pod.check.legible) blockers.push('POD hard to read');
+  // Same as the server's billing blockers (api/src/billing.ts): a POD sent back to the driver isn't ready to bill.
+  if (pod?.reviewStatus === 'rescan') blockers.push('POD rescan requested');
+  if (pod?.reviewStatus === 'rejected') blockers.push('POD rejected');
   if (!load.pickupNumber) blockers.push('No pickup number');
   if (pendingExtras) blockers.push(`${pendingExtras} extra ${pendingExtras === 1 ? 'charge' : 'charges'} to review`);
   return {

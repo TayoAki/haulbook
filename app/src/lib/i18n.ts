@@ -252,6 +252,17 @@ const es: Record<string, string> = {
   'The office has it. They will tell you what they need.': 'La oficina ya lo tiene. Le dirán qué necesitan.',
   'The office has the signed POD.': 'La oficina tiene el POD firmado.',
   'Upload failed. Try again when you have signal.': 'No se pudo enviar. Intente de nuevo cuando tenga señal.',
+  // e-signed BOL (shipper signs at pickup)
+  'Shipper signs on this phone': 'El remitente firma en este teléfono',
+  'No paper: make a BOL from the load': 'Sin papel: hacer un BOL con los datos de la carga',
+  'Hand the phone to the shipper': 'Entregue el teléfono al remitente',
+  'Bill of lading made from the load': 'Conocimiento de embarque hecho con los datos de la carga',
+  "Shipper won't sign": 'El remitente no quiere firmar',
+  "Shipper's name": 'Nombre del remitente',
+  'The office sees this right away.': 'La oficina lo ve enseguida.',
+  'The office has the signed BOL.': 'La oficina tiene el BOL firmado.',
+  'Get the BOL signed': 'Haga firmar el BOL',
+  'The shipper can sign the bill of lading on this phone.': 'El remitente puede firmar el conocimiento de embarque en este teléfono.',
   // fuel (IFTA)
   'Add fuel': 'Agregar combustible',
   'Fuel receipt': 'Recibo de combustible',

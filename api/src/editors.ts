@@ -72,8 +72,11 @@ const pdfResponse = (bytes: Uint8Array, name: string) =>
 
 /** Why a load document can't be edited, or null. */
 export function editBlock(doc: { esign?: unknown; type: string }) {
-  if (doc.esign)
-    return 'This POD was e-signed on the driver\'s phone. Its pages and signature are locked by hashes in the signature record, so an edited copy would no longer match. Keep it as it is; if something is wrong, ask the driver for a new POD.';
+  if (doc.esign) {
+    const d = doc.type === 'bol' ? 'BOL' : 'POD';
+    const who = doc.type === 'bol' ? 'shipper' : 'receiver';
+    return `This ${d} was e-signed by the ${who} on the driver's phone. Its pages and signature are locked by hashes in the signature record, so an edited copy would no longer match. Keep it as it is; if something is wrong, ask the driver for a new ${d}.`;
+  }
   return null;
 }
 

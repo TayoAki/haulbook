@@ -34,7 +34,7 @@ export function ItemRow({ icon, label, sub, right, last }: { icon?: IconName; la
 
 export const docName = (d: LoadDocument) => d.title || DOC_LABELS[d.type] || d.type;
 export const lockReason = (d: LoadDocument) =>
-  d.esign ? "E-signed on the driver's phone. The pages and signature are locked by the signature record's hashes, so it can't be edited. Ask the driver for a new POD if something is wrong." : null;
+  d.esign ? `E-signed on the driver's phone. The pages and signature are locked by the signature record's hashes, so it can't be edited. Ask the driver for a new ${d.type === 'bol' ? 'BOL' : 'POD'} if something is wrong.` : null;
 
 export function LoadEditorsCard({ load }: { load: Load }) {
   const { data, session, refresh } = useStore();

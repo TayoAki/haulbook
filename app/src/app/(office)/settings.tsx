@@ -15,6 +15,7 @@ import type { EmailStatus, LoadBoard, OfficeUser, SubmitMethod } from '../../typ
 const BOARDS: LoadBoard[] = ['dat', 'truckstop', '123loadboard'];
 import { GpsSettingsCard } from '../../components/gps';
 import { TrackingSettingsCard } from '../../components/tracking';
+import { esignBolOn } from '../../lib/esignCore';
 
 const ZONES = [
   { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
@@ -121,7 +122,8 @@ export default function Settings() {
           icon="people-outline"
           right={<Toggle value={!!s.shareDaysToPay?.on} onChange={(v) => run('share', async () => { await getApi().setShareDaysToPay(v); await refresh(); }, v ? 'Sharing is on.' : 'Sharing is off. Your history leaves the network figure now.')} />}
         />
-        <Row label="E-signed POD" sub="The receiver can sign on the driver's phone. Ask your factor and brokers first; mark brokers that need paper on the Brokers page." icon="create-outline" right={<Toggle value={!!s.esignPod} onChange={(v) => updateSettings({ esignPod: v })} />} last />
+        <Row label="E-signed POD" sub="The receiver can sign on the driver's phone. Ask your factor and brokers first; mark brokers that need paper on the Brokers page." icon="create-outline" right={<Toggle value={!!s.esignPod} onChange={(v) => updateSettings({ esignPod: v })} />} />
+        <Row label="E-signed BOL at pickup" sub={typeof s.esignBol === 'boolean' ? "The shipper can sign the bill of lading on the driver's phone. Set on its own." : 'Follows E-signed POD until you change it here.'} icon="cube-outline" right={<Toggle value={esignBolOn(s)} onChange={(v) => updateSettings({ esignBol: v })} />} last />
       </Card>
 
       <SectionTitle title="Documents and templates" />
