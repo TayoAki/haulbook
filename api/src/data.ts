@@ -10,6 +10,8 @@ import { integrationInfo as quickbooksInfo } from './qbo';
 import { driverLoad, mileageSettingsOut, mileageStatus } from './mileage-routes';
 import { listTrucks } from './trucks';
 import { snapshotPart } from './settlements';
+import { brokerChecks, brokerOut, brokerProblems, problemLine } from './brokers';
+import { fmcsaConfigured } from './fmcsa';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -39,6 +41,8 @@ export async function integrationsFor(companyId: string) {
     dat: { mode: 'link' as const, url: env.datUrl, api: false },
     quickbooksWebhooks: !!env.qbo.webhookVerifier,
     storage: storageKind(),
+    /** FMCSA broker checks (plan 15). Off: no FMCSA pill and no weekly recheck. */
+    fmcsa: fmcsaConfigured(),
   };
 }
 
@@ -53,6 +57,7 @@ export async function settingsOut(companyId: string) {
     ...c.settings,
     // Charge types added later (lumper, TONU) get their defaults on older companies.
     rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
+    brokerChecks: brokerChecks({ ...d, ...c.settings }),
     ...(await mileageSettingsOut(companyId, c.settings)),
     integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus() },
     /** The company's rate con address. Missing when rate cons by email is off. */
@@ -75,13 +80,14 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
                when users."pushDeniedAt" is not null or exists (select 1 from push_devices p where p."userId" = users.id) then 'off'
                else 'never' end as push
           from users where "companyId" = ${companyId} and role = 'driver' order by name`,
-      sql`select id, name, email, mc, "emailBouncedAt" from brokers where "companyId" = ${companyId} order by name`,
+      sql`select * from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),
     ]);
     const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
     const plan = await planFor(companyId);
     const [mailStates, rateConDrafts, emailVerifications] = await Promise.all([invoiceEmailStates(companyId), draftsFor(companyId), verificationsFor(companyId)]);
     const trucks = await listTrucks(companyId);
+    const problems = await brokerProblems(companyId);
     return {
       loads: rows(loads),
       documents: rows(documents).map(docOut),
@@ -91,7 +97,8 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       rateConDrafts,
       emailVerifications,
       drivers: rows(drivers),
-      brokers: rows(brokers),
+      brokers: brokers.map((b: any) => brokerOut(b, settings)),
+      brokerProblems: problems.map((p) => ({ ...p, line: problemLine(p, settings?.timeZone) })),
       settings,
       paperworkRequests: rows(requests),
       plan,

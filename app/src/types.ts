@@ -101,6 +101,67 @@ export interface Broker {
   mc: string;
   /** The last invoice email to this billing address bounced. Cleared when the email is changed. */
   emailBouncedAt?: string;
+  dot?: string;
+  /** From FMCSA. */
+  legalName?: string;
+  /** FMCSA status, last good check. Missing when FMCSA isn't set up or the broker has no MC. */
+  fmcsaStatus?: FmcsaStatus;
+  fmcsaAuthority?: 'active' | 'inactive' | 'none' | 'unknown';
+  fmcsaCheckedAt?: string;
+  fmcsaChangedAt?: string;
+  /** The factor's credit answer, private to the company. */
+  creditStatus?: CreditStatus;
+  creditSource?: string;
+  creditCheckedAt?: string;
+  creditBy?: string;
+  creditNote?: string;
+  /** Set when Book a load should nudge: credit unknown, declined, "call the factor", or older than the set days. */
+  creditNudge?: 'unknown' | 'declined' | 'call' | 'recheck';
+}
+
+export type FmcsaStatus = 'authorised' | 'not_authorised' | 'out_of_service' | 'not_found' | 'error';
+export type CreditStatus = 'approved' | 'declined' | 'call' | 'unknown';
+
+/** One FMCSA answer as the server sends it. status 'error' = couldn't check; lastGood is the previous answer. */
+export interface FmcsaCheck {
+  status: FmcsaStatus;
+  label: string;
+  legalName?: string;
+  dot?: string;
+  mc: string;
+  brokerAuthority?: 'active' | 'inactive' | 'none' | 'unknown';
+  checkedAt: string;
+  error?: string;
+  lastGood?: { status: FmcsaStatus; checkedAt: string; legalName?: string };
+}
+
+/** A broker that lost authority while loads with it aren't paid (Today and the end-of-day report). */
+export interface BrokerProblem {
+  brokerId: string;
+  name: string;
+  status: FmcsaStatus;
+  since?: string;
+  openLoads: number;
+  unpaid: number;
+  line: string;
+}
+
+export interface BrokerEvent {
+  id: string;
+  kind: 'fmcsa' | 'credit';
+  status: string;
+  prevStatus?: string;
+  detail?: { source?: string; note?: string; legalName?: string; brokerAuthority?: string };
+  by?: string;
+  at: string;
+}
+
+export interface BrokerChecksSettings {
+  /** Nudge in Book a load when credit is unknown, declined or stale. On by default for factoring fleets. */
+  creditNudge: boolean;
+  recheckDays: number;
+  /** The factor's credit-check page (RTS prefilled). */
+  factorCreditUrl: string;
 }
 
 export interface Load {
@@ -378,6 +439,7 @@ export interface Settings {
   deadheadHours?: number;
   /** Driver settlements: weekly statements (on unless turned off). */
   settlements?: SettlementSettings;
+  brokerChecks?: BrokerChecksSettings;
   integrations: {
     mileage?: { provider: 'here' | 'fake' | 'off'; configured: boolean };
     quickbooks: boolean;
@@ -400,6 +462,8 @@ export interface Settings {
     inboundEmail?: boolean;
     ai?: boolean;
     storage?: string;
+    /** FMCSA broker checks are set up on the server. */
+    fmcsa?: boolean;
   };
 }
 

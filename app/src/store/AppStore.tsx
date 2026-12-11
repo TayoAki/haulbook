@@ -8,7 +8,7 @@ import { useLang } from '../lib/i18n';
 import { pushFor } from '../lib/push';
 import type { PushStatus } from '../lib/pushCore';
 import { enqueue, newKey, noteFailure, readJobs, removeJob, type OutboxJob } from '../lib/outbox';
-import type { Accessorial, Broker, DocPage, DocType, Driver, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
+import type { Accessorial, Broker, CreditStatus, DocPage, FmcsaCheck, DocType, Driver, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
 
 export type Session = StoredSession;
 /** An upload that had no signal: saved on the phone, sent later by the outbox. */
@@ -66,6 +66,8 @@ interface Store {
   sampleRateConDraft(): Promise<void>;
   rotateInboundAddress(): Promise<void>;
   dismissEmailVerification(id: string): Promise<void>;
+  checkBrokerFmcsa(id: string): Promise<{ check: FmcsaCheck | null; broker: Broker }>;
+  recordBrokerCredit(id: string, input: { status: CreditStatus; source?: string; note?: string }): Promise<Broker>;
 }
 
 const empty: Snapshot = {
@@ -261,6 +263,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       sampleRateConDraft: after(() => getApi().sampleRateConDraft()),
       rotateInboundAddress: after(() => getApi().rotateInboundAddress()),
       dismissEmailVerification: after((id: string) => getApi().dismissEmailVerification(id)),
+      checkBrokerFmcsa: after((id: string) => getApi().checkBrokerFmcsa(id)),
+      recordBrokerCredit: after((id: string, input: { status: CreditStatus; source?: string; note?: string }) => getApi().recordBrokerCredit(id, input)),
     }),
     [ready, loading, error, data, session, start, signOut, refresh, after, orQueue, outbox, flushOutbox, lang],
   );

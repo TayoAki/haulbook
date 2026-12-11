@@ -37,6 +37,7 @@ export default function RootLayout() {
             <Stack.Screen name="plan" options={{ title: 'Plan and billing' }} />
             <Stack.Screen name="request/[loadId]" options={{ title: 'Ask for paperwork', presentation: 'modal' }} />
             <Stack.Screen name="eod" options={{ title: 'End of day' }} />
+            <Stack.Screen name="broker/[id]" options={{ title: 'Broker' }} />
             <Stack.Screen name="rates" options={{ title: 'Extra charge rates' }} />
             <Stack.Screen name="miles" options={{ title: 'Miles and rate per mile' }} />
             <Stack.Screen name="settlements" options={{ title: 'Driver statements' }} />

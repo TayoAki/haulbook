@@ -1,0 +1,8 @@
+{
+  "_note": "QCMobile answers for the fake in brokers.test.ts. NOT yet confirmed against live FMCSA: shapes follow FMCSA's element list (allowToOperate, outOfService, outOfServiceDate) and the names reported in live answers (allowedToOperate, oosDate, brokerAuthorityStatus A/I/N). Ticket 01 human step: fetch 3-5 known broker MCs with the real WebKey and replace these.",
+  "authorised": { "content": [{ "_links": {}, "carrier": { "allowedToOperate": "Y", "brokerAuthorityStatus": "A", "commonAuthorityStatus": "N", "contractAuthorityStatus": "N", "legalName": "SUMMIT FREIGHT BROKERAGE LLC", "dbaName": null, "dotNumber": 3012345, "oosDate": null, "statusCode": "A" } }], "retrievalDate": "2026-12-10T15:00:00.000+0000" },
+  "not_allowed": { "content": [{ "_links": {}, "carrier": { "allowedToOperate": "N", "brokerAuthorityStatus": "I", "legalName": "BLUEWATER LOGISTICS INC", "dbaName": null, "dotNumber": 2876543, "oosDate": null, "statusCode": "I" } }], "retrievalDate": "2026-12-10T15:00:00.000+0000" },
+  "broker_authority_inactive": { "content": [{ "_links": {}, "carrier": { "allowedToOperate": "Y", "brokerAuthorityStatus": "I", "commonAuthorityStatus": "A", "legalName": "LOOKALIKE LOGISTICS LLC", "dotNumber": 3999001, "oosDate": null } }], "retrievalDate": "2026-12-10T15:00:00.000+0000" },
+  "out_of_service": { "content": [{ "_links": {}, "carrier": { "allowedToOperate": "N", "brokerAuthorityStatus": "A", "legalName": "BLUEWATER LOGISTICS INC", "dotNumber": 2876543, "oosDate": "01/05/2026" } }], "retrievalDate": "2026-12-10T15:00:00.000+0000" },
+  "documented_names": { "content": [{ "carrier": { "allowToOperate": "Y", "outOfService": "N", "legalName": "PLAIN NAMES TRANSPORT LLC", "dotNumber": 1234567 } }] }
+}

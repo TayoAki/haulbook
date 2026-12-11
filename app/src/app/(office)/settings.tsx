@@ -28,6 +28,7 @@ export default function Settings() {
   const s = data.settings;
   const [company, setCompany] = useState({ name: s?.companyName ?? '', mc: s?.mcNumber ?? '' });
   const [factorEmail, setFactorEmail] = useState(s?.factorEmail ?? '');
+  const [checks, setChecks] = useState({ days: String(s?.brokerChecks?.recheckDays ?? 30), url: s?.brokerChecks?.factorCreditUrl ?? '' });
   const [ftp, setFtp] = useState({ host: '', user: '', password: '', folder: '' });
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -54,8 +55,9 @@ export default function Settings() {
     if (s) {
       setCompany({ name: s.companyName, mc: s.mcNumber });
       setFactorEmail(s.factorEmail);
+      setChecks({ days: String(s.brokerChecks?.recheckDays ?? 30), url: s.brokerChecks?.factorCreditUrl ?? '' });
     }
-  }, [s?.companyName, s?.mcNumber, s?.factorEmail]);
+  }, [s?.companyName, s?.mcNumber, s?.factorEmail, s?.brokerChecks?.recheckDays, s?.brokerChecks?.factorCreditUrl]);
   if (!s) return null;
   const live = session?.mode === 'live';
 
@@ -213,6 +215,18 @@ export default function Settings() {
           )}
         </Card>
       ) : null}
+
+      <SectionTitle title="Broker checks" />
+      <Card style={{ gap: 10 }}>
+        <Row label="Credit nudge in Book a load" sub="When credit is unknown, declined or old. Never blocks a booking." icon="card-outline" right={<Toggle value={!!s.brokerChecks?.creditNudge} onChange={(v) => updateSettings({ brokerChecks: { ...s.brokerChecks!, creditNudge: v } })} />} last />
+        <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
+          <Field style={wide ? { flex: 1 } : undefined} label="Recheck credit after" suffix="days" value={checks.days} onChangeText={(v) => setChecks({ ...checks, days: v })} keyboardType="number-pad" />
+          <Field style={wide ? { flex: 3 } : undefined} label={`${s.factorName || 'Factor'} credit check link`} value={checks.url} onChangeText={(v) => setChecks({ ...checks, url: v })} autoCapitalize="none" placeholder="https://" />
+        </View>
+        <Button small variant="secondary" title="Save broker checks" style={{ alignSelf: 'flex-start' }} loading={busy === 'bc'}
+          onPress={() => run('bc', () => updateSettings({ brokerChecks: { ...s.brokerChecks!, recheckDays: Number(checks.days) || 30, factorCreditUrl: checks.url.trim() } }), 'Broker checks saved.')} />
+        <Muted>{s.integrations.fmcsa ? 'FMCSA authority is checked when you add a broker, when a rate con is read, and weekly for brokers with open loads.' : 'FMCSA checks are off on this server (needs FMCSA_WEBKEY).'}</Muted>
+      </Card>
 
       <SectionTitle title="Office team" />
       <Card style={{ gap: 10 }}>

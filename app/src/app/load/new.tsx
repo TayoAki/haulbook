@@ -1,8 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { datUrl, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad, type RateConExtraction } from '../../api';
+import { creditNudgeText, fmcsaLabel } from '../../lib/brokers';
 import { DateStepper } from '../../components/DateStepper';
 import { BookMilesPanel, useMilesQuote } from '../../components/miles';
 import { perMile } from '../../lib/miles';
@@ -56,10 +57,13 @@ export default function NewLoad() {
 
   const [aiMsg, setAiMsg] = useState<string | null>(null);
   const [readBy, setReadBy] = useState('');
+  // FMCSA check of the MC on the rate con, and the email-domain hint (warnings only, never a block).
+  const [vet, setVet] = useState<(RateConExtraction['brokerCheck'] & { brokerId?: string; brokerName?: string }) | null>(null);
   const [bookedFrom, setBookedFrom] = useState<LoadSource>('broker');
   const [sourceRef, setSourceRef] = useState('');
   /** Put a reading (from "Read rate con" or an emailed draft) into the form. */
-  function fill({ fields, lowConfidence, pages, stops: readStops, source: by }: RateConExtraction) {
+  function fill({ fields, lowConfidence, pages, stops: readStops, source: by, brokerCheck }: RateConExtraction) {
+    setVet(brokerCheck ? { ...brokerCheck, brokerId: fields.brokerId, brokerName: fields.brokerName } : null);
     setReadBy(rateConSourceLabel(by));
     if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type })));
     // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
@@ -163,6 +167,28 @@ export default function NewLoad() {
     }
   }
 
+  /** One line under the broker: FMCSA status (from the rate con, else the last check), email hint, credit nudge. */
+  function brokerLines() {
+    const b = data.brokers.find((x) => x.id === f.brokerId);
+    const fromRateCon = vet && (!vet.brokerId || vet.brokerId === f.brokerId) ? vet : null;
+    const out: ReactNode[] = [];
+    const c = fromRateCon?.fmcsa;
+    if (c) {
+      const bad = c.status === 'not_authorised' || c.status === 'out_of_service';
+      const name = c.legalName ? ` · FMCSA name: ${c.legalName}${fromRateCon?.brokerName ? ` (rate con: ${fromRateCon.brokerName})` : ''}` : '';
+      if (c.status === 'error')
+        out.push(<Banner key="f" tone="amber" icon="shield-outline" title="Couldn't check FMCSA (try again)" body={c.lastGood ? `Last good check: ${fmcsaLabel(c.lastGood.status)} on ${new Date(c.lastGood.checkedAt).toLocaleDateString()}.` : undefined} />);
+      else out.push(<Banner key="f" tone={bad ? 'red' : c.status === 'authorised' ? 'green' : 'amber'} icon="shield-checkmark-outline" title={`FMCSA: ${fmcsaLabel(c.status, c.brokerAuthority)}${name}`} body={c.status === 'not_found' ? 'This MC is not in FMCSA data. Ask the broker before booking.' : bad ? 'You can still book. Check with the broker first.' : undefined} />);
+    } else if (b?.fmcsaStatus && b.fmcsaStatus !== 'authorised') {
+      out.push(<Banner key="f" tone={b.fmcsaStatus === 'not_found' ? 'amber' : 'red'} icon="shield-outline" title={`FMCSA: ${fmcsaLabel(b.fmcsaStatus)}${b.fmcsaCheckedAt ? ` (checked ${new Date(b.fmcsaCheckedAt).toLocaleDateString()})` : ''}`} />);
+    }
+    if (fromRateCon?.emailMismatch)
+      out.push(<Banner key="e" tone="amber" icon="mail-unread-outline" title={`Rate con email is @${fromRateCon.emailMismatch.rateCon}, but this broker bills from @${fromRateCon.emailMismatch.saved}.`} body="Could be someone posing as the broker. Call the number on FMCSA's record to check." />);
+    const nudge = b ? creditNudgeText(b) : null;
+    if (nudge) out.push(<Banner key="c" tone={b?.creditNudge === 'declined' ? 'red' : 'neutral'} icon="card-outline" title={nudge} action="Open broker" onAction={() => router.push(`/broker/${b!.id}`)} />);
+    return out;
+  }
+
   return (
     <Screen
       footer={
@@ -252,6 +278,7 @@ export default function NewLoad() {
       </HStack>
       <Label style={{ marginTop: 4 }}>Broker</Label>
       <Chips value={f.brokerId} onChange={set('brokerId')} options={data.brokers.map((b) => ({ value: b.id, label: b.name }))} />
+      {brokerLines()}
 
       <SectionTitle title="Pickup" />
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />

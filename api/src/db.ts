@@ -424,6 +424,38 @@ export async function migrate() {
     status text not null default 'queued',
     note text
   );
+  -- Broker vetting (plan 15). FMCSA answers are public data, shared by all companies (no company id), keyed by MC.
+  create table if not exists fmcsa_checks (
+    mc text primary key,
+    dot text,
+    "check" jsonb not null,
+    "checkedAt" timestamptz not null
+  );
+  alter table brokers add column if not exists dot text;
+  alter table brokers add column if not exists "legalName" text;
+  alter table brokers add column if not exists "fmcsaStatus" text;
+  alter table brokers add column if not exists "fmcsaAuthority" text;
+  alter table brokers add column if not exists "fmcsaCheckedAt" timestamptz;
+  alter table brokers add column if not exists "fmcsaChangedAt" timestamptz;
+  -- Credit answer from the factor: company-private.
+  alter table brokers add column if not exists "creditStatus" text not null default 'unknown';
+  alter table brokers add column if not exists "creditSource" text;
+  alter table brokers add column if not exists "creditCheckedAt" timestamptz;
+  alter table brokers add column if not exists "creditBy" text;
+  alter table brokers add column if not exists "creditNote" text;
+  -- History of FMCSA status changes and credit entries, kept for disputes.
+  create table if not exists broker_events (
+    id text primary key,
+    "companyId" text not null,
+    "brokerId" text not null references brokers(id) on delete cascade,
+    kind text not null,
+    status text not null,
+    "prevStatus" text,
+    detail jsonb,
+    "by" text,
+    at timestamptz not null default now()
+  );
+  create index if not exists broker_events_broker on broker_events ("brokerId", at);
   `);
   await migrateTrucksAndMileage();
 }
