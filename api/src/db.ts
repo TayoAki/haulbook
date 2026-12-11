@@ -1149,9 +1149,126 @@ async function migrateFuelCards() {
   );
   create index if not exists detention_notices_open on detention_notices ("companyId", "sentAt", "alertedAt");
   `);
+  // Factor statement import (factor-import.ts) and the billing lag report (billing-lag.ts).
+  await sql.unsafe(`
+  alter table invoices add column if not exists "fundedFee" numeric(12,2);
+  alter table invoices add column if not exists "reserveAmount" numeric(12,2);
+  alter table invoices add column if not exists "factorProblem" text;
+  alter table invoices add column if not exists "factorProblemAt" timestamptz;
+  -- Column map per factor name, remembered from the last import.
+  create table if not exists factor_maps (
+    "companyId" text not null,
+    factor text not null,
+    mapping jsonb not null,
+    "updatedAt" timestamptz not null default now(),
+    primary key ("companyId", factor)
+  );
+  -- One uploaded (or emailed) statement: preview -> applied -> undone. The file is kept for the audit trail.
+  create table if not exists factor_imports (
+    id text primary key,
+    "companyId" text not null,
+    factor text not null,
+    filename text not null,
+    "fileKey" text,
+    "fileHash" text not null,
+    source text not null default 'upload',
+    "fromAddr" text,
+    status text not null default 'preview',
+    "table" jsonb not null,
+    mapping jsonb,
+    summary jsonb,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    "appliedBy" text,
+    "appliedAt" timestamptz,
+    "undoneBy" text,
+    "undoneAt" timestamptz
+  );
+  create index if not exists factor_imports_co on factor_imports ("companyId", "createdAt");
+  -- Each statement row applied to an invoice, with the invoice before and after (for undo). A row key is applied once.
+  create table if not exists factor_applied (
+    id text primary key,
+    "companyId" text not null,
+    "importId" text not null references factor_imports(id) on delete cascade,
+    "invoiceId" text not null references invoices(id) on delete cascade,
+    "rowKey" text not null,
+    line integer not null,
+    action text not null,
+    fields jsonb not null,
+    before jsonb not null,
+    after jsonb not null,
+    "createdAt" timestamptz not null default now(),
+    "undoneAt" timestamptz
+  );
+  create unique index if not exists factor_applied_key on factor_applied ("companyId", "rowKey") where "undoneAt" is null;
+  create index if not exists factor_applied_import on factor_applied ("importId");
+
+  -- Billing lag: document history that survives replaced and deleted scans (uploaded, rescan asked, accepted, rejected).
+  create table if not exists doc_events (
+    id bigserial primary key,
+    "companyId" text not null,
+    "loadId" text not null references loads(id) on delete cascade,
+    "documentId" text,
+    "docType" text not null,
+    kind text not null,
+    note text,
+    at timestamptz not null default now()
+  );
+  create index if not exists doc_events_load on doc_events ("loadId", at);
+  create index if not exists doc_events_doc on doc_events ("documentId", kind);
+  -- When an extra charge was approved or rejected.
+  alter table accessorials add column if not exists "decidedAt" timestamptz;
+  do $$ begin
+    if not exists (select 1 from pg_proc where proname = 'hb_doc_event_v1') then
+      create function hb_doc_event_v1() returns trigger language plpgsql as $f$
+      begin
+        if tg_op = 'INSERT' then
+          if new."loadId" is not null then
+            insert into doc_events ("companyId", "loadId", "documentId", "docType", kind, at) values (new."companyId", new."loadId", new.id, new.type, 'uploaded', coalesce(new."uploadedAt", now()));
+          end if;
+        elsif new."loadId" is not null then
+          if new."loadId" is distinct from old."loadId" or new.type is distinct from old.type then
+            insert into doc_events ("companyId", "loadId", "documentId", "docType", kind, at) values (new."companyId", new."loadId", new.id, new.type, 'uploaded', now());
+          end if;
+          if new."reviewStatus" is distinct from old."reviewStatus" and new."reviewStatus" in ('rescan', 'accepted', 'rejected') then
+            insert into doc_events ("companyId", "loadId", "documentId", "docType", kind, note, at) values (new."companyId", new."loadId", new.id, new.type, new."reviewStatus", new."reviewNote", now());
+          end if;
+        end if;
+        return new;
+      end $f$;
+    end if;
+    if not exists (select 1 from pg_proc where proname = 'hb_acc_decided_v1') then
+      create function hb_acc_decided_v1() returns trigger language plpgsql as $f$
+      begin
+        if tg_op = 'INSERT' then
+          if new.status <> 'pending' and new."decidedAt" is null then new."decidedAt" := coalesce(new."reportedAt", now()); end if;
+        elsif new.status is distinct from old.status then
+          new."decidedAt" := case when new.status = 'pending' then null else now() end;
+        end if;
+        return new;
+      end $f$;
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'documents_events_v1') then
+      create trigger documents_events_v1 after insert or update on documents for each row execute function hb_doc_event_v1();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'accessorials_decided_v1') then
+      create trigger accessorials_decided_v1 before insert or update on accessorials for each row execute function hb_acc_decided_v1();
+    end if;
+  end $$;
+  -- Back-fill what the tables already know: every scan on a load, its last review, and extras decided before an invoice.
+  insert into doc_events ("companyId", "loadId", "documentId", "docType", kind, at)
+    select d."companyId", d."loadId", d.id, d.type, 'uploaded', d."uploadedAt" from documents d
+    where d."loadId" is not null and not exists (select 1 from doc_events e where e."documentId" = d.id and e.kind = 'uploaded');
+  insert into doc_events ("companyId", "loadId", "documentId", "docType", kind, note, at)
+    select d."companyId", d."loadId", d.id, d.type, d."reviewStatus", d."reviewNote", d."reviewedAt" from documents d
+    where d."loadId" is not null and d."reviewedAt" is not null and d."reviewStatus" in ('rescan', 'accepted', 'rejected')
+      and not exists (select 1 from doc_events e where e."documentId" = d.id and e.kind = d."reviewStatus");
+  update accessorials a set "decidedAt" = greatest(a."reportedAt", (select min(i."createdAt") from invoices i where i."loadId" = a."loadId"))
+    where a.status <> 'pending' and a."decidedAt" is null and exists (select 1 from invoices i where i."loadId" = a."loadId");
+  `);
 }
 
-const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
+const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'fundedFee', 'reserveAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
 
 /** Normalise a row: numeric strings -> numbers, Dates -> ISO strings, null -> undefined. */
 export function row<T = any>(r: Record<string, unknown>): T {

@@ -39,6 +39,9 @@ import { iftaError, iftaSettings, registerIfta } from './ifta-routes';
 import { iftaReminder, iftaStatus } from './ifta';
 import { registerFuelCards, registerFuelCardsPublic } from './fuel-cards-routes';
 import { cardErrorOf } from './fuel-cards';
+import { factorErrorOf } from './factor-import';
+import { registerFactorImport } from './factor-routes';
+import { registerBillingLag } from './billing-lag';
 import { feedStatus, feedsJob } from './fuel-feeds';
 import { packetPages, invoiceTime } from './template-render';
 import { registerEditors, editorsStatus } from './editors';
@@ -80,6 +83,8 @@ api.onError((err, c) => {
   if (fc) return c.json(fc.body, fc.status);
   const ie = iftaError(err);
   if (ie) return c.json(ie.body, ie.status);
+  const fe = factorErrorOf(err);
+  if (fe) return c.json(fe.body, fe.status);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -1155,7 +1160,7 @@ app.post('/invoices/:id/resend', officeOnly, async (c) => {
   return c.json((await invoicesOut([inv.id]))[0]);
 });
 
-const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid", "dueAt", "billedTo"`;
+const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid", "dueAt", "billedTo", "fundedFee", "reserveAmount", "factorProblem", "factorProblemAt"`;
 async function invoicesOut(ids: string[]) {
   if (!ids.length) return [];
   return rows(await sql`select ${INVOICE_COLS} from invoices where id in ${sql(ids)} order by number`);
@@ -1583,5 +1588,7 @@ registerIfta(app);
 registerFuelCards(app);
 registerEditors(app, { loadFor });
 registerDispatch(app);
+registerFactorImport(app);
+registerBillingLag(app);
 
 api.route('/', app);

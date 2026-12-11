@@ -36,6 +36,7 @@ export default function RootLayout() {
             <Stack.Screen name="invoice/[loadId]" options={{ title: 'Invoice packet' }} />
             <Stack.Screen name="send" options={{ title: 'Invoice packets', presentation: 'modal' }} />
             <Stack.Screen name="submitted" options={{ title: 'Record submission', presentation: 'modal' }} />
+            <Stack.Screen name="factor-import" options={{ title: 'Factor statement' }} />
             <Stack.Screen name="plan" options={{ title: 'Plan and billing' }} />
             <Stack.Screen name="request/[loadId]" options={{ title: 'Ask for paperwork', presentation: 'modal' }} />
             <Stack.Screen name="eod" options={{ title: 'End of day' }} />

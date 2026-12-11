@@ -370,3 +370,65 @@ export const companyDeletion = {
   allowed: (token: string) => request<{ canDelete: boolean }>(token, 'GET', '/me/company/deletion'),
   request: (token: string, confirm: string) => request<{ ok: boolean; purgeAfterDays: number }>(token, 'POST', '/me/company/delete', { confirm }),
 };
+
+// ---------------------------------------------------------------- factor statements and billing speed
+
+export type FactorField = 'invoiceNumber' | 'loadNumber' | 'scheduleNumber' | 'debtor' | 'status' | 'invoiceAmount' | 'advance' | 'reserve' | 'fees' | 'paidAmount' | 'fundedDate' | 'paidDate' | 'date';
+export interface FactorImport {
+  id: string; factor: string; filename: string; source: 'upload' | 'email'; fromAddr: string | null; status: 'preview' | 'applied' | 'undone';
+  summary: { rows: number; funded: number; paid: number; chargebacks: number; skipped: number; undone?: number; keptAsIs?: string[] } | null;
+  fileUrl: string | null; createdAt: string; createdBy: string | null; appliedAt: string | null; appliedBy: string | null; undoneAt: string | null; undoneBy: string | null;
+}
+export interface FactorRow {
+  line: number; invoiceNumber: string; loadNumber: string; scheduleNumber: string; debtor: string; status: string;
+  invoiceAmount: number | null; advance: number | null; reserve: number | null; fees: number | null; paidAmount: number | null;
+  fundedDate: string | null; paidDate: string | null; date: string | null; kind: 'funded' | 'paid' | 'chargeback' | null;
+  match: { invoiceId: string; number: string; loadNumber: string; broker: string; total: number; status: string; tier: 'invoice' | 'load' | 'amount' | 'picked' } | null;
+  candidates: { invoiceId: string; number: string; loadNumber: string; total: number }[];
+  action: 'fund' | 'pay' | 'chargeback' | 'none'; note: string;
+}
+export interface FactorPreview extends FactorImport {
+  headers: string[]; mapping: Partial<Record<FactorField, string>>; layout: 'given' | 'saved' | 'guessed'; sameFileAppliedAt: string | null; problems: string[];
+  counts: { rows: number; fund: number; pay: number; chargeback: number; none: number; unmatched: number };
+  rows: FactorRow[];
+}
+export interface FactorProblem { invoiceId: string; number: string; loadId: string; loadNumber: string; problem: string; at: string; total: number }
+export type FactorPick = { pick?: Record<number, string>; skip?: number[] };
+
+/** Billing › Invoiced › Import factor statement. Needs the live server. */
+export const factorApi = {
+  list: (token: string) => request<{ imports: FactorImport[]; fields: { key: FactorField; label: string }[] }>(token, 'GET', '/factor/imports'),
+  upload: (token: string, b: { file?: string; csv?: string; filename?: string; factor?: string }) => request<FactorPreview>(token, 'POST', '/factor/imports', b),
+  get: (token: string, id: string) => request<FactorPreview>(token, 'GET', `/factor/imports/${id}`),
+  preview: (token: string, id: string, b: { mapping?: Partial<Record<FactorField, string>>; factor?: string } & FactorPick) => request<FactorPreview>(token, 'POST', `/factor/imports/${id}/preview`, b),
+  apply: (token: string, id: string, b: FactorPick) => request<FactorImport>(token, 'POST', `/factor/imports/${id}/apply`, b),
+  undo: (token: string, id: string) => request<{ undone: number; keptAsIs: string[]; status: string }>(token, 'POST', `/factor/imports/${id}/undo`),
+  clearProblem: (token: string, invoiceId: string) => request<{ ok: boolean }>(token, 'POST', `/invoices/${invoiceId}/factor-problem/clear`),
+};
+
+export type BlockerKind = 'missing_rate_con' | 'missing_pod' | 'unsigned' | 'rescan' | 'missing_page' | 'missing_doc' | 'extras' | 'ready_not_billed';
+export interface SpeedStats { loads: number; billed: number; medianDays: number | null; sameDayPct: number | null; driverHours: number; officeHours: number }
+export interface SpeedBlocker { kind: BlockerKind; label: string; waitingOn: 'driver' | 'office'; who: string; openedAt: string; closedAt: string | null; hours: number }
+export interface SpeedLoad {
+  loadId: string; loadNumber: string; broker: string; driver: string; invoiceNumber: string | null; deliveredAt: string; deliveredEstimated: boolean;
+  paperworkCompleteAt: string | null; exportedAt: string | null; submittedAt: string | null; billedAt: string | null; fundedAt: string | null; paidAt: string | null;
+  daysToBill: number | null; sameDay: boolean; held: boolean; driverHours: number; officeHours: number; blockers: SpeedBlocker[];
+}
+export type SpeedPeriod = 'this_month' | 'last_month' | '30d' | '90d';
+export interface SpeedGroup extends SpeedStats { id: string; name: string; topBlocker: { kind: BlockerKind; label: string; hours: number } | null }
+export interface BillingSpeed {
+  asOf: string; timeZone: string; period: SpeedPeriod; current: SpeedStats; thisMonth: SpeedStats; lastMonth: SpeedStats;
+  clean: { loads: number; medianDays: number | null; officeHours: number | null; driverHours: number | null };
+  held: { loads: number; medianDays: number | null; officeHours: number | null; driverHours: number | null };
+  topBlockers: { kind: BlockerKind; label: string; waitingOn: 'driver' | 'office'; loads: number; open: number; hours: number }[];
+  readyNotBilled: { hours: number; loads: number; open: number } | null;
+  byBroker: SpeedGroup[]; byDriver: SpeedGroup[]; loads: SpeedLoad[];
+}
+export interface TodayBilling { billing: SpeedStats & { line: string | null }; factorProblems: FactorProblem[]; pendingStatements: number }
+
+/** Billing › Billing speed, and the line on Today. */
+export const billingSpeedApi = {
+  report: (token: string, period: SpeedPeriod) => request<BillingSpeed>(token, 'GET', `/reports/billing-speed?period=${period}`),
+  csv: (token: string, period: SpeedPeriod, rows: 'loads' | 'blockers') => request<string>(token, 'GET', `/reports/billing-speed.csv?period=${period}&rows=${rows}`),
+  today: (token: string) => request<TodayBilling>(token, 'GET', '/reports/billing-speed/today'),
+};

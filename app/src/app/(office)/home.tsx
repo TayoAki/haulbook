@@ -12,6 +12,7 @@ import { TrucksOnRoad, useEldPositions } from '../../components/eld';
 import { colors } from '../../theme';
 import { IftaReminderBanner } from '../../components/ifta';
 import { TodayDetentionAndPages } from '../../components/detention';
+import { TodayBilling } from '../../components/TodayBilling';
 
 export default function Today() {
   const { data, readinessOf, session } = useStore();
@@ -104,6 +105,7 @@ export default function Today() {
           <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} style={{ minWidth: 0 }} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
           <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} style={{ minWidth: 0 }} label="On the road" onPress={() => router.push('/schedule')} />
         </View>
+        <TodayBilling />
         {brokerProblems.length ? <SectionTitle title="Broker problems" /> : null}
         {brokerProblems}
         {unassigned.length ? (
@@ -175,6 +177,8 @@ export default function Today() {
         <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
         <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} label="On the road" onPress={() => router.push('/schedule')} />
       </View>
+
+      <TodayBilling />
 
       {brokerProblems.length ? <SectionTitle title="Broker problems" /> : null}
       {brokerProblems}
