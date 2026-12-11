@@ -76,6 +76,8 @@ export default function Trip() {
         ))}
       </Card>
 
+      {load.miles ? <Muted>Trip miles: {load.miles.toLocaleString()} mi</Muted> : null}
+
       {load.notes ? <Card><Muted>From dispatch</Muted><Body>{load.notes}</Body></Card> : null}
 
       <SectionTitle title="My paperwork" />

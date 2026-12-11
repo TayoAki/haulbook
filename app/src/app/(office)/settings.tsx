@@ -6,6 +6,7 @@ import { getApi } from '../../api';
 import { ApiError, auth } from '../../api/http';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { QuickBooksBanner, QuickBooksRows } from '../../components/QuickBooks';
+import { TruckMilesSettings } from '../../components/miles';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { EmailStatus, OfficeUser, SubmitMethod } from '../../types';
@@ -106,6 +107,9 @@ export default function Settings() {
         <Row label="Extra charge rates" sub="Detention, layover, stops, fuel, early/late — and who pays" icon="pricetags-outline" onPress={() => router.push('/rates')} />
         <Row label="Review before sending" sub="Tick each packet before it goes to the factor" icon="eye-outline" right={<Toggle value={s.requireApproval} onChange={(v) => updateSettings({ requireApproval: v })} />} last />
       </Card>
+
+      <SectionTitle title="Truck miles" />
+      <TruckMilesSettings settings={s} wide={wide} save={updateSettings} />
 
       <SectionTitle title="How you get paid" />
       <Card style={{ gap: 10 }}>

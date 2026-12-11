@@ -4,6 +4,9 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-n
 import { datUrl, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad, type RateConExtraction } from '../../api';
 import { DateStepper } from '../../components/DateStepper';
+import { BookMilesPanel, useMilesQuote } from '../../components/miles';
+import { perMile } from '../../lib/miles';
+import { rpm } from '../../lib/rpm';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
 import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
@@ -37,7 +40,11 @@ export default function NewLoad() {
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
 
+  // Miles: typed, read off the rate con, or the truck route (worked out on the server).
+  const [milesFrom, setMilesFrom] = useState<'rate_con' | 'typed'>('typed');
+  const [milesChoice, setMilesChoice] = useState<'agreed' | 'route'>('agreed');
   const set = (k: keyof typeof f) => (v: string) => {
+    if (k === 'miles') { setMilesFrom('typed'); setMilesChoice('agreed'); }
     setF((p) => ({ ...p, [k]: v }));
     setFlags((p) => {
       const n = new Set(p);
@@ -70,6 +77,7 @@ export default function NewLoad() {
       commodity: fields.commodity ?? p.commodity,
       weightLbs: fields.weightLbs != null ? String(fields.weightLbs) : p.weightLbs,
     }));
+    if (fields.miles != null) { setMilesFrom('rate_con'); setMilesChoice('agreed'); }
     setFlags(new Set(lowConfidence as string[]));
     if (!fields.brokerId && fields.brokerName) setAiMsg(`Broker on the rate con: ${fields.brokerName}. Pick it below or add it under Brokers.`);
   }
@@ -107,6 +115,19 @@ export default function NewLoad() {
     stops: stops.some((x) => !x.city.trim()),
   };
   const invalid = Object.values(errors).some(Boolean);
+  const typedMiles = num(f.miles);
+  const useRoute = milesChoice === 'route' || !typedMiles;
+  const milesOn = !!data.settings?.autoMiles;
+  const { quote, busy: quoting, error: quoteError } = useMilesQuote(
+    milesOn && f.pickupCity.trim() && f.deliveryCity.trim()
+      ? {
+          pickupCity: f.pickupCity.trim(), deliveryCity: f.deliveryCity.trim(), pickupAt: f.pickupAt,
+          stops: stops.filter((x) => x.city.trim()).map((x) => ({ city: x.city.trim() })),
+          driverId: f.driverId || undefined, rate: num(f.rate) ?? 0,
+          miles: useRoute ? undefined : typedMiles, milesSource: useRoute ? undefined : milesFrom,
+        }
+      : null,
+  );
 
   async function save(allowDuplicate = false) {
     setTried(true);
@@ -117,7 +138,9 @@ export default function NewLoad() {
       loadNumber: f.loadNumber.trim(), pickupNumber: f.pickupNumber.trim(), brokerId: f.brokerId,
       driverId: f.driverId || undefined, pickupCity: f.pickupCity.trim(), pickupAt: f.pickupAt,
       deliveryCity: f.deliveryCity.trim(), deliveryAt: f.deliveryAt, rate: num(f.rate)!,
-      driverPay: num(f.driverPay), miles: num(f.miles), commodity: f.commodity || undefined,
+      driverPay: num(f.driverPay), commodity: f.commodity || undefined,
+      // Truck route picked (or nothing typed): the server works the miles out after saving.
+      ...(useRoute ? {} : { miles: typedMiles, milesSource: milesFrom }),
       weightLbs: num(f.weightLbs), notes: f.notes || undefined,
       coDriverId: f.driverId && coDriverId && coDriverId !== f.driverId ? coDriverId : undefined,
       stops: stops.length ? stops.map((x) => ({ ...x, city: x.city.trim() })) : undefined,
@@ -255,6 +278,13 @@ export default function NewLoad() {
         <Field style={{ flex: 1 }} label="Agreed rate" prefix="$" value={f.rate} onChangeText={set('rate')} keyboardType="decimal-pad" placeholder="3,500" flagged={flags.has('rate')} hint={tried && errors.rate ? 'Required' : 'Carries to the invoice'} />
         <Field style={{ flex: 1 }} label="Driver pay" prefix="$" value={f.driverPay} onChangeText={set('driverPay')} keyboardType="decimal-pad" placeholder="Optional" hint="Hidden from customer" />
       </HStack>
+      <Field label="Miles" value={f.miles} onChangeText={set('miles')} keyboardType="number-pad" flagged={flags.has('miles')}
+        placeholder={milesOn ? 'Blank = truck route miles' : 'Optional'} hint={typedMiles && milesFrom === 'rate_con' ? 'From the rate con' : undefined} />
+      {milesOn ? (
+        <BookMilesPanel quote={quote} busy={quoting} error={quoteError} agreed={typedMiles} agreedLabel={milesFrom === 'rate_con' ? 'Rate con' : 'Typed'} choice={milesChoice} onChoice={setMilesChoice} />
+      ) : typedMiles && num(f.rate) ? (
+        <Muted>{perMile(rpm({ rate: num(f.rate)!, miles: typedMiles }).loaded)} loaded</Muted>
+      ) : null}
 
       <SectionTitle title="Driver" />
       <Chips
@@ -275,10 +305,7 @@ export default function NewLoad() {
       ) : null}
 
       <SectionTitle title="Freight (optional)" />
-      <HStack gap={10}>
-        <Field style={{ flex: 1 }} label="Miles" value={f.miles} onChangeText={set('miles')} keyboardType="number-pad" />
-        <Field style={{ flex: 1 }} label="Weight" suffix="lbs" value={f.weightLbs} onChangeText={set('weightLbs')} keyboardType="number-pad" />
-      </HStack>
+      <Field label="Weight" suffix="lbs" value={f.weightLbs} onChangeText={set('weightLbs')} keyboardType="number-pad" />
       <Field label="Commodity" value={f.commodity} onChangeText={set('commodity')} />
       <Field label="Notes for the driver" value={f.notes} onChangeText={set('notes')} multiline />
 

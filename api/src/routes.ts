@@ -19,6 +19,8 @@ import * as plans from './plans';
 import * as stripe from './stripe';
 import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
+import { ROUTE_KEYS, afterLoadSaved, mileageErrorStatus, mileageSettings, mileageStatus, milesOnCreate, milesOnPatch, registerMileage, truckForLoad } from './mileage-routes';
+import { assignByText } from './trucks';
 
 export const api = new Hono<Env>();
 
@@ -37,6 +39,8 @@ api.onError((err, c) => {
   if (err instanceof qboSync.QboHttpError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
+  const ms = mileageErrorStatus(err);
+  if (ms) return c.json(bad((err as Error).message), ms);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -135,7 +139,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus() }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -463,6 +467,9 @@ app.post('/loads', officeOnly, async (c) => {
     return true;
   });
   if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
+  // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
+  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId) })} where id = ${loadId}`;
+  await afterLoadSaved(s.companyId, loadId);
   const load = await loadFor(s.companyId, loadId);
   await notifyAssigned(s.companyId, b.driverId, load);
   return c.json(load, 201);
@@ -499,9 +506,14 @@ app.patch('/loads/:id', async (c) => {
       if (k in patch && patch[k] !== null && !isDate(patch[k])) return c.json(bad(`${k} is not a date.`), 422);
     const pu = (patch.pickupAt as string) ?? load.pickupAt, de = (patch.deliveryAt as string) ?? load.deliveryAt;
     if (Date.parse(de) < Date.parse(pu)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
+    // Plan 11: miles source and the truck (a new driver brings their truck unless one is picked).
+    delete patch.miles;
+    Object.assign(patch, await milesOnPatch(load, b));
+    if ('truckId' in b || ('driverId' in patch && patch.driverId !== load.driverId)) patch.truckId = await truckForLoad(s.companyId, 'truckId' in b ? b : {}, patch.driverId as string);
   }
   if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
   if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${load.id}`;
+  if (s.role === 'office' && ROUTE_KEYS.some((k) => k in b)) await afterLoadSaved(s.companyId, load.id);
   if (s.role === 'office' && patch.driverId && patch.driverId !== load.driverId) await notifyAssigned(s.companyId, patch.driverId as string, load);
   return c.json(await loadFor(s.companyId, load.id));
 });
@@ -1069,6 +1081,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
+  Object.assign(next, mileageSettings(b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1093,6 +1106,7 @@ app.post('/drivers', officeOnly, async (c) => {
   await plans.checkLimit(s.companyId, 'drivers', (b as any).confirmExtraSeat === true);
   const uid = id('u');
   await sql`insert into users (id, "companyId", role, name, phone, "passwordHash", truck) values (${uid}, ${s.companyId}, 'driver', ${b.name.trim()}, ${phone}, ${await hashSecret(b.pin)}, ${b.truck ?? ''})`;
+  if (b.truck?.trim()) await assignByText(s.companyId, uid, b.truck);
   resyncSeats(s.companyId);
   return c.json({ id: uid, name: b.name.trim(), phone, truck: b.truck ?? '' }, 201);
 });
@@ -1115,6 +1129,8 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
   }
   const [d] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`;
   if (!d) return c.json(bad('Not found'), 404);
+  // The driver form's truck text stays the simple way to set a driver's truck.
+  if (b.truck !== undefined) await assignByText(s.companyId, d.id, b.truck);
   if (b.active !== undefined) resyncSeats(s.companyId);
   return c.json(row(d));
 });
@@ -1200,7 +1216,7 @@ app.get('/reports/settlements', officeOnly, async (c) => {
   const s = c.get('session');
   const to = isDate(c.req.query('to')) ? c.req.query('to')! : new Date().toISOString();
   const from = isDate(c.req.query('from')) ? c.req.query('from')! : new Date(Date.parse(to) - 7 * 864e5).toISOString();
-  const loads = rows<any>(await sql`select l.id, l."loadNumber", l."driverId", l."coDriverId", l."driverPay", l."deliveredAt", l."pickupCity", l."deliveryCity", u.name as "driverName"
+  const loads = rows<any>(await sql`select l.id, l."loadNumber", l."driverId", l."coDriverId", l."driverPay", l."deliveredAt", l."pickupCity", l."deliveryCity", l.miles, l."deadheadMiles", u.name as "driverName"
     from loads l join users u on u.id = l."driverId"
     where l."companyId" = ${s.companyId} and l."deliveredAt" >= ${from} and l."deliveredAt" < ${to} order by l."deliveredAt"`);
   const ids = loads.map((l) => l.id);
@@ -1208,9 +1224,11 @@ app.get('/reports/settlements', officeOnly, async (c) => {
   const by = new Map<string, any>();
   for (const l of loads) {
     const extras = Math.round(accs.filter((a) => a.loadId === l.id).reduce((t, a) => t + a.quantity * a.driverRate, 0) * 100) / 100;
-    const d = by.get(l.driverId) ?? { driverId: l.driverId, name: l.driverName, loads: 0, linePay: 0, extrasPay: 0, total: 0, items: [] as any[] };
+    const d = by.get(l.driverId) ?? { driverId: l.driverId, name: l.driverName, loads: 0, linePay: 0, extrasPay: 0, total: 0, loadedMiles: 0, emptyMiles: 0, items: [] as any[] };
     d.loads++; d.linePay += l.driverPay ?? 0; d.extrasPay += extras; d.total = Math.round((d.linePay + d.extrasPay) * 100) / 100;
-    d.items.push({ loadId: l.id, loadNumber: l.loadNumber, deliveredAt: l.deliveredAt, route: `${l.pickupCity} → ${l.deliveryCity}`, pay: l.driverPay ?? 0, extras });
+    // Plan 11: miles per driver, so per-mile pay can be checked.
+    d.loadedMiles += l.miles ?? 0; d.emptyMiles += l.deadheadMiles ?? 0;
+    d.items.push({ loadId: l.id, loadNumber: l.loadNumber, deliveredAt: l.deliveredAt, route: `${l.pickupCity} → ${l.deliveryCity}`, pay: l.driverPay ?? 0, extras, miles: l.miles ?? null, emptyMiles: l.deadheadMiles ?? null });
     by.set(l.driverId, d);
   }
   return c.json({ from, to, drivers: [...by.values()] });
@@ -1272,5 +1290,6 @@ async function sendEod(companyId: string) {
 }
 
 emailIn.officeRoutes(app, demoRateCon);
+registerMileage(app);
 
 api.route('/', app);

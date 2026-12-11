@@ -6,6 +6,7 @@ import { LoadCard, StatusPill, WeekStrip } from '../../components/domain';
 import { Table } from '../../components/Table';
 import { AdminPage, Body, Button, Empty, H1, HStack, Icon, Muted, Pill, Screen, Segmented, SectionTitle, useWide } from '../../components/ui';
 import { addDays, fmtDay, fmtDayTime, formatMoney, formatMoneyShort, sameDay, shortCity, startOfWeek } from '../../lib/format';
+import { milesSummary, perMile } from '../../lib/miles';
 import type { Load } from '../../types';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
@@ -34,6 +35,8 @@ export default function Schedule() {
     [data.loads, anchor],
   );
   const booked = inWeek.reduce((s, l) => s + l.rate, 0);
+  // The week's miles and rate per mile (pickups this week; TONU left out).
+  const week = milesSummary(inWeek.filter((l) => new Date(l.pickupAt) >= monday && new Date(l.pickupAt) < addDays(sunday, 1)), data.accessorials);
   const onDay = inWeek.filter((l) => sameDay(l.pickupAt, selected) || sameDay(l.deliveryAt, selected));
 
   const shift = (n: number) => {
@@ -111,6 +114,19 @@ export default function Schedule() {
         </View>
         <Pressable accessibilityRole="button" onPress={() => shift(1)} hitSlop={10}><Icon name="chevron-forward" color={colors.ink2} /></Pressable>
       </HStack>
+
+      {week.loadedMiles ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/miles', params: { from: monday.toISOString() } })} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          {[
+            formatMoneyShort(week.revenue),
+            `${week.loadedMiles.toLocaleString()} loaded mi`,
+            `${week.emptyMiles.toLocaleString()} empty`,
+            week.emptyPct !== null ? `${week.emptyPct}% empty` : null,
+            `${perMile(week.rpm)}`,
+          ].filter(Boolean).map((t) => <Pill key={t as string} label={t as string} />)}
+          <Muted style={{ color: colors.accent, fontWeight: '700' }}>By truck and driver</Muted>
+        </Pressable>
+      ) : null}
 
       <Segmented<View_>
         value={mode}

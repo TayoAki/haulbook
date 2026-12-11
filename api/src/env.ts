@@ -89,6 +89,20 @@ export const env = {
   billingEnforce: e('BILLING_ENFORCE') === 'true',
   /** Lets HaulBook's own team change pricing and company plans through /v1/admin. Unset = admin API off. */
   platformAdminToken: e('PLATFORM_ADMIN_TOKEN'),
+
+  // Truck miles and rate per mile (plan 11). HERE Routing v8 (truck mode) + HERE Geocoding.
+  mileage: {
+    /** here | fake | off. Unset: here when HERE_API_KEY is set, otherwise off (typed miles only). fake = built-in table, for demos. */
+    provider: e('MILEAGE_PROVIDER', e('HERE_API_KEY') ? 'here' : 'off') as 'here' | 'fake' | 'off',
+    hereKey: e('HERE_API_KEY'),
+    /** Tests point these at a fake HERE. */
+    hereGeocodeUrl: e('HERE_GEOCODE_URL', 'https://geocode.search.hereapi.com/v1').replace(/\/$/, ''),
+    hereRouterUrl: e('HERE_ROUTER_URL', 'https://router.hereapi.com/v8').replace(/\/$/, ''),
+    /** Saving a load waits this long for miles, then saves without them. */
+    timeoutMs: Number(e('MILEAGE_TIMEOUT_MS', '4000')),
+    /** How long geocodes and routes are kept. Set to what HERE's terms allow. */
+    cacheDays: Number(e('MILEAGE_CACHE_DAYS', '30')),
+  },
 };
 
 export const has = {
@@ -100,4 +114,5 @@ export const has = {
   inbound: () => !!(env.inboundDomain && env.resendWebhookSecret && env.resendKey),
   qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl && env.qbo.tokenKey.length >= 32),
   stripe: () => !!env.stripe.secretKey,
+  mileage: () => env.mileage.provider === 'fake' || (env.mileage.provider === 'here' && !!env.mileage.hereKey),
 };

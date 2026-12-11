@@ -2,6 +2,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
+import { LoadMilesCard } from '../../components/miles';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -14,7 +15,7 @@ const stepIndex = { booked: 0, in_transit: 1, delivered: 2, invoiced: 3, paid: 3
 
 export default function LoadDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data, load: getLoad, readinessOf, updateLoad, addDocument , session } = useStore();
+  const { data, load: getLoad, readinessOf, updateLoad, addDocument , session, refresh } = useStore();
   const [uploading, setUploading] = useState(false);
   const load = getLoad(id);
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
@@ -69,11 +70,13 @@ export default function LoadDetail() {
       <Card style={{ paddingVertical: 0 }}>
         <Row label="Broker" value={broker?.name} />
         <Row label="Pickup number" value={load.pickupNumber || 'Missing'} />
-        {load.miles ? <Row label="Miles" value={`${load.miles} · ${formatMoney(load.rate / load.miles)}/mi`} /> : null}
         {load.commodity ? <Row label="Freight" value={`${load.commodity}${load.weightLbs ? ` · ${load.weightLbs.toLocaleString()} lbs` : ''}`} /> : null}
         {load.pickedUpAt ? <Row label="Picked up" value={fmtDayTime(load.pickedUpAt)} /> : null}
         {load.deliveredAt ? <Row label="Delivered" value={fmtDayTime(load.deliveredAt)} last /> : null}
       </Card>
+
+      <SectionTitle title="Miles" />
+      <LoadMilesCard load={load} extras={extras} autoMiles={!!data.settings?.autoMiles} onChanged={refresh} />
 
       <SectionTitle title="Driver" />
       {driver ? (

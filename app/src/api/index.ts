@@ -16,6 +16,8 @@ import type {
   Invoice,
   Load,
   LoadDocument,
+  MileageQuote,
+  MilesReport,
   OfficeUser,
   PaperworkRequest,
   PlanInfo,
@@ -26,7 +28,10 @@ import type {
   Settings,
   SubmitMethod,
   QuickBooksMapping,
+  Truck,
 } from '../types';
+import { milesReportLocal } from '../lib/miles';
+import { rpm } from '../lib/rpm';
 
 export interface Snapshot {
   loads: Load[];
@@ -43,6 +48,21 @@ export interface Snapshot {
   rateConDrafts?: RateConDraft[];
   /** Office only: Gmail forwarding confirmations to open. */
   emailVerifications?: EmailVerification[];
+  /** Office only: trucks as records. */
+  trucks?: Truck[];
+}
+
+/** Book a load asks for miles before saving. */
+export interface MilesQuoteInput {
+  pickupCity: string;
+  deliveryCity: string;
+  stops?: { city: string }[];
+  pickupAt?: string;
+  driverId?: string;
+  truckId?: string;
+  rate?: number;
+  miles?: number;
+  milesSource?: 'rate_con' | 'typed';
 }
 
 export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
@@ -141,6 +161,14 @@ export interface HaulbookApi {
   rotateInboundAddress(): Promise<void>;
   dismissEmailVerification(id: string): Promise<void>;
   emailStatus(): Promise<EmailStatus>;
+  /** Truck miles, empty miles and RPM for a load that isn't saved yet. Cached on the server: safe to call as the rate is typed. */
+  quoteMiles(input: MilesQuoteInput): Promise<MileageQuote>;
+  /** "Retry miles" on a saved load. */
+  retryMiles(loadId: string): Promise<Load>;
+  /** Revenue, loaded and empty miles and RPM, grouped by truck, driver or broker (pickups in the range). */
+  milesReport(from: string, to: string, group: 'truck' | 'driver' | 'broker'): Promise<MilesReport>;
+  /** One row per load and a totals row, for the accountant. */
+  milesCsv(from: string, to: string, group: 'truck' | 'driver' | 'broker'): Promise<{ url: string }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +531,8 @@ export const mockApi: HaulbookApi = {
         extras: db.accessorials.filter((a) => a.loadId === l.id && a.status === 'approved' && a.payDriver).reduce((t, a) => t + a.quantity * a.driverRate, 0),
       }));
       const linePay = items.reduce((t, i) => t + i.pay, 0), extrasPay = items.reduce((t, i) => t + i.extras, 0);
-      drivers.push({ driverId: d.id, name: d.name, loads: loads.length, linePay, extrasPay, total: linePay + extrasPay, items });
+      const loadedMiles = loads.reduce((t, l) => t + (l.miles ?? 0), 0), emptyMiles = loads.reduce((t, l) => t + (l.deadheadMiles ?? 0), 0);
+      drivers.push({ driverId: d.id, name: d.name, loads: loads.length, linePay, extrasPay, total: linePay + extrasPay, loadedMiles, emptyMiles, items: items.map((i, n) => ({ ...i, miles: loads[n].miles ?? null, emptyMiles: loads[n].deadheadMiles ?? null })) });
     }
     return { from, to, drivers };
   },
@@ -534,6 +563,24 @@ export const mockApi: HaulbookApi = {
     db.emailVerifications = (db.emailVerifications ?? []).filter((v) => v.id !== id);
   },
   emailStatus: () => liveOnly(),
+  // Offline demo: no map service. Miles are what was typed or read off the rate con.
+  async quoteMiles(input) {
+    const miles = input.miles && input.miles > 0 ? Math.round(input.miles) : null;
+    return {
+      configured: false, autoMiles: false, routedMiles: null, deadheadMiles: null, deadheadFrom: null, deadheadNote: null,
+      miles, milesSource: miles ? (input.milesSource ?? 'typed') : null, rpm: rpm({ rate: input.rate ?? 0, miles }), warnings: [], retry: false,
+    };
+  },
+  async retryMiles() {
+    throw new Error('Truck miles need the live server. Type the miles in the offline demo.');
+  },
+  async milesReport(from, to, group) {
+    await wait();
+    return milesReportLocal(db.loads, db.accessorials, { drivers: db.drivers, brokers: db.brokers, trucks: db.trucks ?? [] }, from, to, group);
+  },
+  async milesCsv() {
+    throw new Error('The CSV download needs the live server.');
+  },
 };
 
 export function resetOfflineDemo() {

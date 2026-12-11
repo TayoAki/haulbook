@@ -324,6 +324,96 @@ export async function migrate() {
   alter table invoices add column if not exists "qboErrorCode" text;
   alter table invoices add column if not exists "qboDocNumber" text;
   `);
+  await migrateTrucksAndMileage();
+}
+
+/**
+ * Plan 11 (truck mileage) and the shared trucks table (used by plans 12 IFTA and 13 ELD).
+ * Trucks are records; drivers are assigned to a truck by date; loads carry the truck they ran on.
+ */
+async function migrateTrucksAndMileage() {
+  await sql.unsafe(`
+  create table if not exists trucks (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    unit text not null,
+    vin text,
+    plate text,
+    "plateState" text,
+    "fuelType" text not null default 'diesel',
+    "iftaQualified" boolean not null default true,
+    "eldProvider" text,
+    "eldVehicleId" text,
+    -- Routing profile. Null = the company default (settings.truckProfile).
+    "heightCm" integer,
+    "grossWeightKg" integer,
+    "axleCount" integer,
+    hazmat text,
+    active boolean not null default true,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists trucks_unit on trucks ("companyId", lower(unit)) where active;
+  create unique index if not exists trucks_vin on trucks ("companyId", upper(vin)) where vin is not null and active;
+  create unique index if not exists trucks_eld on trucks ("companyId", "eldProvider", "eldVehicleId") where "eldVehicleId" is not null;
+  create table if not exists truck_assignments (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "truckId" text not null references trucks(id) on delete cascade,
+    "driverId" text not null references users(id) on delete cascade,
+    "startsAt" timestamptz not null default now(),
+    "endsAt" timestamptz
+  );
+  create unique index if not exists truck_assignments_open on truck_assignments ("driverId") where "endsAt" is null;
+  create index if not exists truck_assignments_truck on truck_assignments ("truckId", "startsAt");
+  -- Drivers' free-text truck ("Truck 12 · Freightliner") becomes a truck record ("Truck 12"), without loss: the text stays on the driver.
+  insert into trucks (id, "companyId", unit)
+    select 'tk_' || substr(md5(u."companyId" || lower(trim(split_part(u.truck, '·', 1)))), 1, 16), u."companyId", min(trim(split_part(u.truck, '·', 1)))
+    from users u
+    where u.role = 'driver' and trim(split_part(u.truck, '·', 1)) <> ''
+      and not exists (select 1 from trucks t where t."companyId" = u."companyId" and lower(t.unit) = lower(trim(split_part(u.truck, '·', 1))))
+    group by u."companyId", lower(trim(split_part(u.truck, '·', 1)))
+    on conflict do nothing;
+  insert into truck_assignments (id, "companyId", "truckId", "driverId", "startsAt")
+    select 'ta_' || substr(md5(u.id || t.id), 1, 16), u."companyId", t.id, u.id, u."createdAt"
+    from users u join trucks t on t."companyId" = u."companyId" and t.active and lower(t.unit) = lower(trim(split_part(u.truck, '·', 1)))
+    where u.role = 'driver' and not exists (select 1 from truck_assignments a where a."driverId" = u.id and a."endsAt" is null)
+    on conflict do nothing;
+  -- Loads get the truck they ran on (backfilled once, from the driver's truck, when the column is added).
+  do $$ begin
+    if not exists (select 1 from information_schema.columns where table_name = 'loads' and column_name = 'truckId') then
+      alter table loads add column "truckId" text references trucks(id) on delete set null;
+      update loads l set "truckId" = a."truckId" from truck_assignments a where a."driverId" = l."driverId" and a."endsAt" is null;
+    end if;
+  end $$;
+  create index if not exists loads_truck on loads ("truckId", "deliveryAt");
+  -- Mileage: miles stays the number RPM uses; the rest says where it came from.
+  alter table loads add column if not exists "milesSource" text;
+  alter table loads add column if not exists "rateConMiles" integer;
+  alter table loads add column if not exists "routedMiles" integer;
+  alter table loads add column if not exists "deadheadMiles" integer;
+  alter table loads add column if not exists "deadheadFrom" text;
+  alter table loads add column if not exists "routedAt" timestamptz;
+  alter table loads add column if not exists "routeVersion" text;
+  alter table loads add column if not exists "routeHash" text;
+  alter table loads add column if not exists "milesNote" text;
+  alter table loads add column if not exists "milesLocked" boolean not null default false;
+  -- Geocodes and routes are cached (time-limited, see MILEAGE_CACHE_DAYS) so repeat saves don't call the provider.
+  create table if not exists places (
+    key text primary key,
+    lat double precision not null,
+    lng double precision not null,
+    label text,
+    provider text not null,
+    "fetchedAt" timestamptz not null default now()
+  );
+  create table if not exists route_cache (
+    hash text primary key,
+    meters integer not null,
+    provider text not null,
+    version text,
+    "fetchedAt" timestamptz not null default now()
+  );
+  `);
 }
 
 const NUMERIC = new Set(['rate', 'driverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
