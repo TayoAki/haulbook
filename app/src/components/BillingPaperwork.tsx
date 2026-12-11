@@ -28,7 +28,8 @@ export function BillingPaperwork({ load, title = true }: { load: Load; title?: b
 
   const start = (key: string) => {
     setOpen(key);
-    setNote('');
+    // A POD missing a page: "Please send POD page 2 with the receiver's signature".
+    setNote(key === 'ask' ? p.askNote : '');
     setErr(null);
     setDone(null);
     if (key === 'ask') setTypes(p.askTypes);

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable } from 'react-native';
 import { Banner, Body, Button, Card, Checkbox, Field, H2, Muted, Screen } from '../../components/ui';
 import { DOC_LABELS, readiness } from '../../lib/billing';
+import { askForPages } from '../../lib/detention';
 import { useStore } from '../../store/AppStore';
 import type { DocType } from '../../types';
 
@@ -16,7 +17,9 @@ export default function RequestPaperwork() {
   const driver = data.drivers.find((d) => d.id === load?.driverId);
   const missing = load ? readiness(load, data.documents, data.accessorials).missingDocs : [];
   const [types, setTypes] = useState<DocType[]>(missing.length ? missing : ['pod']);
-  const [note, setNote] = useState('');
+  // A POD missing a page: the note says which one ("Please send POD page 2 with the receiver's signature").
+  const pageAsk = load ? askForPages(data.documents, load.id) : '';
+  const [note, setNote] = useState(pageAsk);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   if (!load) return null;
@@ -44,7 +47,7 @@ export default function RequestPaperwork() {
           <Pressable key={t} onPress={() => toggle(t)} accessibilityRole="checkbox" accessibilityState={{ checked: types.includes(t) }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 32 }}>
             <Checkbox checked={types.includes(t)} onPress={() => toggle(t)} label={DOC_LABELS[t]} />
             <Body style={{ flex: 1, fontWeight: missing.includes(t) ? '700' : '400' }}>{DOC_LABELS[t]}</Body>
-            {missing.includes(t) ? <Muted>Missing</Muted> : null}
+            {missing.includes(t) ? <Muted>Missing</Muted> : t === 'pod' && pageAsk ? <Muted>Page missing</Muted> : null}
           </Pressable>
         ))}
       </Card>

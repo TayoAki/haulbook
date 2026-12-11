@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { BOARD_NAMES, isBoard, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad, type RateConExtraction } from '../../api';
 import { creditNudgeText, fmcsaLabel } from '../../lib/brokers';
+import { DetentionTermsLine } from '../../components/detention';
 import { DateStepper } from '../../components/DateStepper';
 import { OpenBoards, PostingBanner, SavedPostings } from '../../components/SavedPostings';
 import { BookMilesPanel, useMilesQuote } from '../../components/miles';
@@ -340,6 +341,7 @@ export default function NewLoad() {
       {brokerLines()}
       {flags.has('brokerId') ? <Muted style={{ color: colors.amber }}>The rate con names a different broker than the posting. Check it.</Muted> : null}
       <BrokerFacts broker={data.brokers.find((b) => b.id === f.brokerId)} dtp={dtp[f.brokerId]} showAuthority={!data.settings?.integrations?.fmcsa} />
+      <DetentionTermsLine broker={data.brokers.find((b) => b.id === f.brokerId)} />
 
       <SectionTitle title="Pickup" />
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />

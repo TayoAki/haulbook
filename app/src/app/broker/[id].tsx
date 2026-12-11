@@ -2,6 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { getApi, type BrokerDetail } from '../../api';
+import { BrokerDetentionTerms } from '../../components/detention';
 import { Banner, Body, Button, Card, Chips, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, useWide } from '../../components/ui';
 import { CREDIT_LABELS, HIGHWAY_URL, checkedOn, creditTone, fmcsaLabel, fmcsaTone, showCredit } from '../../lib/brokers';
 import { useStore } from '../../store/AppStore';
@@ -119,6 +120,8 @@ export default function BrokerScreen() {
           </Card>
         </>
       ) : null}
+
+      <BrokerDetentionTerms key={b.id} broker={b} />
 
       <SectionTitle title="History" />
       <Card style={{ paddingVertical: 0 }}>

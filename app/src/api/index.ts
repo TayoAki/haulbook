@@ -84,6 +84,9 @@ import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove,
   FuelStatementPreview,
   LoadFuel,
   MyCardFuel,
+  DetentionNotice,
+  DetentionTerms,
+  LoadDetention,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
 import { rpm } from '../lib/rpm';
@@ -242,6 +245,14 @@ export interface HaulbookApi {
   checkBrokerFmcsa(id: string): Promise<{ check: FmcsaCheck | null; broker: Broker }>;
   /** Record the factor's credit answer. */
   recordBrokerCredit(id: string, input: { status: CreditStatus; source?: string; note?: string }): Promise<Broker>;
+  /** The broker's detention terms (null clears them) and "every POD page required". */
+  saveBrokerDetentionTerms(id: string, patch: { terms?: DetentionTerms | null; podAllPages?: boolean }): Promise<Broker>;
+  /** The detention rule in force on a load and its notices to the broker (with the pre-written email). */
+  loadDetention(loadId: string): Promise<LoadDetention>;
+  /** Today: "Notify broker" alerts not sent yet. */
+  detentionNotices(): Promise<DetentionNotice[]>;
+  /** Send the reviewed notice email. Never sent without this. */
+  sendDetentionNotice(id: string, email: { to: string[]; subject: string; body: string }): Promise<DetentionNotice>;
   /** Older loads than the snapshot carries (it has the latest 500). */
   loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
   officeUsers(): Promise<OfficeUser[]>;
@@ -741,6 +752,28 @@ export const mockApi: HaulbookApi = {
   async checkBrokerFmcsa() {
     throw new Error('FMCSA checks need the live server. This is the offline demo.');
   },
+
+  async saveBrokerDetentionTerms(id, patch) {
+    await wait();
+    const b = must(db.brokers.find((x) => x.id === id), 'Broker');
+    if ('terms' in patch) b.detentionTerms = patch.terms ?? null;
+    if (patch.podAllPages !== undefined) b.podAllPages = patch.podAllPages;
+    return clone(b);
+  },
+
+  // Offline demo: the terms are shown, but there are no arrivals to notify about and no email.
+  async loadDetention(loadId) {
+    const l = must(db.loads.find((x) => x.id === loadId), 'Load');
+    const b = db.brokers.find((x) => x.id === l.brokerId);
+    const d = db.settings.rules.detention;
+    const t = b?.detentionTerms ?? null;
+    return {
+      rule: { source: t ? 'broker' : 'company', freeHours: t?.freeHours ?? d.freeHours ?? 2, rate: t?.rate ?? d.customerRate, driverRate: d.driverRate, incrementMinutes: t?.incrementMinutes ?? 15, maxAmount: t?.maxAmount ?? null, brokerName: b?.name ?? null },
+      terms: t, termsLine: null, email: false, notices: [],
+    };
+  },
+  detentionNotices: async () => [],
+  sendDetentionNotice: () => liveOnly(),
 
   async recordBrokerCredit(id, input) {
     await wait();

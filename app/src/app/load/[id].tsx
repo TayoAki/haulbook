@@ -9,6 +9,7 @@ import { WhereCard } from '../../components/tracking';
 import { LoadFuelCard } from '../../components/fuelCards';
 import { LoadEditorsCard } from '../../components/editors';
 import { ScaleWeight } from '../../components/tickets';
+import { DetentionTermsLine, LoadDetentionCard } from '../../components/detention';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -20,7 +21,7 @@ const STEPS = ['Booked', 'Picked up', 'Delivered', 'Invoiced'];
 const stepIndex = { booked: 0, in_transit: 1, delivered: 2, invoiced: 3, paid: 3 } as const;
 
 export default function LoadDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, notify } = useLocalSearchParams<{ id: string; notify?: string }>();
   const { data, load: getLoad, readinessOf, updateLoad, addDocument , session, refresh } = useStore();
   const [uploading, setUploading] = useState(false);
   const load = getLoad(id);
@@ -87,6 +88,8 @@ export default function LoadDetail() {
         {load.pickedUpAt ? <Row label="Picked up" value={fmtDayTime(load.pickedUpAt)} /> : null}
         {load.deliveredAt ? <Row label="Delivered" value={fmtDayTime(load.deliveredAt)} last /> : null}
       </Card>
+      <DetentionTermsLine broker={broker} />
+      <LoadDetentionCard loadId={load.id} openNotice={notify} />
 
       {eldOn ? <SectionTitle title="Truck location" /> : null}
       <LoadEldCard loadId={load.id} enabled={eldOn} />

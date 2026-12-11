@@ -11,6 +11,7 @@ import { useStore } from '../../store/AppStore';
 import { TrucksOnRoad, useEldPositions } from '../../components/eld';
 import { colors } from '../../theme';
 import { IftaReminderBanner } from '../../components/ifta';
+import { TodayDetentionAndPages } from '../../components/detention';
 
 export default function Today() {
   const { data, readinessOf, session } = useStore();
@@ -116,6 +117,7 @@ export default function Today() {
         ) : null}
         <View style={{ flexDirection: 'row', gap: 20, alignItems: 'flex-start' }}>
           <View style={{ flex: 1.2, gap: 10 }}>
+            <TodayDetentionAndPages />
             <EmailDrafts max={3} />
             <SectionTitle title="Latest scans to review" action="Open inbox" onAction={() => router.push('/inbox')} />
             <Card style={{ paddingVertical: 4 }}>
@@ -129,7 +131,7 @@ export default function Today() {
                       <Body style={{ fontWeight: '700' }}>{DOC_LABELS[d.type]}</Body>
                       <Muted>{l ? `#${l.loadNumber}` : 'No load'} · {drv?.name ?? '—'}</Muted>
                     </View>
-                    {!d.loadId ? <Pill label="Pick a load" tone="amber" /> : d.check && !d.check.signed ? <Pill label="Not signed" tone="red" /> : <Pill label={REVIEW.new.label} tone="amber" />}
+                    {!d.loadId ? <Pill label="Pick a load" tone="amber" /> : d.pageCheck?.missing?.length ? <Pill label="Page missing" tone="red" /> : d.check && !d.check.signed ? <Pill label="Not signed" tone="red" /> : <Pill label={REVIEW.new.label} tone="amber" />}
                   </Pressable>
                 );
               }) : <Empty icon="file-tray-outline" title="No scans waiting" />}
@@ -189,6 +191,7 @@ export default function Today() {
         </Card>
       ) : null}
 
+      <TodayDetentionAndPages />
       <EmailDrafts max={3} />
 
       <SectionTitle title="Extra charges to review" />

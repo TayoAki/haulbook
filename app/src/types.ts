@@ -44,6 +44,8 @@ export interface LoadDocument {
   uploadedAt: string; // ISO
   /** Result of the backend legibility / signature check. Undefined until it runs. */
   check?: { legible: boolean; signed: boolean; note?: string; by?: string };
+  /** "POD page 2 of 2 is missing" (server pagecheck.ts). */
+  pageCheck?: PageCheck | null;
   /** Lumper receipts and scale tickets: what the AI read off the page. Undefined until it runs (or when AI is off). */
   reading?: TicketReading;
   /** E-signed on the driver's phone (plan 06). Summary only; the office loads the full record. */
@@ -174,6 +176,78 @@ export interface Broker {
   needsPaperPod?: boolean;
   /** Plan 08: email this broker a tracking link when the driver picks up. */
   autoTrackingLink?: boolean;
+  /** The broker's own detention rules. null = the company's rule (Settings > Extra charge rates). */
+  detentionTerms?: DetentionTerms | null;
+  /** The broker wants every page of the POD: a missing page blocks billing. */
+  podAllPages?: boolean;
+}
+
+export type DetentionDocReq = 'in_out_times' | 'signed_in_out' | 'gps_record' | 'notice_in_time';
+
+export interface DetentionTerms {
+  freeHours: number;
+  /** $ per hour after free time. */
+  rate: number;
+  /** Billed in steps of this many minutes. */
+  incrementMinutes: number;
+  /** Most they pay per stop. */
+  maxAmount: number | null;
+  /** Notice they want, minutes (null = none). */
+  noticeMinutes: number | null;
+  noticeFrom: 'arrival' | 'free_end';
+  noticeEmail: string;
+  noticeTo: string;
+  docs: DetentionDocReq[];
+  note: string;
+}
+
+/** One stop the truck reached, and the detention notice to the broker for it. */
+export interface DetentionNotice {
+  id: string;
+  loadId: string;
+  loadNumber?: string;
+  stopKey: string;
+  place: string;
+  arrivedAt: string;
+  arrivedFrom: 'gps' | 'eld' | 'driver';
+  departedAt?: string | null;
+  freeEndsAt: string;
+  dueAt: string | null;
+  alertedAt: string | null;
+  sentAt: string | null;
+  sentByName: string | null;
+  sentTo: string[] | null;
+  subject: string | null;
+  message: string | null;
+  /** The pre-written email (until it is sent). */
+  draft?: { to: string[]; subject: string; text: string };
+}
+
+export interface LoadDetention {
+  rule: { source: 'broker' | 'company'; freeHours: number; rate: number; driverRate: number; incrementMinutes: number; maxAmount: number | null; brokerName: string | null };
+  terms: DetentionTerms | null;
+  termsLine: string | null;
+  /** Email sending is set up on the server. */
+  email: boolean;
+  notices: DetentionNotice[];
+}
+
+/** Missing pages, from the page markers ("Page 1 of 2") and the AI check. */
+export interface PageCheck {
+  total: number;
+  received: number;
+  pageNumbers: (number | null)[];
+  have: number[];
+  missing: number[];
+  exact: boolean;
+  signaturePage: number | null;
+  signatureMissing: boolean;
+  required: boolean;
+  requiredBy: 'broker' | 'rate_con' | null;
+  note: string;
+  signatureNote: string;
+  ask: string;
+  by: string;
 }
 
 export type FmcsaStatus = 'authorised' | 'not_authorised' | 'out_of_service' | 'not_found' | 'error';
@@ -577,6 +651,8 @@ export interface AccessorialRule {
   customerRate: number;
   driverRate: number;
   freeHours?: number; // detention only
+  /** Detention only: the driver gets this % of what the broker pays per hour (follows each broker's rate). Unset = driverRate. */
+  driverSharePct?: number | null;
   billCustomer: boolean;
   payDriver: boolean;
 }

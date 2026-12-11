@@ -45,6 +45,13 @@ function RatesForm({ initial }: { initial: Record<AccessorialType, AccessorialRu
                 ) : null}
               </HStack>
             )}
+            {t === 'detention' ? (
+              <View style={{ gap: 4 }}>
+                <Field label="Driver share of broker detention (optional)" suffix="%" value={r.driverSharePct == null ? '' : String(r.driverSharePct)}
+                  onChangeText={(v) => set(t, { driverSharePct: v.trim() === '' ? null : Math.min(100, n(v)) })} keyboardType="decimal-pad" placeholder="Use the driver $ above" />
+                <Muted>Brokers with their own detention terms (Brokers › Detention terms) override the customer rate and free time. With a share set, the driver gets that % of what the broker pays.</Muted>
+              </View>
+            ) : null}
             <HStack style={{ justifyContent: 'space-between' }}>
               <Muted>Bill customer</Muted>
               <Toggle value={r.billCustomer} onChange={(v) => set(t, { billCustomer: v })} />

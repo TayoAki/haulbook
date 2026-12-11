@@ -4,6 +4,7 @@
 // document inbox's endpoints: PATCH /documents/:id {reviewStatus:'rescan'} and POST /loads/:id/paperwork-request.
 import type { DocType, Load, LoadDocument, PaperworkRequest, ReviewStatus } from '../types';
 import { DOC_LABELS, REQUIRED_DOCS } from './billing';
+import { askForPages, pageProblem } from './detention';
 
 /** The order billers read a packet in: rate con, POD, BOL, then receipts. */
 export const PAPER_ORDER: DocType[] = ['rate_con', 'pod', 'bol', 'lumper', 'scale', 'other'];
@@ -34,10 +35,15 @@ export interface Paperwork {
   askTypes: DocType[];
   /** "Ask the driver" needs a driver on the load. */
   canAsk: boolean;
+  /** Prefilled note when the POD is missing a page: "Please send POD page 2 with the receiver's signature". */
+  askNote: string;
 }
 
 function problemOf(d: LoadDocument): string | undefined {
   if (d.esign?.refused) return `${d.esign.signerRole === 'shipper' ? 'Shipper' : 'Receiver'} refused to sign`;
+  // "POD page 2 of 2 is missing. The signature is on page 2, which we don't have."
+  const pages = pageProblem(d);
+  if (pages) return pages;
   if (!d.check) return undefined;
   if (!d.check.legible) return d.check.note || 'Hard to read';
   if (!d.check.signed && (d.type === 'pod' || d.type === 'bol')) return d.check.note || 'Not signed';
@@ -61,7 +67,8 @@ export function paperworkFor(load: Load, docs: LoadDocument[], requests: Paperwo
   const have = new Set(mine.map((d) => d.type));
   const missing = REQUIRED_DOCS.filter((t) => !have.has(t));
   const request = requests.find((r) => r.loadId === load.id && r.types.length);
-  const ask = [...new Set([...(request?.types ?? []), ...missing])];
+  const askNote = askForPages(mine, load.id);
+  const ask = [...new Set([...(request?.types ?? []), ...missing, ...(askNote ? (['pod'] as DocType[]) : [])])];
   return {
     rows,
     missing,
@@ -69,6 +76,7 @@ export function paperworkFor(load: Load, docs: LoadDocument[], requests: Paperwo
     rescans: rows.filter((r) => r.status === 'rescan'),
     askTypes: ask.length ? ask : ['pod'],
     canAsk: !!load.driverId,
+    askNote,
   };
 }
 
