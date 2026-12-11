@@ -92,7 +92,7 @@ const fake = Bun.serve({
     return new Response('?', { status: 404 });
   },
 });
-afterAll(() => { fake.stop(); db.close(); });
+afterAll(async () => { fake.stop(); await db.close(); });
 
 /** A Resend webhook as Svix signs it. */
 function signed(event: unknown, opts: { secret?: string; id?: string; ts?: number } = {}) {

@@ -38,7 +38,7 @@ const scan = (type: string, ocrText = '') => {
 // ---- fake QuickBooks (shared fake Intuit: OAuth + Accounting API)
 const REALM = `realm-${rnd()}`;
 const qb = fake.realm(REALM);
-afterAll(() => { db.close(); });
+afterAll(async () => { await db.close(); });
 
 describe('one fleet: booked load to paid invoice', () => {
   let office = '', companyId = '', driver = { id: '', token: '' }, loadId = '', invId = '';

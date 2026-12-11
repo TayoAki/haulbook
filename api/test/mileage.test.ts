@@ -84,7 +84,7 @@ const fakeHere = Bun.serve({
     return new Response('?', { status: 404 });
   },
 });
-afterAll(() => { fakeHere.stop(true); db.close(); });
+afterAll(async () => { fakeHere.stop(true); await db.close(); });
 
 const health: any = await fetch(API + '/health').then((r) => r.json()).catch(() => ({}));
 const ready = health?.mileage?.provider === 'here' && health?.mileage?.configured;

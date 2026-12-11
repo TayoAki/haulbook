@@ -55,7 +55,7 @@ const server = Bun.serve({
   },
 });
 const callsFor = (mc: string) => fake.calls.get(mc)?.length ?? 0;
-afterAll(() => { server.stop(); db.close(); });
+afterAll(async () => { server.stop(); await db.close(); });
 
 let fmcsaOn = false;
 beforeAll(async () => {

@@ -72,7 +72,7 @@ const fake = Bun.serve({
     return new Response('not found', { status: 404 });
   },
 });
-afterAll(() => fake.stop(true));
+afterAll(async () => { fake.stop(true); await db.close(); });
 
 const sentTo = (token: string) => ex.requests.flatMap((r) => r.messages).filter((m) => m.to === token);
 async function waitFor<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, ms = 10000): Promise<T> {

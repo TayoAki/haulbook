@@ -1,11 +1,12 @@
 // Load boards (plan 14, tickets 01 and 02): board-neutral "Open board" links, the wider "Booked from",
 // and saved postings that pre-fill Book a load. No board is called: link-out only, so no fake board server.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
 const db = new SQL(Bun.env.DATABASE_URL ?? 'postgres://hb:hb@127.0.0.1:5432/haulbook_sim');
+afterAll(async () => { await db.close(); });
 const rnd = () => Math.random().toString(36).slice(2, 8);
 const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString();
 const phone = () => `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;

@@ -12,7 +12,7 @@ const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
 const CRON = Bun.env.CRON_SECRET ?? 'cron-local';
 const FAKE = `http://127.0.0.1:${Bun.env.FAKE_QBO_PORT ?? 4103}`;
 const db = new SQL(Bun.env.DATABASE_URL ?? 'postgres://hb:hb@127.0.0.1:5432/haulbook_f03');
-afterAll(() => db.close());
+afterAll(async () => { await db.close(); });
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(300).fill(1), 0xff, 0xd9]);
 const rnd = () => Math.random().toString(36).slice(2, 8);

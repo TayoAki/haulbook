@@ -56,6 +56,7 @@ beforeAll(() => {
     },
   });
 });
+// ../src/db's pool (opened by the in-process imports below) is shared by all test files: test/setup.ts closes it at the end.
 afterAll(() => fake?.stop());
 const sentTo = (addr: string) => rs.sent.filter((m) => m.to.includes(addr));
 

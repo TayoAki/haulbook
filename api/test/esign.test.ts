@@ -11,7 +11,7 @@ import { buildEsign, esignPart, receiptFromLoad, type Capture, type EsignPayload
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3206') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
 const db = new SQL({ url: Bun.env.DATABASE_URL ?? 'postgres://hb:hb@127.0.0.1:5432/haulbook_f06', max: 1 });
-afterAll(() => db.close());
+afterAll(async () => { await db.close(); });
 const rnd = () => Math.random().toString(36).slice(2, 8);
 const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString();
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();

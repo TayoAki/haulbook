@@ -94,7 +94,7 @@ function signed(event: unknown) {
   const t = Math.floor(Date.now() / 1000);
   return { raw, sig: `t=${t},v1=${createHmac('sha256', 'whsec_test').update(`${t}.${raw}`).digest('hex')}` };
 }
-afterAll(() => { fake?.stop(); db.close(); });
+afterAll(async () => { fake?.stop(); await db.close(); });
 
 async function newCompany() {
   const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Plans ${rnd()} (safe to delete)`, name: 'Owner', email: `plans-${rnd()}-${Date.now()}@example.com`, password: 'password123' });

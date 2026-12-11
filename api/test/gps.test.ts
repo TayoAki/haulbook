@@ -71,7 +71,7 @@ const fakeExpo = Bun.serve({
     return new Response('not found', { status: 404 });
   },
 });
-afterAll(() => { fakeHere.stop(true); fakeExpo.stop(true); db.close(); });
+afterAll(async () => { fakeHere.stop(true); fakeExpo.stop(true); await db.close(); });
 
 async function waitFor<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, ms = 8000): Promise<T> {
   const end = Date.now() + ms;
@@ -373,6 +373,74 @@ describe.skipIf(!ready)('GPS arrival and departure', () => {
     expect(pages[at]).toContain('Driver tap with GPS');
     expect(pages[at]).toContain('5 h 0 min');
     expect(pages[at]).toContain('3 hours'); // detention billed after 2 free hours
+  });
+
+  // ---- integration: GPS (plan 07) and ELD (plan 13) detention on the same stop make one extra charge
+  describe('with ELD detention drafting', () => {
+    const ATL = { lat: 33.749, lng: -84.388 }; // the ELD's stop point for "Atlanta, GA" (city centre, not the dock)
+    let truckId = '';
+    const eldDraft = async (loadId: string) => {
+      // The ELD sync's own step, run here in-process on positions stored as a sync would store them.
+      const { processLoad } = await import('../src/telematics');
+      const { row } = await import('../src/db');
+      const [l] = await db`select * from loads where id = ${loadId}`;
+      const [co] = await db`select settings from companies where id = ${companyId}`;
+      return processLoad(companyId, row(l), typeof co.settings === 'string' ? JSON.parse(co.settings) : co.settings);
+    };
+    const truckAtReceiver = async (loadId: string) => {
+      await db`update loads set "truckId" = ${truckId} where id = ${loadId}`;
+      await db`delete from truck_positions where "truckId" = ${truckId}`;
+      // On site 5 h ago to 1 h ago (every 20 min), then gone.
+      const pts = [...Array.from({ length: 13 }, (_, i) => ({ at: ago(5 * H - i * 20 * M), ...ATL })), { at: ago(50 * M), lat: 33.9, lng: -84.2 }];
+      for (const p of pts)
+        await db`insert into truck_positions ("companyId", "truckId", at, slot, lat, lng, source) values (${companyId}, ${truckId}, ${p.at}, ${Math.floor(Date.parse(p.at) / 300_000)}, ${p.lat}, ${p.lng}, 'samsara')`;
+    };
+    const gpsReport = async (loadId: string) => {
+      const r = await send(driver, loadId, [
+        { kind: 'tap_arrive', at: ago(5 * H), stopKey: 'delivery', source: 'tap', ...DOCK },
+        { kind: 'tap_depart', at: ago(1 * H), stopKey: 'delivery', source: 'tap', ...DOCK },
+      ]);
+      const f = new FormData();
+      f.set('data', JSON.stringify({ loadId, type: 'detention', visitId: r.json.detention[0].visitId }));
+      return call('POST', `/loads/${loadId}/accessorials`, driver, f);
+    };
+    const detentions = (loadId: string) => db`select id, source, "visitId", evidence, status from accessorials where "loadId" = ${loadId} and type = 'detention'`;
+
+    beforeAll(async () => {
+      for (const [key, lat, lng] of [['NASHVILLE, TN', 36.1627, -86.7816], ['ATLANTA, GA', ATL.lat, ATL.lng]] as const)
+        await db`insert into places (key, lat, lng, label, provider) values (${key}, ${lat}, ${lng}, ${key}, 'here') on conflict (key) do nothing`;
+      truckId = `tk_gps_${rnd()}`;
+      await db`insert into trucks (id, "companyId", unit) values (${truckId}, ${companyId}, ${`G${rnd()}`})`;
+    });
+
+    test('ELD drafts first: the GPS report attaches its evidence to that pending extra, no second one', async () => {
+      const l = (await book()).json;
+      await truckAtReceiver(l.id);
+      expect((await eldDraft(l.id)).drafted).toBe(1);
+      const [eld] = await detentions(l.id);
+      expect(eld).toMatchObject({ source: 'eld', status: 'pending' });
+      const a = await gpsReport(l.id);
+      expect(a.status).toBe(200);
+      expect(a.json).toMatchObject({ id: eld.id, source: 'eld', quantity: 2 });
+      expect(a.json.visitId).toBeTruthy();
+      expect(a.json.evidence).toMatchObject({ matchesGps: true, stop: { name: 'Great Plains Packaging' } });
+      expect(await detentions(l.id)).toHaveLength(1);
+      // The next ELD sync leaves it alone.
+      expect((await eldDraft(l.id)).drafted).toBe(0);
+      expect(await detentions(l.id)).toHaveLength(1);
+    });
+
+    test('GPS report first: the ELD skips that stop', async () => {
+      const l = (await book()).json;
+      const a = await gpsReport(l.id);
+      expect(a.status).toBe(201);
+      expect(a.json.stopCity).toBe('Atlanta, GA');
+      await truckAtReceiver(l.id);
+      expect((await eldDraft(l.id)).drafted).toBe(0);
+      const all = await detentions(l.id);
+      expect(all).toHaveLength(1);
+      expect(all[0].visitId).toBe(a.json.visitId);
+    });
   });
 
   // ---- 06 retention and the company switch

@@ -261,7 +261,7 @@ const fake = Bun.serve({
     return new Response('?', { status: 404 });
   },
 });
-afterAll(() => { fake.stop(true); db.close(); });
+afterAll(async () => { fake.stop(true); await db.close(); });
 const sam1Hits = () => f.hits.filter((h) => h.acct === 'sam1').length;
 
 const health: any = await fetch(API + '/health').then((r) => r.json()).catch(() => ({}));

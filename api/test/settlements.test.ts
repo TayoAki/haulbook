@@ -1,7 +1,7 @@
 // Driver settlements (plan 10): weekly statements per driver from delivered loads and approved extras, deductions,
 // escrow, approval, the driver's view, export and mark paid. Nothing here moves money.
 // Run against a live server like e2e.test.ts: API_URL (default http://127.0.0.1:3100), SETUP_KEY, DATABASE_URL.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { inflateSync } from 'node:zlib';
 
@@ -9,6 +9,7 @@ const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
 // Only used to set up time (paperwork that arrived weeks ago), never to check results.
 const db = new SQL(Bun.env.DATABASE_URL ?? 'postgres://hb:hb@127.0.0.1:5432/haulbook_sim');
+afterAll(async () => { await db.close(); });
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(200).fill(1), 0xff, 0xd9]);
 
 async function call(method: string, path: string, token = '', body?: unknown, headers: Record<string, string> = {}) {
