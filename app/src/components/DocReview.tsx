@@ -8,6 +8,7 @@ import { colors, radius } from '../theme';
 import type { DocType, LoadDocument } from '../types';
 import { StatusPill } from './domain';
 import { EsignBadge, EsignCard } from './EsignCard';
+import { TicketReadingCard } from './tickets';
 import { Banner, Body, Button, Card, Chips, Field, H2, HStack, Icon, Label, Muted, PaperThumb, Pill } from './ui';
 
 const TYPES: DocType[] = ['pod', 'bol', 'rate_con', 'lumper', 'scale', 'other'];
@@ -161,6 +162,9 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
           <Muted>No text came with this scan. On-device OCR runs in the installed app (a development build), not in Expo Go or the browser.</Muted>
         )}
       </Card>
+
+      {/* Lumper receipt / scale ticket: amounts and weights read off the page */}
+      <TicketReadingCard reading={doc.reading} />
 
       {/* AI check */}
       {doc.check ? (

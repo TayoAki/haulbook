@@ -44,6 +44,8 @@ export interface LoadDocument {
   uploadedAt: string; // ISO
   /** Result of the backend legibility / signature check. Undefined until it runs. */
   check?: { legible: boolean; signed: boolean; note?: string; by?: string };
+  /** Lumper receipts and scale tickets: what the AI read off the page. Undefined until it runs (or when AI is off). */
+  reading?: TicketReading;
   /** E-signed on the driver's phone (plan 06). Summary only; the office loads the full record. */
   esign?: ESignSummary;
   ocrText?: string;
@@ -108,6 +110,8 @@ export interface Accessorial {
   stopCity?: string; // extra stop
   note?: string;
   receipt?: DocPage[];
+  /** What the receipt photo says; mismatch = the driver's amount differs from it by $1 or more. */
+  reading?: TicketReading & { mismatch?: boolean };
   /** Plan 07: detention reported from a GPS visit, and the snapshot of that visit taken at report time. */
   visitId?: string;
   evidence?: DetentionEvidence;
@@ -923,7 +927,32 @@ export interface FuelPurchase extends FuelEntry {
 }
 
 /** Fields read from a receipt's text (to confirm, never trusted as is). */
-export interface ReceiptFields { gallons?: number; pricePerGallon?: number; totalAmount?: number; date?: string; time?: string; jurisdiction?: string; fuelType?: FuelKind; seller?: string; unit?: string }
+export interface ReceiptFields {
+  gallons?: number; pricePerGallon?: number; totalAmount?: number; date?: string; time?: string; jurisdiction?: string; fuelType?: FuelKind; seller?: string; unit?: string;
+  /** Sent with the photo: fields the AI read because the phone's text missed them, and the ones to check. */
+  aiFilled?: string[]; aiLow?: string[]; aiStatus?: TicketReading['status']; defGallons?: number; defAmount?: number;
+}
+
+/** AI reading of a ticket or receipt (server tickets.ts). */
+export type TicketKind = 'lumper' | 'scale' | 'fuel' | 'receipt';
+export interface TicketFields {
+  amount?: number; date?: string; time?: string; vendor?: string; ticketNumber?: string;
+  grossLbs?: number; tareLbs?: number; netLbs?: number; axleLbs?: number[];
+  gallons?: number; pricePerGallon?: number; fuelTotal?: number; state?: string; defGallons?: number; defAmount?: number;
+}
+export interface TicketReading {
+  status: 'read' | 'not_read' | 'failed';
+  kind: TicketKind;
+  fields: TicketFields;
+  confidence: Partial<Record<keyof TicketFields, number>>;
+  lowConfidence: (keyof TicketFields)[];
+  source: string;
+  cost: number;
+  overweight?: boolean;
+  note?: string;
+  readAt: string;
+}
+export interface ReceiptRead { readingId: string; reading: TicketReading; pages: DocPage[] }
 
 export interface DriverFuel { enabled: boolean; purchases: FuelPurchase[]; trucks: { id: string; unit: string }[]; truckId: string | null }
 

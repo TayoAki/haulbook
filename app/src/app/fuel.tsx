@@ -6,10 +6,11 @@ import { DateStepper } from '../components/DateStepper';
 import { Banner, Button, Card, Checkbox, Chips, Field, H2, HStack, Icon, Muted, PaperThumb, Screen, SectionTitle } from '../components/ui';
 import { samplePage } from '../lib/capture';
 import { useLang } from '../lib/i18n';
+import { fuelNeedsPhoto } from '../lib/receiptCore';
 import { capture, readText, scanWithNativeScanner } from '../lib/scanner';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
-import type { DocPage, DriverFuel, FuelKind } from '../types';
+import type { DocPage, DriverFuel, FuelKind, ReceiptFields } from '../types';
 
 const SAMPLE = 'PILOT TRAVEL CENTER #123\nOKLAHOMA CITY, OK 73102\nDIESEL #2\nGALLONS 120.456\nPRICE/GAL $3.899\nFUEL TOTAL $469.66';
 
@@ -25,6 +26,9 @@ export default function Fuel() {
   const [pages, setPages] = useState<DocPage[]>([]);
   const [ocrText, setOcrText] = useState('');
   const [read, setRead] = useState(false);
+  const [reading, setReading] = useState(false);
+  /** Fields the AI read from the photo and wasn't sure of: highlighted for the driver. */
+  const [unsure, setUnsure] = useState<string[]>([]);
   const [gallons, setGallons] = useState('');
   const [state, setState] = useState('');
   const [total, setTotal] = useState('');
@@ -48,9 +52,16 @@ export default function Fuel() {
     setPages(got);
     const text = sample ? SAMPLE : await readText(got);
     setOcrText(text);
-    if (!text) return;
+    setUnsure([]);
+    const real = got.filter((p) => !p.uri.startsWith('sample:'));
     try {
-      const f = await getApi().readReceipt(text);
+      let f: ReceiptFields = text ? await getApi().readReceipt(text) : {};
+      // The phone's text missed gallons, state or the total: the server reads the photo for the gaps.
+      if (fuelNeedsPhoto(f) && real.length) {
+        setReading(true);
+        f = await getApi().readReceipt(text, real).finally(() => setReading(false));
+        setUnsure(f.aiLow ?? []);
+      }
       if (f.gallons) setGallons(String(f.gallons));
       if (f.jurisdiction) setState(f.jurisdiction);
       if (f.totalAmount) setTotal(f.totalAmount.toFixed(2));
@@ -104,17 +115,17 @@ export default function Fuel() {
         </HStack>
         <Button title={pages.length ? t('Scan again') : t('Scan the receipt')} icon="camera" variant={pages.length ? 'secondary' : 'primary'} onPress={() => scan()} />
         {!pages.length ? <Button small variant="ghost" title="Try a sample receipt" onPress={() => scan(true)} /> : null}
-        {read ? <Muted>{t('Read from the receipt. Fix anything wrong.')}</Muted> : null}
+        {reading ? <Muted>{t('Reading the receipt…')}</Muted> : read ? <Muted>{t('Read from the receipt. Fix anything wrong.')}</Muted> : null}
       </Card>
 
       <SectionTitle title={t('Check these two')} />
       <View style={{ flexDirection: 'row', gap: 12 }}>
-        <Field style={{ flex: 1 }} label={t('Gallons')} value={gallons} onChangeText={setGallons} keyboardType="decimal-pad" placeholder="0.000" />
-        <Field style={{ flex: 1 }} label={t('State')} value={state} onChangeText={(v) => setState(v.toUpperCase().slice(0, 2))} autoCapitalize="characters" placeholder="TX" hint={t('Two letters, like TX')} />
+        <Field style={{ flex: 1 }} flagged={unsure.includes('gallons')} label={t('Gallons')} value={gallons} onChangeText={setGallons} keyboardType="decimal-pad" placeholder="0.000" />
+        <Field style={{ flex: 1 }} flagged={unsure.includes('jurisdiction')} label={t('State')} value={state} onChangeText={(v) => setState(v.toUpperCase().slice(0, 2))} autoCapitalize="characters" placeholder="TX" hint={t('Two letters, like TX')} />
       </View>
 
       <DateStepper label={t('Date')} value={when} onChange={setWhen} />
-      <Field label={t('Total')} prefix="$" value={total} onChangeText={setTotal} keyboardType="decimal-pad" placeholder="0.00" />
+      <Field flagged={unsure.includes('totalAmount')} label={t('Total')} prefix="$" value={total} onChangeText={setTotal} keyboardType="decimal-pad" placeholder="0.00" />
       <Muted>{t('Fuel type')}</Muted>
       <Chips<FuelKind> value={kind} onChange={setKind} options={[{ value: 'diesel', label: t('Truck diesel') }, { value: 'reefer', label: t('Reefer') }, { value: 'def', label: 'DEF' }, { value: 'gasoline', label: t('Gas') }]} />
       {kind === 'reefer' ? <Muted>{t('Fuel is for the truck, not the trailer. Reefer fuel the broker pays back: report it as an extra.')}</Muted> : null}

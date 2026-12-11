@@ -9,6 +9,7 @@ import { fmtDayTime, formatMoney } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import { FuelCardWarning } from '../../components/fuelCards';
+import { ReadAmountNote } from '../../components/tickets';
 
 /** Office review: confirm the quantity and rate, decide who is billed and who is paid. */
 export default function ReviewExtra() {
@@ -81,6 +82,7 @@ export default function ReviewExtra() {
       {a.receipt?.length ? (
         <HStack>{a.receipt.map((p, i) => <PaperThumb key={i} page={p} width={80} label="Receipt" />)}</HStack>
       ) : null}
+      <ReadAmountNote a={a} />
 
       {a.type === 'detention' ? (
         <Card style={{ backgroundColor: colors.blueSoft, borderColor: colors.blueSoft }}>

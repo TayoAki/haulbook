@@ -14,6 +14,7 @@ import { extractFuel } from './ocr';
 import { requireFeature } from './plans';
 import { extFor, fileUrl, putFile } from './storage';
 import { currentTruckId } from './trucks';
+import { afterFuelSaved, fillFuel, fuelMissing, readForCompany } from './tickets';
 
 const MAX_FILE = 15 * 1024 * 1024;
 
@@ -74,8 +75,29 @@ export function registerIfta(app: Hono<Env>) {
     return c.json({ purchases: await listFuel(cid, { quarter: c.req.query('quarter') || undefined, status: status || undefined }) });
   });
 
-  /** Read a receipt's text (from the phone's OCR) for the driver to confirm. Nothing is saved. */
+  /**
+   * Read a receipt's text (from the phone's OCR) for the driver to confirm. Nothing is saved.
+   * Multipart with the photo (files) too: when the phone's text leaves gallons, state or total missing, the AI
+   * reading of the photo fills the gaps (aiFilled lists them, aiLow the ones to check).
+   */
   app.post('/fuel/read', async (c) => {
+    if ((c.req.header('content-type') ?? '').includes('multipart/form-data')) {
+      const s = c.get('session');
+      const body = await c.req.parseBody({ all: true });
+      const ocr = extractFuel(String(body.ocrText ?? '').slice(0, 20000));
+      const files = asList(body.files).filter((f): f is File => f instanceof File);
+      if (!fuelMissing(ocr) || !files.length) return c.json(ocr);
+      const pages: { key: string; contentType: string }[] = [];
+      for (const f of files.slice(0, 4)) {
+        if (f.size > MAX_FILE || !/^image\/(jpeg|png|webp)|application\/pdf/.test(f.type || 'image/jpeg')) continue;
+        const key = `${s.companyId}/fuel/${id('f')}.${extFor(f.type || 'image/jpeg')}`;
+        await putFile(key, new Uint8Array(await f.arrayBuffer()), f.type || 'image/jpeg');
+        pages.push({ key, contentType: f.type || 'image/jpeg' });
+      }
+      const r = await readForCompany(s.companyId, pages, { kind: 'fuel', ocrText: String(body.ocrText ?? '') });
+      const m = fillFuel(ocr, r);
+      return c.json({ ...m.fields, aiFilled: m.filled, aiLow: m.lowConfidence, aiStatus: r.status });
+    }
     const b = await c.req.json<{ ocrText?: string }>().catch(() => ({} as { ocrText?: string }));
     return c.json(extractFuel(String(b.ocrText ?? '').slice(0, 20000)));
   });
@@ -109,6 +131,8 @@ export function registerIfta(app: Hono<Env>) {
     }
     const hasReceipt = files.some((f) => f instanceof File) || samples.length > 0;
     const r = await addFuel(s.companyId, fields, { source: hasReceipt || ocrText ? 'scan' : 'typed', role: s.role, userId: s.userId, key, storeReceipt: () => storeReceipt(s.companyId, files, samples), ocrText: ocrText.slice(0, 20000) });
+    // Blanks the phone's text couldn't fill are read from the photo in the background (tickets.ts).
+    if (!r.replay && hasReceipt) afterFuelSaved(s.companyId, r.purchase.id);
     return c.json(r.purchase, r.replay ? 200 : 201);
   });
 
