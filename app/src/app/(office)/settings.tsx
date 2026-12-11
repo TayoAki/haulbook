@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Linking, Platform, Share, Text, View } from 'react-native';
 import { getApi } from '../../api';
 import { ApiError, auth } from '../../api/http';
+import { DeleteCompany, NotificationSettings } from '../../components/AccountSettings';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { QuickBooksBanner, QuickBooksRows } from '../../components/QuickBooks';
 import { TruckMilesSettings } from '../../components/miles';
@@ -257,6 +258,8 @@ export default function Settings() {
         </>
       ) : null}
 
+      <NotificationSettings />
+
       <SectionTitle title="Account" />
       <Card style={{ paddingVertical: 0 }}>
         <Row label={session?.name ?? 'Office'} sub={live ? 'Signed in to the HaulBook server' : 'Offline demo'} icon="person-circle-outline" />
@@ -266,6 +269,7 @@ export default function Settings() {
         <Row label="Sign out" icon="log-out-outline" onPress={async () => { await signOut(); router.replace('/'); }} last />
       </Card>
       {session?.demo ? <Text style={{ color: colors.ink3, fontSize: 12 }}>The demo company is shared by everyone trying the demo.</Text> : null}
+      <DeleteCompany />
     </View>
   );
 

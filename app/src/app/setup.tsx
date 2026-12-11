@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
-import { auth } from '../api/http';
+import * as WebBrowser from 'expo-web-browser';
+import { Platform, Text, View } from 'react-native';
+import { apiBase, auth } from '../api/http';
 import { Banner, Body, Button, Card, Field, Muted, Screen, SectionTitle, Toggle } from '../components/ui';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
@@ -32,6 +33,17 @@ export default function Setup() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // The phone app keeps account creation small: new companies sign up on the web, then sign in here.
+  if (Platform.OS !== 'web') {
+    return (
+      <Screen>
+        <Banner tone="neutral" icon="globe-outline" title="Create your company on the web" body="Sign up in your browser, add your drivers, then sign in here with your email and password." />
+        <Button title="Open sign-up page" icon="open-outline" onPress={() => WebBrowser.openBrowserAsync(`${apiBase()}/setup`)} />
+        <Button title="Back to sign in" variant="ghost" onPress={() => router.back()} />
+      </Screen>
+    );
   }
 
   if (drivers) {

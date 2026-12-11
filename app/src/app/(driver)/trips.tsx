@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Route, StatusPill } from '../../components/domain';
+import { PushCard } from '../../components/PushCard';
 import { Body, Button, Card, Empty, H1, HStack, Icon, Muted, Pill, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtTime, relativeDay, shortCity } from '../../lib/format';
@@ -104,6 +105,8 @@ export default function MyLoads() {
           <Icon name="chevron-forward" size={18} color="#fff" />
         </Pressable>
       ))}
+
+      <PushCard />
 
       {current ? (
         <>

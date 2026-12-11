@@ -103,6 +103,20 @@ export const env = {
     /** How long geocodes and routes are kept. Set to what HERE's terms allow. */
     cacheDays: Number(e('MILEAGE_CACHE_DAYS', '30')),
   },
+  // Push notifications through Expo's push service (one API in front of APNs and FCM).
+  expoPush: {
+    /** Expo access token with "enhanced security for push" on. Unset = no pushes are sent (phones still register). */
+    accessToken: e('EXPO_ACCESS_TOKEN'),
+    /** Tests only: point at a fake Expo push service. */
+    apiBase: e('EXPO_PUSH_API_BASE', 'https://exp.host').replace(/\/$/, ''),
+  },
+  /** Oldest app version the API still supports, e.g. 1.2.0. Older installs show "Update HaulBook". Unset = no gate. */
+  minAppVersion: e('MIN_APP_VERSION'),
+  /** Store pages for the update screen. */
+  iosStoreUrl: e('IOS_STORE_URL'),
+  androidStoreUrl: e('ANDROID_STORE_URL'),
+  /** Optional: send /v1/privacy to a privacy policy hosted elsewhere instead of api/legal/privacy.html. */
+  privacyPolicyUrl: e('PRIVACY_POLICY_URL'),
 };
 
 export const has = {
@@ -115,4 +129,5 @@ export const has = {
   qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl && env.qbo.tokenKey.length >= 32),
   stripe: () => !!env.stripe.secretKey,
   mileage: () => env.mileage.provider === 'fake' || (env.mileage.provider === 'here' && !!env.mileage.hereKey),
+  push: () => !!env.expoPush.accessToken,
 };

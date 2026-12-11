@@ -139,6 +139,19 @@ const es: Record<string, string> = {
   'payroll': 'nómina',
   'other': 'otro',
   'Your carrier pays this statement. Questions? Call the office.': 'Su transportista paga este estado. ¿Preguntas? Llame a la oficina.',
+  // notifications and updates
+  'Turn on notifications': 'Active las notificaciones',
+  'Get a message when the office assigns a load, changes one, or needs paperwork. No pay amounts are shown.': 'Reciba un aviso cuando la oficina le asigne una carga, la cambie o necesite papeles. No se muestran montos.',
+  'Turn on': 'Activar',
+  'Not now': 'Ahora no',
+  'Notifications are off': 'Las notificaciones están apagadas',
+  'Turn them on in your phone settings to hear about new loads.': 'Actívelas en los ajustes del teléfono para saber de cargas nuevas.',
+  'Open settings': 'Abrir ajustes',
+  'Update HaulBook': 'Actualice HaulBook',
+  'This version is too old to work with the server. Update to keep scanning and getting loads.': 'Esta versión es muy antigua para el servidor. Actualice para seguir escaneando y recibiendo cargas.',
+  'Update': 'Actualizar',
+  'Open the App Store or Google Play and update HaulBook.': 'Abra App Store o Google Play y actualice HaulBook.',
+  'Version': 'Versión',
 };
 
 const listeners = new Set<() => void>();

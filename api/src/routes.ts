@@ -2,14 +2,16 @@ import { Hono } from 'hono';
 import { timingSafeEqual } from 'node:crypto';
 import { AiUnavailable, checkPod, classifyDocument, readRateCon } from './ai';
 import { checkSecret, hashSecret, issueToken, lockedFor, normPhone, noteFail, noteOk, officeOnly, requireAuth, type Env } from './auth';
-import { DOC_LABELS, blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
+import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
-import { escapeHtml, pushToDevices, uploadBatch, type Attachment, type FtpConfig } from './outbound';
+import { escapeHtml, uploadBatch, type Attachment, type FtpConfig } from './outbound';
 import * as mail from './mail';
 import * as emailIn from './intake';
 import { matchBroker, rateConForm } from './brokers';
+import { checkReceipts, notify, pushRoutes, registerDevice } from './push';
+import { accountRoutes, publicAccountRoutes, versionInfo } from './account';
 import { buildPacket } from './packet';
 import { PDFDocument } from 'pdf-lib';
 import * as qboSync from './qbo-sync';
@@ -142,7 +144,8 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), push: has.push(), ...versionInfo() }));
+publicAccountRoutes(api);
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -258,6 +261,8 @@ api.post('/cron/:job', async (c) => {
   if (!env.cronSecret || c.req.header('x-cron-secret') !== env.cronSecret) return c.json(bad('Forbidden'), 403);
   // Rate cons by email: retry failed and stuck inbound emails (all companies at once).
   if (c.req.param('job') === 'inbound') return c.json(await emailIn.retryInbound());
+  // Push receipts are checked across all companies at once.
+  if (c.req.param('job') === 'push-receipts') return c.json(await checkReceipts());
   const companies = await sql`select id from companies`;
   const out: Record<string, unknown> = {};
   for (const { id: cid } of companies) {
@@ -410,11 +415,14 @@ app.get('/me', async (c) => {
   return c.json(row(u));
 });
 
+/** Old app builds: one token per user. Kept for them; it now writes to push_devices like /me/push-devices. */
 app.post('/me/push-token', async (c) => {
   const { token } = await c.req.json<{ token: string }>();
-  await sql`update users set "pushToken" = ${token || null} where id = ${c.get('session').userId}`;
+  if (token) await registerDevice(c.get('session'), { token });
   return c.json({ ok: true });
 });
+pushRoutes(app);
+accountRoutes(app);
 
 app.get('/snapshot', async (c) => {
   const s = c.get('session');
@@ -429,11 +437,10 @@ const STATUSES = new Set(['booked', 'in_transit', 'delivered', 'invoiced', 'paid
 /** Where a load was booked. DAT bookings are made on DAT and entered here by hand. */
 const LOAD_SOURCES = new Set(['dat', 'broker', 'other']);
 
-async function notifyAssigned(companyId: string, driverId: string | undefined, load: any) {
-  if (!driverId) return;
-  const [d] = await sql`select "pushToken" from users where id = ${driverId} and "companyId" = ${companyId}`;
-  if (d?.pushToken) await pushToDevices([{ to: d.pushToken, title: 'New load assigned', body: `${load.pickupCity} → ${load.deliveryCity}`, data: { loadId: load.id } }]);
-}
+/** Office edits the driver should hear about (other fields change silently). */
+const DRIVER_FACING = ['pickupAt', 'pickupNumber', 'stops', 'deliveryAt'] as const;
+const sameValue = (k: string, a: unknown, b: unknown) =>
+  k.endsWith('At') ? (a ? Date.parse(String(a)) : null) === (b ? Date.parse(String(b)) : null) : JSON.stringify(a ?? (k === 'stops' ? [] : '')) === JSON.stringify(b ?? (k === 'stops' ? [] : ''));
 
 app.post('/loads', officeOnly, async (c) => {
   const s = c.get('session');
@@ -476,7 +483,7 @@ app.post('/loads', officeOnly, async (c) => {
   await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId) })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
   const load = await loadFor(s.companyId, loadId);
-  await notifyAssigned(s.companyId, b.driverId, load);
+  notify(s.companyId, { kind: 'load_assigned', loadId, driverIds: [load.driverId, load.coDriverId], actorUserId: s.userId });
   return c.json(load, 201);
 });
 
@@ -521,8 +528,16 @@ app.patch('/loads/:id', async (c) => {
   if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
   if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${load.id}`;
   if (s.role === 'office' && ROUTE_KEYS.some((k) => k in b)) await afterLoadSaved(s.companyId, load.id);
-  if (s.role === 'office' && patch.driverId && patch.driverId !== load.driverId) await notifyAssigned(s.companyId, patch.driverId as string, load);
-  return c.json(await loadFor(s.companyId, load.id));
+  const after = await loadFor(s.companyId, load.id);
+  if (s.role === 'office') {
+    // Newly assigned drivers hear "new load"; drivers already on it hear what changed.
+    const added = [after.driverId, after.coDriverId].filter((d) => d && d !== load.driverId && d !== load.coDriverId);
+    if (added.length) notify(s.companyId, { kind: 'load_assigned', loadId: load.id, driverIds: added, actorUserId: s.userId });
+    const changed = DRIVER_FACING.filter((k) => k in b && !sameValue(k, load[k], after[k]));
+    const stayed = [after.driverId, after.coDriverId].filter((d) => d && !added.includes(d));
+    if (changed.length && stayed.length) notify(s.companyId, { kind: 'load_changed', loadId: load.id, driverIds: stayed, changed, actorUserId: s.userId });
+  } else if (patch.status === 'delivered') notify(s.companyId, { kind: 'load_delivered', loadId: load.id, actorUserId: s.userId });
+  return c.json(after);
 });
 
 app.delete('/loads/:id', officeOnly, async (c) => {
@@ -564,6 +579,9 @@ async function saveDocument(s: { companyId: string; userId: string; role: 'offic
   await sql`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "uploadedById", "check", "ocrText", fields, "matchedBy")
     values (${docId}, ${s.companyId}, ${loadId}, ${opts.type}, ${json(pages)}::jsonb, ${s.role}, ${s.userId}, null::jsonb, ${ocrText || null}, ${json(fields)}::jsonb, ${matchedBy})`;
   if (loadId) await closeRequests(loadId, opts.type);
+  if (!loadId) notify(s.companyId, { kind: 'scan_unmatched', documentId: docId, actorUserId: s.userId });
+  else if (opts.type === 'pod' && ['delivered', 'invoiced', 'paid'].includes((await loadFor(s.companyId, loadId)).status))
+    notify(s.companyId, { kind: 'pod_arrived', loadId, documentId: docId, actorUserId: s.userId });
   // AI checks run after the upload is saved, so the driver isn't kept waiting. The office sees the result on its next refresh.
   if (has.ai() && pages.every((p) => !p.sample)) {
     const work = documentChecks(docId, opts.type, pages, ocrText).catch((e) => console.error('document checks failed', e));
@@ -649,13 +667,9 @@ app.patch('/documents/:id', officeOnly, async (c) => {
   }
   if (Object.keys(patch).length) await sql`update documents set ${sql(patch)} where id = ${doc.id}`;
 
-  // Tell the driver when the office needs a new scan.
-  if (patch.reviewStatus === 'rescan' && doc.uploadedById) {
-    const [u] = await sql`select "pushToken" from users where id = ${doc.uploadedById}`;
-    const [l] = loadId ? await sql`select "loadNumber" from loads where id = ${loadId}` : [];
-    if (u?.pushToken)
-      await pushToDevices([{ to: u.pushToken, title: 'Please rescan your paperwork', body: `${l ? `Load #${l.loadNumber}: ` : ''}${b.reviewNote || 'The office needs a clearer copy.'}`, data: { loadId } }]);
-  }
+  // Tell the driver when the office needs a new scan. The office's note shows in the app, not on the lock screen.
+  if (patch.reviewStatus === 'rescan' && doc.reviewStatus !== 'rescan' && doc.uploadedById)
+    notify(s.companyId, { kind: 'rescan_requested', loadId, driverId: doc.uploadedById, docType: type, actorUserId: s.userId });
   const [d] = await sql`select * from documents where id = ${doc.id}`;
   return c.json(docOut(row(d)));
 });
@@ -720,6 +734,7 @@ app.post('/loads/:id/accessorials', async (c) => {
     values (${accId}, ${s.companyId}, ${load.id}, ${r.type}, ${r.arrivedAt ?? null}, ${r.departedAt ?? null}, ${r.days ?? null}, ${r.amountPaid ?? null}, ${r.minutesOff ?? null}, ${r.stopCity ?? null}, ${r.note ?? null},
             ${receipt.length ? json(receipt) : null}::jsonb, ${priced.unit}, ${priced.quantity}, ${priced.customerRate}, ${priced.driverRate}, ${priced.billCustomer}, ${priced.payDriver})`;
   const [a] = await sql`select * from accessorials where id = ${accId}`;
+  notify(s.companyId, { kind: 'extra_reported', accessorialId: accId, actorUserId: s.userId });
   return { status: 201, body: accOut(row(a)) };
   });
 });
@@ -731,8 +746,11 @@ app.patch('/accessorials/:id', officeOnly, async (c) => {
   for (const k of ['status', 'quantity', 'customerRate', 'driverRate', 'billCustomer', 'payDriver']) if (k in b) patch[k] = b[k];
   if (patch.status && !['pending', 'approved', 'rejected'].includes(patch.status as string)) return c.json(bad('Unknown status'), 422);
   if (patch.status === 'approved') await plans.requireFeature(s.companyId, 'extra_charges');
+  const [before] = await sql`select status from accessorials where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
   const [a] = await sql`update accessorials set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!a) return c.json(bad('Not found'), 404);
+  if ((a.status === 'approved' || a.status === 'rejected') && before?.status !== a.status)
+    notify(s.companyId, { kind: 'extra_decided', accessorialId: a.id, status: a.status, actorUserId: s.userId });
   return c.json(accOut(row(a)));
 });
 
@@ -1050,9 +1068,7 @@ app.post('/loads/:id/paperwork-request', officeOnly, async (c) => {
   const reqId = id('pr');
   const note = (b.note ?? '').trim().slice(0, 300) || null;
   await sql`insert into paperwork_requests (id, "companyId", "loadId", "driverId", types, note, "requestedBy") values (${reqId}, ${s.companyId}, ${load.id}, ${load.driverId}, ${json(types)}::jsonb, ${note}, ${s.userId})`;
-  const [u] = await sql`select "pushToken" from users where id = ${load.driverId}`;
-  const names = types.map((t) => DOC_LABELS[t] ?? t).join(', ');
-  if (u?.pushToken) await pushToDevices([{ to: u.pushToken, title: `Paperwork needed for #${load.loadNumber}`, body: note ? `${names}. ${note}` : `Please scan: ${names}`, data: { loadId: load.id } }]);
+  notify(s.companyId, { kind: 'paperwork_requested', loadId: load.id, driverId: load.driverId, types, actorUserId: s.userId });
   const [r] = await sql`select * from paperwork_requests where id = ${reqId}`;
   return c.json(row(r), 201);
 });

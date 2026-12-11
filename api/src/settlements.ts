@@ -4,7 +4,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { ACCESSORIAL_LABELS, buildInvoiceLines, type AccessorialType } from './billing';
 import { id, json, sql } from './db';
-import { pushToDevices } from './outbound';
+import { notify } from './push';
 import { fileUrl, putFile } from './storage';
 
 export class SettleError extends Error {
@@ -470,9 +470,9 @@ export async function edit(companyId: string, statementId: string, incoming: unk
   return getStatement(companyId, s.id);
 }
 
-async function notifyDriver(companyId: string, driverId: string, title: string, body: string, statementId: string) {
-  const [d] = await sql`select "pushToken" from users where id = ${driverId} and "companyId" = ${companyId}`;
-  if (d?.pushToken) await pushToDevices([{ to: d.pushToken, title, body, data: { statementId } }]);
+// Pushes carry no amounts (plan 02): the driver opens the statement to see pay.
+function notifyDriver(companyId: string, driverId: string, kind: 'statement_ready' | 'statement_paid', statementId: string) {
+  notify(companyId, { kind, statementId, driverId });
 }
 
 /** Approve: the statement is locked, escrow deductions go into the driver's escrow ledger, the driver can see it. */
@@ -488,7 +488,7 @@ export async function approve(companyId: string, statementId: string, userId: st
       await tx`insert into escrow_ledger (id, "companyId", "driverId", amount, kind, "settlementId", note) values (${id('esc')}, ${companyId}, ${s.driverId}, ${Math.abs(l.amount)}, 'deposit', ${s.id}, ${`Statement #${s.number}`})`;
     }
   });
-  await notifyDriver(companyId, s.driverId, 'Pay statement ready', `Week of ${shortDay(s.periodStart)}: ${money(s.net)}`, s.id);
+  notifyDriver(companyId, s.driverId, 'statement_ready', s.id);
   return getStatement(companyId, s.id);
 }
 
@@ -532,7 +532,7 @@ export async function markPaid(companyId: string, ids: unknown, b: { paidAt?: un
     if (s.status === 'paid') { out.push(s); continue; } // already recorded: unchanged
     await sql`update settlements set status = 'paid', "paidAt" = ${paidAt}, "paidMethod" = ${b.method as string}, "paidRef" = ${ref} where id = ${s.id} and status = 'approved'`;
     const done = await getStatement(companyId, s.id);
-    await notifyDriver(companyId, s.driverId, 'Pay recorded', `Week of ${shortDay(s.periodStart)}: ${money(s.net)} paid`, s.id);
+    notifyDriver(companyId, s.driverId, 'statement_paid', s.id);
     out.push(done);
   }
   return out;

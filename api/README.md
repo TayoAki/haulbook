@@ -18,6 +18,8 @@ Live: https://haulbook-api-production.up.railway.app (Railway project `haulbook`
 | QuickBooks Online | `GET /integrations/quickbooks/connect` → OAuth → `/callback`. Sending packets creates the customer and invoice in QBO. `POST /integrations/quickbooks/sync` marks invoices paid when the QBO balance is 0 |
 | People | `POST/PATCH /drivers`, `POST/PATCH /brokers`, `PATCH /settings`, `PUT /settings/factor-ftp` |
 | Reports & jobs | `GET /reports/eod`, `POST /cron/eod` and `/cron/quickbooks-payments` (header `x-cron-secret`) |
+| Push | `POST /me/push-devices` (phone's Expo token, language, app version; same token from another user moves to them), `DELETE /me/push-devices/:token` (sign-out), `GET/PATCH /me/notifications` (office push choices), `POST /cron/push-receipts` (every 15 min: turns off phones that deleted the app). Sends go through `src/push.ts` only |
+| Store readiness | `POST /me/company/delete` (owner, confirm with the company name: all logins stop, purge queued in `company_deletions`), `GET /privacy` (text in `legal/privacy.ts`), `/health` has `minAppVersion` and `storeUrls` |
 | Files | `GET /files/:key?exp&sig`: signed links that expire, so images load without an auth header |
 
 ## Environment
@@ -33,6 +35,9 @@ Live: https://haulbook-api-production.up.railway.app (Railway project `haulbook`
 | `RESEND_API_KEY`, `EMAIL_FROM` | optional | Emailing packets to the factor and the end-of-day report |
 | `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_ENVIRONMENT` | optional | QuickBooks Online (sandbox or production). Redirect URI to register at Intuit: `${PUBLIC_URL}/v1/integrations/quickbooks/callback` |
 | `CRON_SECRET` | optional | Protects `/cron/*` |
+| `EXPO_ACCESS_TOKEN` | optional | Expo push (enhanced security). Unset = no pushes sent; phones still register |
+| `MIN_APP_VERSION`, `IOS_STORE_URL`, `ANDROID_STORE_URL` | optional | Older app versions show "Update HaulBook" with a store link |
+| `PRIVACY_POLICY_URL` | optional | Send `/v1/privacy` to a page hosted elsewhere |
 | `DEMO_MODE` | optional | `true` adds the demo company and one-tap demo logins. Turn off for a real launch |
 
 ## Run locally

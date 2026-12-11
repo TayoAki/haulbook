@@ -43,8 +43,19 @@
           "cameraPermission": "HaulBook uses the camera to scan bills of lading, proof of delivery and receipts."
         }
       ],
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#E8590C",
+          "defaultChannel": "loads"
+        }
+      ]
     ],
-    "scheme": "haulbook"
+    "scheme": "haulbook",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    }
   }
 }

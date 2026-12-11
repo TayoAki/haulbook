@@ -90,6 +90,8 @@ export interface Driver {
   payType?: PayType;
   /** Default driver pay on a new load. The load keeps its own pay. */
   payBasis?: PayBasis;
+  /** Office view: can this driver's phone get pushes? never = no app / never allowed. */
+  push?: 'on' | 'off' | 'never';
 }
 
 export interface Broker {
