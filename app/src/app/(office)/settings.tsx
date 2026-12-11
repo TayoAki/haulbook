@@ -2,13 +2,13 @@ import { datUrl } from '../../lib/format';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Linking, Platform, Share, Text, View } from 'react-native';
 import { getApi } from '../../api';
 import { ApiError, auth } from '../../api/http';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
-import type { OfficeUser, SubmitMethod } from '../../types';
+import type { EmailStatus, OfficeUser, SubmitMethod } from '../../types';
 
 const ZONES = [
   { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
@@ -16,7 +16,9 @@ const ZONES = [
 ];
 
 export default function Settings() {
-  const { data, updateSettings, saveFactorFtp, signOut, session, refresh } = useStore();
+  const { data, updateSettings, saveFactorFtp, signOut, session, refresh, rotateInboundAddress, sampleRateConDraft } = useStore();
+  const [mailStatus, setMailStatus] = useState<EmailStatus | null>(null);
+  const [rotateAsk, setRotateAsk] = useState(false);
   const [seatConfirm, setSeatConfirm] = useState<string | null>(null);
   const wide = useWide();
   const s = data.settings;
@@ -43,6 +45,7 @@ export default function Settings() {
     setTeam(await getApi().officeUsers());
   }
   useEffect(() => { getApi().officeUsers().then(setTeam).catch(() => {}); }, [session?.token]);
+  useEffect(() => { if (session?.mode === 'live') getApi().emailStatus().then(setMailStatus).catch(() => {}); }, [session?.token]);
   useEffect(() => {
     if (s) {
       setCompany({ name: s.companyName, mc: s.mcNumber });
@@ -164,6 +167,50 @@ export default function Settings() {
           </>
         )}
       </Card>}
+
+      <SectionTitle title="Email" />
+      <Card style={{ gap: 8 }}>
+        <HStack style={{ justifyContent: 'space-between' }}>
+          <Body style={{ fontWeight: '700', flex: 1 }}>{mailStatus?.title ?? (s.integrations.email ? 'Email is on' : 'Email is off')}</Body>
+          <Pill label={mailStatus?.state === 'working' ? 'Working' : mailStatus?.state === 'ready' ? 'Ready' : mailStatus?.state === 'warning' ? 'Check' : mailStatus?.state === 'setup' ? 'Set up' : s.integrations.email ? 'On' : 'Off'}
+            tone={mailStatus?.state === 'working' || mailStatus?.state === 'ready' ? 'green' : mailStatus?.state === 'warning' ? 'red' : mailStatus?.state === 'setup' ? 'amber' : s.integrations.email ? 'green' : 'neutral'} />
+        </HStack>
+        <Muted>{mailStatus?.detail ?? (live ? 'Invoices, password resets and the end-of-day email.' : 'Email needs the live server.')}</Muted>
+        {mailStatus?.from ? <Muted>Sent from {mailStatus.from} as "{s.companyName} via HaulBook". Replies go to {s.officeEmails?.length ? s.officeEmails.join(', ') : 'the office user who sent it'}.</Muted> : null}
+      </Card>
+
+      {s.inboundEmail ? <SectionTitle title="Rate cons by email" /> : null}
+      {s.inboundEmail ? (
+        <Card style={{ gap: 10 }}>
+          <Muted>Forward rate con emails to this address. HaulBook reads the PDF and puts a draft load on Today for you to check and book.</Muted>
+          <Text selectable style={{ fontSize: 15, fontWeight: '700', color: colors.ink }}>{s.inboundEmail.address}</Text>
+          {s.inboundEmail.sample ? (
+            <>
+              <Muted>Demo address: mail sent to it is not received. Try a sample emailed rate con instead.</Muted>
+              <Button small variant="secondary" title="Send me a sample rate con" icon="mail-outline" style={{ alignSelf: 'flex-start' }} loading={busy === 'sample'}
+                onPress={() => run('sample', sampleRateConDraft, 'A sample rate con is waiting on Today.')} />
+            </>
+          ) : (
+            <>
+              <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+                <Button small variant="secondary" title={Platform.OS === 'web' ? 'Copy' : 'Share'} icon="copy-outline"
+                  onPress={() => run('copy', () => (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard ? navigator.clipboard.writeText(s.inboundEmail!.address) : Share.share({ message: s.inboundEmail!.address })), Platform.OS === 'web' ? 'Address copied.' : 'Shared.')} />
+                <Button small variant="secondary" title="New address" icon="refresh-outline" onPress={() => setRotateAsk(true)} />
+              </HStack>
+              {rotateAsk ? (
+                <Banner tone="amber" title="Make a new address?" body="The old one stops working at once. Update your Gmail or Outlook forwarding after." action="Make new"
+                  onAction={() => { setRotateAsk(false); run('rot', rotateInboundAddress, 'New address made. Update your forwarding.'); }} />
+              ) : null}
+              {s.inboundEmail.retired.length ? <Muted>Retired: {s.inboundEmail.retired.map((r) => r.address).join(', ')}</Muted> : null}
+              {!s.inboundEmail.enabled ? <Muted style={{ color: colors.amber }}>Receiving isn't fully set up on the server yet (Resend webhook secret or API key).</Muted> : null}
+              <Body style={{ fontWeight: '700' }}>Gmail</Body>
+              <Muted>Settings → Forwarding and POP/IMAP → Add a forwarding address → paste the address. A "Confirm Gmail forwarding" card shows up on Today: open its link. Then make a filter (for example, from your brokers, has attachment) → Forward it to this address.</Muted>
+              <Body style={{ fontWeight: '700' }}>Outlook</Body>
+              <Muted>Settings → Mail → Rules → Add new rule → Forward to this address. Microsoft 365 often blocks forwarding outside your company; your admin may need to allow it. You can always forward by hand.</Muted>
+            </>
+          )}
+        </Card>
+      ) : null}
 
       <SectionTitle title="Office team" />
       <Card style={{ gap: 10 }}>

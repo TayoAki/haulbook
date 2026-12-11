@@ -41,7 +41,16 @@ export const env = {
 
   // Email (Resend) for factor packets and the end-of-day report
   resendKey: e('RESEND_API_KEY'),
+  /** Sending address on the verified domain, e.g. billing@mail.haulbook.app. Mail goes out as "<Company> via HaulBook". */
   emailFrom: e('EMAIL_FROM'),
+  /** Tests only: point the API at a fake Resend. */
+  resendApiBase: e('RESEND_API_BASE', 'https://api.resend.com').replace(/\/$/, ''),
+  /** Signing secret of the Resend webhook (whsec_...). Without it, delivery events and inbound mail are refused. */
+  resendWebhookSecret: e('RESEND_WEBHOOK_SECRET'),
+  /** Receiving domain with its MX at Resend, e.g. in.haulbook.app. Set = rate cons by email is on. */
+  inboundDomain: e('INBOUND_EMAIL_DOMAIN').toLowerCase(),
+  /** Most drafts one company can get by email in 24 hours (stops mail loops and spam). */
+  inboundDailyCap: Number(e('INBOUND_DAILY_CAP', '200')),
 
   // QuickBooks Online
   qbo: {
@@ -77,6 +86,8 @@ export const has = {
   ai: () => !!(env.openrouterKey || env.anthropicKey),
   jev: () => !!env.openrouterKey,
   email: () => !!(env.resendKey && env.emailFrom),
+  /** Rate cons by email: receiving domain, webhook secret and the API key to fetch the mail. */
+  inbound: () => !!(env.inboundDomain && env.resendWebhookSecret && env.resendKey),
   qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl),
   stripe: () => !!env.stripe.secretKey,
 };

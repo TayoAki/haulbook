@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AccessorialSummary, Stat } from '../../components/domain';
+import { EmailDrafts } from '../../components/EmailDrafts';
 import { REVIEW } from '../../components/DocReview';
 import { AdminPage, Body, Button, Card, Empty, H1, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle, useWide, Banner } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
@@ -93,6 +94,7 @@ export default function Today() {
         ) : null}
         <View style={{ flexDirection: 'row', gap: 20, alignItems: 'flex-start' }}>
           <View style={{ flex: 1.2, gap: 10 }}>
+            <EmailDrafts max={3} />
             <SectionTitle title="Latest scans to review" action="Open inbox" onAction={() => router.push('/inbox')} />
             <Card style={{ paddingVertical: 4 }}>
               {scans.length ? scans.slice(0, 5).map((d, i) => {
@@ -157,6 +159,8 @@ export default function Today() {
           </HStack>
         </Card>
       ) : null}
+
+      <EmailDrafts max={3} />
 
       <SectionTitle title="Extra charges to review" />
       {extrasList}

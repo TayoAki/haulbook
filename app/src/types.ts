@@ -93,6 +93,8 @@ export interface Broker {
   name: string;
   email: string;
   mc: string;
+  /** The last invoice email to this billing address bounced. Cleared when the email is changed. */
+  emailBouncedAt?: string;
 }
 
 export interface Load {
@@ -209,6 +211,40 @@ export interface Invoice {
   paymentNote?: string;
   quickbooks: 'not_connected' | 'pending' | 'synced' | 'error' | 'voided' | 'deleted';
   qboError?: string;
+  /** What happened to the last email carrying this invoice. A fact about the email, not the invoice. */
+  emailStatus?: { status: 'sent' | 'delivered' | 'bounced' | 'complained' | 'failed'; at: string; to: string[] };
+}
+
+/** A rate con that arrived by email, read and waiting for the office to book, attach or dismiss. */
+export interface RateConDraft {
+  id: string;
+  createdAt: string;
+  fromAddr: string;
+  subject: string;
+  /** From an office user, an office email or a known broker. Unknown senders may be spoofed. */
+  knownSender: boolean;
+  fileName?: string;
+  /** Why it could not be read (HEIC, over 15 MB, no attachment...). */
+  reason?: string;
+  source?: string;
+  fields: Partial<Load> & { brokerName?: string; brokerEmail?: string; brokerMc?: string };
+  lowConfidence: string[];
+  stops?: { city: string; type: 'pickup' | 'delivery' }[];
+  pages: DocPage[];
+  /** A load with the same load number is already booked: attach this as its rate con instead. */
+  duplicateOf?: { loadId: string; loadNumber: string };
+}
+
+/** Gmail's "confirm forwarding" email, shown with its link. Never clicked by HaulBook. */
+export interface EmailVerification { id: string; fromAddr: string; subject: string; verifyLink?: string; receivedAt: string }
+
+/** Settings → Email: is sending working? */
+export interface EmailStatus {
+  state: 'off' | 'setup' | 'warning' | 'working' | 'ready';
+  title: string;
+  detail: string;
+  from?: string | null;
+  inbound?: boolean;
 }
 
 /** export: download the packets and upload them in the factor's portal (RTS Pro). email / ftp: HaulBook sends them. */
@@ -237,6 +273,8 @@ export interface Settings {
   /** Used for the end-of-day report's "today". */
   timeZone?: string;
   officeEmails?: string[];
+  /** The company's rate con address (rate cons by email). Missing when that's off on the server. */
+  inboundEmail?: { address: string; retired: { address: string; retiredAt: string }[]; enabled: boolean; sample: boolean };
   /** QuickBooks is optional. When connected, approved invoices sync on their own unless this is off. */
   quickbooksAutoSync?: boolean;
   quickbooksAttachPacket?: boolean;
@@ -250,6 +288,7 @@ export interface Settings {
     jev?: boolean;
     factorFtp: boolean;
     email?: boolean;
+    inboundEmail?: boolean;
     ai?: boolean;
     storage?: string;
   };

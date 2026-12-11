@@ -1,12 +1,15 @@
 import { Hono } from 'hono';
 import { timingSafeEqual } from 'node:crypto';
-import { AiUnavailable, checkPod, classifyDocument, localToIso, readRateCon } from './ai';
+import { AiUnavailable, checkPod, classifyDocument, readRateCon } from './ai';
 import { checkSecret, hashSecret, issueToken, lockedFor, normPhone, noteFail, noteOk, officeOnly, requireAuth, type Env } from './auth';
 import { DOC_LABELS, blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
-import { escapeHtml, pushToDevices, sendEmail, uploadBatch, type Attachment, type FtpConfig } from './outbound';
+import { escapeHtml, pushToDevices, uploadBatch, type Attachment, type FtpConfig } from './outbound';
+import * as mail from './mail';
+import * as emailIn from './intake';
+import { matchBroker, rateConForm } from './brokers';
 import { buildPacket } from './packet';
 import { PDFDocument } from 'pdf-lib';
 import * as qbo from './qbo';
@@ -131,7 +134,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -189,7 +192,7 @@ api.post('/auth/password/forgot', async (c) => {
     const hash = new Bun.CryptoHasher('sha256').update(token).digest('hex');
     await sql`insert into password_resets ("tokenHash", "userId", "expiresAt") values (${hash}, ${u.id}, now() + interval '1 hour')`;
     const link = `${env.publicUrl}/v1/auth/password/reset?token=${token}`;
-    await sendEmail([email.trim().toLowerCase()], 'Reset your HaulBook password', `<p>Hi ${escapeHtml(u.name)},</p><p><a href="${link}">Choose a new password</a>. The link works for one hour.</p><p>If you didn't ask for this, ignore this email.</p>`);
+    await mail.send({ kind: 'reset', to: [email.trim().toLowerCase()], subject: 'Reset your HaulBook password', html: `<p>Hi ${escapeHtml(u.name)},</p><p><a href="${link}">Choose a new password</a>. The link works for one hour.</p><p>If you didn't ask for this, ignore this email.</p>` });
   }
   return c.json({ ok: true });
 });
@@ -259,6 +262,8 @@ api.get('/integrations/quickbooks/callback', async (c) => {
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
   if (!env.cronSecret || c.req.header('x-cron-secret') !== env.cronSecret) return c.json(bad('Forbidden'), 403);
+  // Rate cons by email: retry failed and stuck inbound emails (all companies at once).
+  if (c.req.param('job') === 'inbound') return c.json(await emailIn.retryInbound());
   const companies = await sql`select id from companies`;
   const out: Record<string, unknown> = {};
   for (const { id: cid } of companies) {
@@ -290,6 +295,12 @@ api.post('/integrations/quickbooks/webhook', async (c) => {
   pendingChecks.add(work);
   work.finally(() => pendingChecks.delete(work));
   return c.json({ ok: true });
+});
+
+// Resend: inbound mail (rate cons by email) and delivery events for sent mail. Svix-signed.
+api.post('/integrations/resend/webhook', async (c) => {
+  const r = await emailIn.acceptWebhook(await c.req.text(), (n) => c.req.header(n));
+  return c.json(r.body, r.status);
 });
 
 // ---- HaulBook's own billing (Stripe). Prices live in the pricing catalog (pricing/catalog.json).
@@ -468,14 +479,21 @@ app.post('/loads', officeOnly, async (c) => {
   if (b.driverId && !(await sameCompanyUser(s.companyId, b.driverId))) return c.json(bad('Driver not found'), 422);
   const loadId = id('l');
   const source = LOAD_SOURCES.has(b.source) ? b.source : null;
-  await sql`insert into loads (id, "companyId", source, "sourceRef", "loadNumber", "pickupNumber", "brokerId", "driverId", "coDriverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", miles, commodity, "weightLbs", notes, stops)
-    values (${loadId}, ${s.companyId}, ${source}, ${String(b.sourceRef ?? '').trim().slice(0, 60) || null}, ${String(b.loadNumber).trim()}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.coDriverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null}, ${json(stops)}::jsonb)`;
-  // Pages already uploaded for AI reading can be attached as the rate confirmation.
-  const keys: string[] = (b.rateConKeys ?? []).filter((k: string) => typeof k === 'string' && (k.startsWith(`${s.companyId}/`) || k.startsWith('sample:')));
-  if (keys.length) {
-    const pg = keys.map((key) => (key.startsWith('sample:') ? { key: '', sample: key.slice(7) } : { key }));
-    await sql`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "reviewStatus") values (${id('doc')}, ${s.companyId}, ${loadId}, 'rate_con', ${json(pg)}::jsonb, 'office', 'accepted')`;
-  }
+  // One transaction: booking a rate con that came by email closes its draft, and its pages become the load's rate con.
+  const booked = await sql.begin(async (tx) => {
+    const draftPages = b.draftId ? await emailIn.bookDraft(tx, s.companyId, String(b.draftId), loadId) : [];
+    if (!draftPages) return false;
+    await tx`insert into loads (id, "companyId", source, "sourceRef", "loadNumber", "pickupNumber", "brokerId", "driverId", "coDriverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", miles, commodity, "weightLbs", notes, stops)
+      values (${loadId}, ${s.companyId}, ${source}, ${String(b.sourceRef ?? '').trim().slice(0, 60) || null}, ${String(b.loadNumber).trim()}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.coDriverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null}, ${json(stops)}::jsonb)`;
+    // Pages already uploaded for AI reading can be attached as the rate confirmation.
+    const keys: string[] = [...new Set<string>([...(b.rateConKeys ?? []), ...draftPages.map((p) => p.key)])].filter((k: string) => typeof k === 'string' && (k.startsWith(`${s.companyId}/`) || k.startsWith('sample:')));
+    if (keys.length) {
+      const pg = keys.map((key) => (key.startsWith('sample:') ? { key: '', sample: key.slice(7) } : { key }));
+      await tx`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "reviewStatus") values (${id('doc')}, ${s.companyId}, ${loadId}, 'rate_con', ${json(pg)}::jsonb, 'office', 'accepted')`;
+    }
+    return true;
+  });
+  if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
   const load = await loadFor(s.companyId, loadId);
   await notifyAssigned(s.companyId, b.driverId, load);
   return c.json(load, 201);
@@ -685,20 +703,9 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
     }
   }
   // Match the broker by name or MC number, so the office doesn't create duplicates.
-  const brokers = rows<any>(await sql`select id, name, mc from brokers where "companyId" = ${s.companyId}`);
-  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const mc = norm(r.brokerMc);
-  const broker = brokers.find((b) => (mc && norm(b.mc) === mc) || (r.brokerName && norm(b.name) === norm(r.brokerName)));
+  const broker = await matchBroker(s.companyId, r);
   return c.json({
-    fields: {
-      loadNumber: r.loadNumber, pickupNumber: r.pickupNumber, brokerId: broker?.id, brokerName: r.brokerName, brokerEmail: r.brokerEmail, brokerMc: r.brokerMc,
-      pickupCity: r.pickupCity, pickupAt: localToIso(r.pickupAt) || undefined, deliveryCity: r.deliveryCity, deliveryAt: localToIso(r.deliveryAt) || undefined,
-      rate: r.rate || undefined, miles: r.miles || undefined, commodity: r.commodity || undefined, weightLbs: r.weightLbs || undefined,
-    },
-    stops: r.stops?.length ? r.stops : undefined,
-    lowConfidence: r.lowConfidence,
-    // "rules" = read from the PDF's own text, no AI. Otherwise the model that read it.
-    source: r.source,
+    ...rateConForm(r, broker?.id),
     pages: pages.map((p) => (p.sample ? { uri: `sample:${p.sample}`, key: `sample:${p.sample}` } : { key: p.key, uri: fileUrl(p.key) })),
   });
 });
@@ -858,6 +865,7 @@ app.post('/packets/send', officeOnly, async (c) => {
   }
   const schedule = { filename: `schedule_${new Date().toISOString().slice(0, 10)}_${Date.now().toString(36)}.csv`, content: new TextEncoder().encode(csv.join('\n')) };
   const total = sent.reduce((t, x) => t + x.inv.total, 0);
+  const replyTo = await replyToFor(co, s.userId);
 
   try {
     if (s.companyId === DEMO_CO) {
@@ -868,22 +876,34 @@ app.post('/packets/send', officeOnly, async (c) => {
       sent.forEach((x) => { const k = x.broker!.email; byBroker.set(k, [...(byBroker.get(k) ?? []), x]); });
       for (const [to, list] of byBroker) {
         const sum = list.reduce((t, x) => t + x.inv.total, 0);
-        await sendEmail(
-          [to],
-          `${co.name} (${co.mcNumber}) - invoice${list.length === 1 ? '' : 's'} ${list.map((x) => x.inv.number).join(', ')} - $${sum.toFixed(2)}`,
-          `<p>Please find attached ${list.length === 1 ? 'our invoice' : `${list.length} invoices`} with the rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${list.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('')}</table><p><b>Total $${sum.toFixed(2)}</b></p><p>Remit to ${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p>`,
-          list.map((x) => attachments[sent.indexOf(x)]),
-        );
+        const parts = mail.splitBySize(list.map((x) => attachments[sent.indexOf(x)]));
+        for (const [i, files] of parts.entries()) {
+          const inPart = list.filter((x) => files.includes(attachments[sent.indexOf(x)]));
+          await mail.send({
+            kind: 'packet', companyId: s.companyId, fromName: co.name, replyTo, to: [to], attachments: files,
+            invoiceIds: inPart.map((x) => x.inv.id),
+            // Same invoices and amounts = same key: a retried Send never emails the broker twice.
+            idempotencyKey: mail.mailKey('packet', s.companyId, to, inPart.map((x) => [x.inv.id, x.inv.total])),
+            subject: `${co.name} (${co.mcNumber}) - invoice${list.length === 1 ? '' : 's'} ${list.map((x) => x.inv.number).join(', ')} - $${sum.toFixed(2)}${parts.length > 1 ? ` (part ${i + 1} of ${parts.length})` : ''}`,
+            html: `<p>Please find attached ${list.length === 1 ? 'our invoice' : `${list.length} invoices`} with the rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${list.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('')}</table><p><b>Total $${sum.toFixed(2)}</b></p><p>Remit to ${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p><p>Questions? Reply to this email to reach ${escapeHtml(co.name)}.</p>`,
+          });
+        }
       }
     } else if (method === 'ftp') await uploadBatch(ftp!, [...attachments, schedule]);
     else {
       const rowsHtml = sent.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td>${escapeHtml(x.broker?.name ?? '')}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('');
-      await sendEmail(
-        [co.settings.factorEmail],
-        `${co.name} (${co.mcNumber}) - ${sent.length} invoice${sent.length === 1 ? '' : 's'} for purchase - $${total.toFixed(2)}`,
-        `<p>Please find attached ${sent.length} invoice packet${sent.length === 1 ? '' : 's'} for purchase. Each PDF has the invoice, rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${rowsHtml}</table><p><b>Total $${total.toFixed(2)}</b></p><p>${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p>`,
-        [...attachments, schedule],
-      );
+      // Big batches are split so each email stays under Resend's 40 MB limit; the schedule goes with the first.
+      const parts = mail.splitBySize([schedule, ...attachments]);
+      for (const [i, files] of parts.entries()) {
+        const inPart = sent.filter((x) => files.includes(attachments[sent.indexOf(x)]));
+        await mail.send({
+          kind: 'factor_batch', companyId: s.companyId, fromName: co.name, replyTo, to: [co.settings.factorEmail], attachments: files,
+          invoiceIds: inPart.map((x) => x.inv.id),
+          idempotencyKey: mail.mailKey('factor_batch', s.companyId, co.settings.factorEmail, i, inPart.map((x) => [x.inv.id, x.inv.total])),
+          subject: `${co.name} (${co.mcNumber}) - ${sent.length} invoice${sent.length === 1 ? '' : 's'} for purchase - $${total.toFixed(2)}${parts.length > 1 ? ` (part ${i + 1} of ${parts.length})` : ''}`,
+          html: `<p>Please find attached ${sent.length} invoice packet${sent.length === 1 ? '' : 's'} for purchase. Each PDF has the invoice, rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${rowsHtml}</table><p><b>Total $${total.toFixed(2)}</b></p><p>${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p>`,
+        });
+      }
     }
   } catch (e) {
     await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok, detail) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, false, ${String(e)})`;
@@ -898,6 +918,31 @@ app.post('/packets/send', officeOnly, async (c) => {
   await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, true)`;
   await autoSync(s.companyId, sent.map((x) => x.inv.id));
   return c.json(await invoicesOut(sent.map((x) => x.inv.id)));
+});
+
+/** "Fix email and resend": email a sent invoice's packet again, to the broker's billing email as it is now. */
+app.post('/invoices/:id/resend', officeOnly, async (c) => {
+  const s = c.get('session');
+  const [r] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  if (!r) return c.json(bad('Not found'), 404);
+  const inv = row<any>(r);
+  if (inv.sentVia !== 'broker_email' || inv.status === 'draft') return c.json(bad('Only invoices emailed to the broker can be resent here.'), 409);
+  if (!has.email()) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
+  const co = await company(s.companyId);
+  const p = await packetFor(s.companyId, inv.loadId, inv);
+  if (!p.broker?.email) return c.json(bad("Add the broker's billing email first."), 422);
+  try {
+    await mail.send({
+      kind: 'packet', companyId: s.companyId, fromName: co.name, replyTo: await replyToFor(co, s.userId), to: [p.broker.email], invoiceIds: [inv.id],
+      attachments: [{ filename: p.filename, content: p.pdf }],
+      idempotencyKey: mail.mailKey('packet-resend', s.companyId, p.broker.email, inv.id, inv.total),
+      subject: `${co.name} (${co.mcNumber}) - invoice ${inv.number} - $${Number(inv.total).toFixed(2)}`,
+      html: `<p>Please find attached our invoice ${escapeHtml(inv.number)} for load #${escapeHtml(p.load.loadNumber)} with the rate confirmation and signed proof of delivery.</p><p><b>Total $${Number(inv.total).toFixed(2)}</b></p><p>Remit to ${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p><p>Questions? Reply to this email to reach ${escapeHtml(co.name)}.</p>`,
+    });
+  } catch (e) {
+    return c.json(bad(`Could not send to the broker: ${(e as Error).message}`), 502);
+  }
+  return c.json((await invoicesOut([inv.id]))[0]);
 });
 
 const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid"`;
@@ -1164,7 +1209,9 @@ app.patch('/brokers/:id', officeOnly, async (c) => {
   const b = await c.req.json<{ name?: string; email?: string; mc?: string }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
-  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc`;
+  // A new billing email clears the "bounced" flag.
+  if (b.email !== undefined) patch.emailBouncedAt = null;
+  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc, "emailBouncedAt"`;
   if (!r) return c.json(bad('Not found'), 404);
   return c.json(row(r));
 });
@@ -1320,6 +1367,13 @@ app.get('/reports/eod', officeOnly, async (c) => {
   return c.json(await eodData(c.get('session').companyId));
 });
 
+/** Broker and factor replies go to the office: the office emails setting, else the office user who sent it. */
+async function replyToFor(co: any, userId: string) {
+  if (co.settings?.officeEmails?.length) return co.settings.officeEmails as string[];
+  const [u] = await sql`select email from users where id = ${userId} and role = 'office'`;
+  return u?.email ? [u.email as string] : [];
+}
+
 async function sendEod(companyId: string) {
   const co = await company(companyId);
   const to: string[] = co.settings.officeEmails?.length ? co.settings.officeEmails : (await sql`select email from users where "companyId" = ${companyId} and role = 'office' and active and email is not null`).map((r: any) => r.email);
@@ -1331,8 +1385,12 @@ async function sendEod(companyId: string) {
   <h3>Missing paperwork (${d.missingPaperwork.length})</h3>${li(d.missingPaperwork.map((m) => `#${m.loadNumber}: missing ${m.missing.join(', ').replace('rate_con', 'rate confirmation').replace('pod', 'POD')}`), 'All paperwork in')}
   <h3>Invoices sent today (${d.invoicesSent.length})</h3>${li(d.invoicesSent.map((i) => `${i.number} $${Number(i.total).toFixed(2)}`), 'None')}
   <h3>Tomorrow's pickups (${d.tomorrowPickups.length})</h3>${li(d.tomorrowPickups.map((l) => `#${l.loadNumber} ${l.pickupCity} · ${l.driverName ?? 'No driver'}`), 'None')}`;
-  await sendEmail(to, `End of day: ${d.delivered.length} delivered, ${d.missingPaperwork.length} missing paperwork`, html);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: co.settings?.timeZone || 'America/Chicago' }).format(new Date());
+  // One end-of-day email per company per day, even if the cron job runs twice.
+  await mail.send({ kind: 'eod', companyId, fromName: co.name, to, subject: `End of day: ${d.delivered.length} delivered, ${d.missingPaperwork.length} missing paperwork`, html, idempotencyKey: mail.mailKey('eod', companyId, day) });
   return { sent: to.length };
 }
+
+emailIn.officeRoutes(app, demoRateCon);
 
 api.route('/', app);

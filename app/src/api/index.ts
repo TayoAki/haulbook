@@ -11,6 +11,8 @@ import type {
   DocPage,
   DocType,
   Driver,
+  EmailStatus,
+  EmailVerification,
   Invoice,
   Load,
   LoadDocument,
@@ -18,6 +20,7 @@ import type {
   PaperworkRequest,
   PlanInfo,
   PlanView,
+  RateConDraft,
   Role,
   Settlement,
   Settings,
@@ -35,11 +38,16 @@ export interface Snapshot {
   paperworkRequests?: PaperworkRequest[];
   /** Office only. */
   plan?: PlanView;
+  /** Office only: rate cons that came by email, waiting to be booked. */
+  rateConDrafts?: RateConDraft[];
+  /** Office only: Gmail forwarding confirmations to open. */
+  emailVerifications?: EmailVerification[];
 }
 
 export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
 
-export type NewLoad = Omit<Load, 'id' | 'status'> & { allowDuplicate?: boolean };
+/** draftId: booking a rate con that came by email (its pages become the rate con, the draft closes). */
+export type NewLoad = Omit<Load, 'id' | 'status'> & { allowDuplicate?: boolean; draftId?: string };
 export type AccessorialReport = Omit<
   Accessorial,
   'id' | 'status' | 'unit' | 'quantity' | 'customerRate' | 'driverRate' | 'billCustomer' | 'payDriver' | 'reportedAt'
@@ -115,6 +123,18 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string }): Promise<Broker>;
+  /** Email a sent invoice again, to the broker's billing email as it is now. */
+  resendInvoice(invoiceId: string): Promise<Invoice>;
+  // Rate cons by email
+  dismissRateConDraft(id: string): Promise<void>;
+  /** A revised rate con: attach it to the booked load (default: the load with the same number). */
+  attachRateConDraft(id: string, loadId?: string): Promise<void>;
+  /** Demo: a sample "emailed rate con". */
+  sampleRateConDraft(): Promise<void>;
+  rotateInboundAddress(): Promise<void>;
+  dismissEmailVerification(id: string): Promise<void>;
+  emailStatus(): Promise<EmailStatus>;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +154,24 @@ const fresh = (): Snapshot & { officeUsers: OfficeUser[] } =>
     brokers: seed.brokers,
     settings: seed.settings,
     paperworkRequests: [] as PaperworkRequest[],
+    rateConDrafts: [sampleDraft()],
+    emailVerifications: [] as EmailVerification[],
   });
+
+/** Offline demo: one rate con "emailed" by a broker, ready to book. */
+function sampleDraft(): RateConDraft {
+  const day = (n: number, h: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    d.setHours(h, 0, 0, 0);
+    return d.toISOString();
+  };
+  return {
+    id: uid('rcd'), createdAt: new Date().toISOString(), fromAddr: 'dispatch@bluewater.example', subject: 'Rate confirmation BW-11088', knownSender: true,
+    fileName: 'RateCon_BW-11088.pdf', source: 'sample', lowConfidence: ['pickupNumber', 'deliveryAt'], pages: [{ uri: 'sample:ratecon' }],
+    fields: { loadNumber: 'BW-11088', pickupNumber: 'PU 55377', brokerId: 'b2', brokerName: 'Bluewater Logistics', pickupCity: 'Little Rock, AR', pickupAt: day(2, 8), deliveryCity: 'Louisville, KY', deliveryAt: day(3, 10), rate: 3500, miles: 512, commodity: 'Canned goods', weightLbs: 41000 },
+  };
+}
 
 let db = fresh();
 let invoiceSeq = 1042;
@@ -166,6 +203,8 @@ function makeDoc(loadId: string | undefined, type: DocType, pages: DocPage[], by
   };
 }
 
+const liveOnly = (): Promise<never> => Promise.reject(new Error('This needs the live server. This is the offline demo.'));
+
 export const mockApi: HaulbookApi = {
   kind: 'offline',
   async snapshot() {
@@ -175,7 +214,8 @@ export const mockApi: HaulbookApi = {
 
   async createLoad(input, rateCon) {
     await wait();
-    const { allowDuplicate, ...fields } = input;
+    const { allowDuplicate, draftId, ...fields } = input;
+    if (draftId) db.rateConDrafts = (db.rateConDrafts ?? []).filter((d) => d.id !== draftId);
     if (!allowDuplicate && db.loads.some((l) => l.loadNumber.toLowerCase() === fields.loadNumber.trim().toLowerCase()))
       throw Object.assign(new Error(`Load #${fields.loadNumber} is already booked. Book it again only if the broker reused the number.`), { status: 409, data: { duplicate: true } });
     if (new Date(fields.deliveryAt) < new Date(fields.pickupAt)) throw new Error('Delivery is before pickup. Check the dates.');
@@ -449,6 +489,33 @@ export const mockApi: HaulbookApi = {
     }
     return { from, to, drivers };
   },
+
+  async updateBroker(id: string, patch: Partial<Broker>) {
+    await wait();
+    const b = must(db.brokers.find((x) => x.id === id), 'Broker');
+    Object.assign(b, patch, patch.email !== undefined ? { emailBouncedAt: undefined } : {});
+    return clone(b);
+  },
+  resendInvoice: () => liveOnly(),
+  async dismissRateConDraft(id: string) {
+    db.rateConDrafts = (db.rateConDrafts ?? []).filter((d) => d.id !== id);
+  },
+  async attachRateConDraft(id: string, loadId?: string) {
+    const d = must((db.rateConDrafts ?? []).find((x) => x.id === id), 'Draft');
+    const target = loadId ?? d.duplicateOf?.loadId;
+    if (!target) throw new Error('Pick the load to attach it to.');
+    db.documents = db.documents.filter((x) => !(x.loadId === target && x.type === 'rate_con'));
+    db.documents.push({ ...makeDoc(target, 'rate_con', d.pages, 'office'), reviewStatus: 'accepted' });
+    db.rateConDrafts = (db.rateConDrafts ?? []).filter((x) => x.id !== id);
+  },
+  async sampleRateConDraft() {
+    db.rateConDrafts = [sampleDraft(), ...(db.rateConDrafts ?? [])];
+  },
+  rotateInboundAddress: () => liveOnly(),
+  async dismissEmailVerification(id: string) {
+    db.emailVerifications = (db.emailVerifications ?? []).filter((v) => v.id !== id);
+  },
+  emailStatus: () => liveOnly(),
 };
 
 export function resetOfflineDemo() {

@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -189,6 +189,14 @@ export function httpApi(token: string): HaulbookApi {
     planPortal: () => call<{ url: string }>('POST', '/plan/portal', {}),
     updateOfficeUser: (id, patch) => call<OfficeUser>('PATCH', `/users/${id}`, patch),
     settlements: (from, to) => call<{ from: string; to: string; drivers: Settlement[] }>('GET', `/reports/settlements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    updateBroker: (id, patch) => call<Broker>('PATCH', `/brokers/${id}`, patch),
+    resendInvoice: (id) => call<Invoice>('POST', `/invoices/${id}/resend`),
+    dismissRateConDraft: async (id) => void (await call('POST', `/rate-con-drafts/${id}/dismiss`)),
+    attachRateConDraft: async (id, loadId) => void (await call('POST', `/rate-con-drafts/${id}/attach`, { loadId })),
+    sampleRateConDraft: async () => void (await call('POST', '/rate-con-drafts/sample', {})),
+    rotateInboundAddress: async () => void (await call('POST', '/settings/inbound-address/rotate', {})),
+    dismissEmailVerification: async (id) => void (await call('POST', `/inbound-emails/${id}/dismiss`)),
+    emailStatus: () => call<EmailStatus>('GET', '/email/status'),
   };
 }
 

@@ -235,6 +235,66 @@ export async function migrate() {
     "closedAt" timestamptz
   );
   create index if not exists paperwork_requests_open on paperwork_requests ("companyId", "closedAt");
+  -- Email in and out (plan 01). Every email HaulBook sends, with its Resend id and delivery state.
+  create table if not exists email_messages (
+    id text primary key,
+    "companyId" text,
+    "resendId" text unique,
+    kind text not null,
+    "to" jsonb not null,
+    "invoiceIds" jsonb not null default '[]'::jsonb,
+    status text not null default 'sent',
+    error text,
+    "createdAt" timestamptz not null default now(),
+    "lastEventAt" timestamptz
+  );
+  create index if not exists email_messages_company on email_messages ("companyId", "createdAt");
+  -- Resend (Svix) webhook deliveries already handled, so a replay changes nothing.
+  create table if not exists resend_events (id text primary key, type text, "receivedAt" timestamptz not null default now());
+  -- A broker's billing email that bounced (cleared when the email is changed).
+  alter table brokers add column if not exists "emailBouncedAt" timestamptz;
+  -- Each company's rate con address: <slug>-<token>@INBOUND_EMAIL_DOMAIN. The token routes; rotating retires the old one.
+  alter table companies add column if not exists "inboundToken" text default substr(md5(random()::text || clock_timestamp()::text), 1, 12);
+  update companies set "inboundToken" = substr(md5(random()::text || id || clock_timestamp()::text), 1, 12) where "inboundToken" is null;
+  create unique index if not exists companies_inbound_token on companies ("inboundToken");
+  alter table companies add column if not exists "inboundRetired" jsonb not null default '[]'::jsonb;
+  create table if not exists inbound_emails (
+    id text primary key,
+    "companyId" text not null,
+    "resendEmailId" text not null unique,
+    "fromAddr" text not null default '',
+    subject text not null default '',
+    "receivedAt" timestamptz not null default now(),
+    status text not null default 'new',
+    kind text not null default 'mail',
+    "verifyLink" text,
+    tries integer not null default 0,
+    error text
+  );
+  create index if not exists inbound_emails_company on inbound_emails ("companyId", "receivedAt");
+  create table if not exists rate_con_drafts (
+    id text primary key,
+    "companyId" text not null,
+    "inboundEmailId" text,
+    "attachmentId" text,
+    "fileName" text,
+    "pageKeys" jsonb not null default '[]'::jsonb,
+    fields jsonb not null default '{}'::jsonb,
+    "lowConfidence" jsonb not null default '[]'::jsonb,
+    stops jsonb not null default '[]'::jsonb,
+    source text,
+    reason text,
+    "fromAddr" text not null default '',
+    subject text not null default '',
+    "knownSender" boolean not null default false,
+    "brokerId" text,
+    "duplicateOfLoadId" text,
+    status text not null default 'open',
+    "loadId" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists rate_con_drafts_attachment on rate_con_drafts ("inboundEmailId", "attachmentId");
+  create index if not exists rate_con_drafts_open on rate_con_drafts ("companyId", status, "createdAt");
   `);
 }
 
@@ -247,7 +307,7 @@ export function row<T = any>(r: Record<string, unknown>): T {
     if (v === null || v === undefined) continue;
     if (v instanceof Date) out[k] = v.toISOString();
     else if (NUMERIC.has(k)) out[k] = Number(v);
-    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types')) out[k] = JSON.parse(v);
+    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired')) out[k] = JSON.parse(v);
     else out[k] = v;
   }
   return out as T;

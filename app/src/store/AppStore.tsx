@@ -53,6 +53,14 @@ interface Store {
   addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<void>;
   addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string }): Promise<void>;
+  resendInvoice(invoiceId: string): Promise<void>;
+  // Rate cons by email
+  dismissRateConDraft(id: string): Promise<void>;
+  attachRateConDraft(id: string, loadId?: string): Promise<void>;
+  sampleRateConDraft(): Promise<void>;
+  rotateInboundAddress(): Promise<void>;
+  dismissEmailVerification(id: string): Promise<void>;
 }
 
 const empty: Snapshot = {
@@ -228,6 +236,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       addDriver: after((input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }) => getApi().addDriver(input)),
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
       addBroker: after((input: { name: string; email?: string; mc?: string }) => getApi().addBroker(input)),
+      updateBroker: after(async (id: string, patch: { name?: string; email?: string; mc?: string }) => void (await getApi().updateBroker(id, patch))),
+      resendInvoice: after(async (id: string) => void (await getApi().resendInvoice(id))),
+      dismissRateConDraft: after((id: string) => getApi().dismissRateConDraft(id)),
+      attachRateConDraft: after((id: string, loadId?: string) => getApi().attachRateConDraft(id, loadId)),
+      sampleRateConDraft: after(() => getApi().sampleRateConDraft()),
+      rotateInboundAddress: after(() => getApi().rotateInboundAddress()),
+      dismissEmailVerification: after((id: string) => getApi().dismissEmailVerification(id)),
     }),
     [ready, loading, error, data, session, start, signOut, refresh, after, orQueue, outbox, flushOutbox],
   );

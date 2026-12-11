@@ -1,27 +1,10 @@
 import { Client } from 'basic-ftp';
 import { Readable } from 'node:stream';
-import { env, has } from './env';
 
-// ---------------------------------------------------------------- email (Resend)
+// ---------------------------------------------------------------- email (Resend): see mail.ts
 
-export interface Attachment { filename: string; content: Uint8Array }
-
-export async function sendEmail(to: string[], subject: string, html: string, attachments: Attachment[] = []) {
-  if (!has.email()) throw new Error('Email is not configured (set RESEND_API_KEY and EMAIL_FROM).');
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.resendKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      from: env.emailFrom,
-      to,
-      subject,
-      html,
-      attachments: attachments.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString('base64') })),
-    }),
-  });
-  if (!res.ok) throw new Error(`Email failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
-  return (await res.json()) as { id: string };
-}
+export type { Attachment } from './mail';
+import type { Attachment } from './mail';
 
 // ---------------------------------------------------------------- FTP (RTS and other factors that take batches by FTP)
 

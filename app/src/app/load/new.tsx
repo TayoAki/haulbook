@@ -1,8 +1,8 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { datUrl, rateConSourceLabel } from '../../lib/format';
-import { getApi, type NewLoad } from '../../api';
+import { getApi, type NewLoad, type RateConExtraction } from '../../api';
 import { DateStepper } from '../../components/DateStepper';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
 import { capturePage, samplePage } from '../../lib/capture';
@@ -19,7 +19,10 @@ const at = (days: number, h: number) => {
 };
 
 export default function NewLoad() {
-  const { data, createLoad, session } = useStore();
+  const { data, createLoad, session, attachRateConDraft } = useStore();
+  // Opened from "Rate cons by email": the draft fills the form, and booking closes it.
+  const { draft: draftId } = useLocalSearchParams<{ draft?: string }>();
+  const draft = draftId ? data.rateConDrafts?.find((d) => d.id === draftId) : undefined;
   const [stops, setStops] = useState<LoadStop[]>([]);
   const [coDriverId, setCoDriverId] = useState('');
   const [dup, setDup] = useState<string | null>(null);
@@ -47,6 +50,38 @@ export default function NewLoad() {
   const [readBy, setReadBy] = useState('');
   const [bookedFrom, setBookedFrom] = useState<LoadSource>('broker');
   const [sourceRef, setSourceRef] = useState('');
+  /** Put a reading (from "Read rate con" or an emailed draft) into the form. */
+  function fill({ fields, lowConfidence, pages, stops: readStops, source: by }: RateConExtraction) {
+    setReadBy(rateConSourceLabel(by));
+    if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type })));
+    // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
+    if (pages?.length) setRateCon(pages);
+    setF((p) => ({
+      ...p,
+      loadNumber: fields.loadNumber || p.loadNumber,
+      pickupNumber: fields.pickupNumber || p.pickupNumber,
+      brokerId: fields.brokerId ?? p.brokerId,
+      pickupCity: fields.pickupCity || p.pickupCity,
+      pickupAt: fields.pickupAt ?? p.pickupAt,
+      deliveryCity: fields.deliveryCity || p.deliveryCity,
+      deliveryAt: fields.deliveryAt ?? p.deliveryAt,
+      rate: fields.rate != null ? String(fields.rate) : p.rate,
+      miles: fields.miles != null ? String(fields.miles) : p.miles,
+      commodity: fields.commodity ?? p.commodity,
+      weightLbs: fields.weightLbs != null ? String(fields.weightLbs) : p.weightLbs,
+    }));
+    setFlags(new Set(lowConfidence as string[]));
+    if (!fields.brokerId && fields.brokerName) setAiMsg(`Broker on the rate con: ${fields.brokerName}. Pick it below or add it under Brokers.`);
+  }
+
+  const [filledFrom, setFilledFrom] = useState<string | null>(null);
+  // Fill once per draft, as soon as it's in the data (a deep link can open before the data arrives).
+  if (draft && filledFrom !== draft.id) {
+    setFilledFrom(draft.id);
+    fill({ fields: draft.fields as RateConExtraction['fields'], lowConfidence: draft.lowConfidence as RateConExtraction['lowConfidence'], pages: draft.pages, stops: draft.stops, source: draft.source });
+    if (draft.reason) setAiMsg(draft.reason);
+  }
+
   async function readRateCon(source: 'camera' | 'library' | 'sample') {
     const page = source === 'sample' ? samplePage('ratecon') : await capturePage(source);
     if (!page) return;
@@ -54,27 +89,7 @@ export default function NewLoad() {
     setAiMsg(null);
     setReading(true);
     try {
-      const { fields, lowConfidence, pages, stops: readStops, source: by } = await getApi().extractRateCon([page]);
-      setReadBy(rateConSourceLabel(by));
-      if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type })));
-      // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
-      if (pages?.length) setRateCon(pages);
-      setF((p) => ({
-        ...p,
-        loadNumber: fields.loadNumber || p.loadNumber,
-        pickupNumber: fields.pickupNumber || p.pickupNumber,
-        brokerId: fields.brokerId ?? p.brokerId,
-        pickupCity: fields.pickupCity || p.pickupCity,
-        pickupAt: fields.pickupAt ?? p.pickupAt,
-        deliveryCity: fields.deliveryCity || p.deliveryCity,
-        deliveryAt: fields.deliveryAt ?? p.deliveryAt,
-        rate: fields.rate != null ? String(fields.rate) : p.rate,
-        miles: fields.miles != null ? String(fields.miles) : p.miles,
-        commodity: fields.commodity ?? p.commodity,
-        weightLbs: fields.weightLbs != null ? String(fields.weightLbs) : p.weightLbs,
-      }));
-      setFlags(new Set(lowConfidence as string[]));
-      if (!fields.brokerId && fields.brokerName) setAiMsg(`Broker on the rate con: ${fields.brokerName}. Pick it below or add it under Brokers.`);
+      fill(await getApi().extractRateCon([page]));
     } catch (e) {
       setAiMsg(`${e instanceof Error ? e.message : 'Could not read it'} The page is still attached; fill in the details by hand.`);
     } finally {
@@ -109,6 +124,7 @@ export default function NewLoad() {
       allowDuplicate: allowDuplicate || undefined,
       source: bookedFrom,
       sourceRef: sourceRef.trim() || undefined,
+      draftId: draft?.id,
     };
     try {
       const load = await createLoad(input, rateCon);
@@ -175,6 +191,14 @@ export default function NewLoad() {
         )}
       </Card>
 
+      {draft ? (
+        <Banner tone={draft.knownSender ? 'blue' : 'amber'} icon="mail-outline" title={`Emailed by ${draft.fromAddr || 'unknown sender'}`}
+          body={draft.knownSender ? draft.subject : `Unknown sender. Check this is a real rate con before booking. ${draft.subject}`} />
+      ) : null}
+      {draft?.duplicateOf ? (
+        <Banner tone="red" icon="copy-outline" title={`#${draft.duplicateOf.loadNumber} is already booked`} body="A revised rate con? Attach it to that load instead of booking a second one." action="Attach"
+          onAction={async () => { await attachRateConDraft(draft.id); router.replace(`/load/${draft.duplicateOf!.loadId}`); }} />
+      ) : null}
       {aiMsg ? <Banner tone="amber" title={aiMsg} /> : null}
       {dup ? <Banner tone="red" icon="copy-outline" title={dup} action="Book anyway" onAction={() => save(true)} /> : null}
 

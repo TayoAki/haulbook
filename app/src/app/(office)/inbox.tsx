@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { DocReview, REVIEW } from '../../components/DocReview';
+import { EmailDrafts } from '../../components/EmailDrafts';
 import { Empty, H1, HStack, Icon, Muted, PaperThumb, Pill, Screen, Segmented, useWide } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtDayTime } from '../../lib/format';
@@ -70,6 +71,7 @@ export default function Inbox() {
       <Screen safeTop>
         <H1 style={{ marginTop: 4 }}>Document inbox</H1>
         <Muted>Scans from drivers, with the text their phone read.</Muted>
+        <EmailDrafts />
         {filters}
         {rows}
       </Screen>
@@ -83,7 +85,10 @@ export default function Inbox() {
           <H1 style={{ fontSize: 26 }}>Document inbox</H1>
           {filters}
         </View>
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 30, gap: 6 }}>{rows}</ScrollView>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 30, gap: 6 }}>
+          <EmailDrafts />
+          {rows}
+        </ScrollView>
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 24, paddingBottom: 60 }}>
         {current ? <DocReview doc={current} wide onDone={next} /> : <Empty icon="document-outline" title="Pick a scan to review" />}

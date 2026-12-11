@@ -14,7 +14,7 @@ type Tab = 'ready' | 'missing' | 'sent';
 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
-  const { data, readinessOf, markPaid, markFunded, syncQuickBooks } = useStore();
+  const { data, readinessOf, markPaid, markFunded, syncQuickBooks, resendInvoice } = useStore();
   const exportMode = data.settings?.billingMode !== 'direct' && (data.settings?.factorMethod ?? 'export') === 'export';
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [rowErr, setRowErr] = useState<string | null>(null);
@@ -139,6 +139,7 @@ export default function Billing() {
                   <Muted>{invoiceTimeline(inv)}</Muted>
                   <HStack gap={6} style={{ marginTop: 8, flexWrap: 'wrap' }}>
                     <Pill {...statusPill(inv)} />
+                    {inv.emailStatus ? <Pill {...emailPill(inv.emailStatus.status)} /> : null}
                     {inv.fundedAt ? <Pill label={`Funded ${formatMoney(inv.fundedAmount ?? inv.total)}`} tone="blue" icon="cash-outline" /> : null}
                     {data.settings.integrations.quickbooks || qb !== 'not_connected' ? (
                       <Pill label={qb === 'synced' ? 'In QuickBooks' : qb === 'error' ? 'QuickBooks failed' : qb === 'voided' ? 'Voided in QuickBooks' : qb === 'deleted' ? 'Deleted in QuickBooks' : 'Not in QuickBooks'} tone={qb === 'synced' ? 'neutral' : qb === 'not_connected' ? 'neutral' : 'red'} />
@@ -151,6 +152,13 @@ export default function Billing() {
                     ) : null}
                     {inv.status === 'sent' && !inv.fundedAt && data.settings.billingMode !== 'direct' ? (
                       <Link label="Mark funded" busy={rowBusy === `f${inv.id}`} onPress={() => act(`f${inv.id}`, () => markFunded(inv.id))} />
+                    ) : null}
+                    {inv.sentVia === 'broker_email' && (inv.emailStatus?.status === 'bounced' || inv.emailStatus?.status === 'failed') ? (
+                      <Link label="Fix email and resend" busy={rowBusy === `r${inv.id}`} onPress={() => {
+                        const broker = data.brokers.find((b) => b.id === load?.brokerId);
+                        if (broker?.emailBouncedAt) router.push('/brokers');
+                        else act(`r${inv.id}`, () => resendInvoice(inv.id));
+                      }} />
                     ) : null}
                     {inv.status === 'sent' ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => act(`p${inv.id}`, () => markPaid(inv.id))} /> : null}
                     {data.settings.integrations.quickbooks && qb !== 'synced' ? (
@@ -175,6 +183,15 @@ function Link({ label, onPress, busy }: { label: string; onPress: () => void; bu
       <Body style={{ color: colors.accent, fontWeight: '700', opacity: busy ? 0.5 : 1 }}>{busy ? `${label}…` : label}</Body>
     </Pressable>
   );
+}
+
+/** Delivery of the last email with this invoice. The invoice's own status doesn't change. */
+function emailPill(st: NonNullable<Invoice['emailStatus']>['status']): { label: string; tone: 'green' | 'red' | 'neutral'; icon: 'mail-outline' } {
+  if (st === 'delivered') return { label: 'Delivered', tone: 'green', icon: 'mail-outline' };
+  if (st === 'bounced') return { label: 'Bounced', tone: 'red', icon: 'mail-outline' };
+  if (st === 'complained') return { label: 'Marked as spam', tone: 'red', icon: 'mail-outline' };
+  if (st === 'failed') return { label: 'Email failed', tone: 'red', icon: 'mail-outline' };
+  return { label: 'Emailed', tone: 'neutral', icon: 'mail-outline' };
 }
 
 function statusPill(inv: Invoice): { label: string; tone: 'green' | 'amber' | 'blue' | 'neutral' } {
