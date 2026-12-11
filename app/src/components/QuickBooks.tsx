@@ -69,7 +69,7 @@ export function QuickBooksRows({ s, live, wide }: { s: Settings; live: boolean; 
 
   const sub = status === 'connected' ? `Connected to ${i.quickbooksCompany || 'your QuickBooks company'}`
     : status === 'needs_reconnect' ? 'Connection lost. Invoices wait until you reconnect.'
-    : i.quickbooksComingSoon ? 'Coming soon for your account'
+    : i.quickbooksComingSoon ? 'Coming soon. Invoicing, packets and factoring work without it.'
     : !i.quickbooksAvailable ? (i.quickbooksSetupNote ?? 'Not set up on the server yet')
     : 'Optional. Invoicing works without it';
   const right = status === 'connected' ? <Pill label="Connected" tone="green" />

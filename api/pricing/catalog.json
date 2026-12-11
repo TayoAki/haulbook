@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.6",
+  "version": "2026-12-11.7",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },
@@ -14,7 +14,7 @@
   "features": {
     "scan_packets": { "label": "Driver scanning and invoice packets", "status": "live" },
     "ai_reading": { "label": "AI rate con reading and POD checks", "status": "live" },
-    "quickbooks": { "label": "QuickBooks Online sync", "status": "live" },
+    "quickbooks": { "label": "QuickBooks Online sync", "status": "coming" },
     "factor_packets": { "label": "Factor-ready packets (export, email or FTP)", "status": "live" },
     "extra_charges": { "label": "Extra charges: detention, lumper, layover", "status": "live" },
     "paperwork_requests": { "label": "Ask drivers for missing paperwork", "status": "live" },

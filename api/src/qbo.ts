@@ -223,7 +223,8 @@ export async function integrationInfo(companyId: string) {
     quickbooksError: st?.status === 'needs_reconnect' ? st.lastError ?? null : null,
     /** Reconnect before this date (the refresh token's 5-year limit is near). */
     quickbooksReconnectBy: soon ? new Date(st!.refreshExpiresAt!).toISOString().slice(0, 10) : null,
-    quickbooksComingSoon: a === 'coming_soon',
+    // Until Intuit approves the app and keys are set, QuickBooks reads "Coming soon" (not a setup error).
+    quickbooksComingSoon: a !== 'ok' && st?.status !== 'connected' && st?.status !== 'needs_reconnect',
     quickbooksSetupNote: a === 'not_configured' ? setupProblem() : null,
     quickbooksEnvironment: env.qbo.environment,
   };
