@@ -25,7 +25,7 @@ export interface CatalogPlan {
   officeSeats: Allowance;
   drivers: Allowance;
   loadsPerMonth: Allowance;
-  /** Track plan: billed per active truck (included 0, extraCents = the price per truck). Absent = trucks aren't billed. */
+  /** Track plan: active trucks past `included` are billed at extraCents each (Track: 3 included in its $27 base). Absent = trucks aren't billed. */
   trucks?: Allowance;
   /** "tracking": a tracking-only office (Map, Trucks, Drivers, Settings); everything else answers 402 upgrade. */
   officeScope?: 'full' | 'tracking';
@@ -302,7 +302,7 @@ export async function checkLimit(companyId: string, kind: LimitKind, confirmed =
     throw new PlanError(402, `Your ${p.name} plan includes ${a.included} ${noun}. Upgrade in Settings → Plan, or turn one off first.`, { upgrade: true, limit: kind });
   if (p.subscribed && !confirmed)
     throw new PlanError(402, kind === 'trucks'
-      ? `This adds a truck at $${(a.extraCents / 100).toFixed(2)} a month (${used + 1} trucks in all).`
+      ? `This adds a truck at $${(a.extraCents / 100).toFixed(2)} a month (${used + 1} trucks in all${a.included ? `, ${a.included} included in your plan` : ''}).`
       : `This adds an extra ${one} at $${(a.extraCents / 100).toFixed(2)} a month.`, { confirm: true, limit: kind, extraCents: a.extraCents });
 }
 

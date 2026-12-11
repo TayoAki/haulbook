@@ -10,8 +10,9 @@ import type { Catalog, CatalogPlan } from './plans';
  *   hb_<plan>_<month|year>_c<catalogId>          base price
  *   hb_<plan>_driver_<month|year>_c<catalogId>   each extra driver
  *   hb_<plan>_seat_<month|year>_c<catalogId>     each extra office seat
- *   hb_<plan>_truck_<month|year>_c<catalogId>    each active truck past the included ones (Track: every truck)
- * A plan with monthlyCents 0 and a truck price (Track) has no base line: its subscription is the truck line alone.
+ *   hb_<plan>_truck_<month|year>_c<catalogId>    each active truck past the included ones (Track: past 3)
+ * Track has a base line ($27, 3 trucks included) and a truck line for every active truck past 3 (quantity 0 until then).
+ * A plan with monthlyCents 0 and a truck price would have no base line: its subscription is the truck line alone.
  */
 
 const base = () => env.stripe.apiBase || 'https://api.stripe.com';
@@ -100,7 +101,7 @@ async function priceIds(keys: string[]) {
   return map;
 }
 
-/** Track: no base price, billed per truck only. */
+/** A plan with no base price, billed per truck only (none today: Track has a $27 base since catalog 2026-12-11.10). */
 const perTruckOnly = (p: CatalogPlan) => !p.monthlyCents && !!p.trucks?.extraCents;
 
 /** The subscription lines for a plan at today's usage: base + extra drivers + extra seats + trucks (Track). */
@@ -234,7 +235,7 @@ export function verifyWebhook(raw: string, header: string | undefined, now = Dat
 export async function applyStripeSubscription(sub: any) {
   const companyId = sub?.metadata?.companyId;
   if (!companyId) return;
-  // Track subscriptions have no base line: their truck line names the plan.
+  // Per-truck-only subscriptions (Track before 2026-12-11.10) have no base line: their truck line names the plan.
   const baseItem = sub.items?.data?.find((it: any) => parseLookup(it.price?.lookup_key)?.part === '')
     ?? sub.items?.data?.find((it: any) => parseLookup(it.price?.lookup_key)?.part === 'truck') ?? sub.items?.data?.[0];
   const parsed = parseLookup(baseItem?.price?.lookup_key);

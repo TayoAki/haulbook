@@ -25,7 +25,7 @@ export default function OfficeLayout() {
   if (!loaded) return null;
   if (session?.role !== 'office') return <Redirect href="/" />;
   const wide = width >= WIDE;
-  // Track plan: a tracking-only office (Map, Trucks, Drivers, Settings). The rest is hidden until they upgrade.
+  // Track plan: a tracking-only office (Map, Trucks, Drivers, Routes, Settings). The rest is hidden until they upgrade.
   const track = isTrackOffice(data.plan);
   if (track && TRACK_HIDDEN.has(path)) return <Redirect href="/map" />;
   const mapOn = track || !!data.plan?.features?.includes('truck_tracking');
@@ -38,6 +38,8 @@ export default function OfficeLayout() {
     { name: 'map', label: 'Map', icon: 'map-outline', section: 'Fleet' },
     { name: 'trucks', label: 'Trucks', icon: 'bus-outline', section: 'Fleet' },
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Fleet' },
+    // Track includes route optimization: plan routes from addresses and export them (loads need Fleet).
+    { name: 'routes', label: 'Routes', icon: 'git-network-outline', section: 'Fleet', href: '/routes' },
     { name: 'settings', label: 'Settings', icon: 'settings-outline', section: 'Company' },
   ] : [
     { name: 'home', label: 'Today', icon: 'today-outline', badge: toReview, section: 'Work' },

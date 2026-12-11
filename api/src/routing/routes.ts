@@ -4,7 +4,10 @@ import type { Hono } from 'hono';
 import { officeOnly, type Env } from '../auth';
 import { json, row, rows, sql } from '../db';
 import { geocodeAddress, ProviderDown } from '../mileage';
-import { PlanError, requireFeature } from '../plans';
+import { PlanError, requireFeature, trackingOnly } from '../plans';
+import { env } from '../env';
+import { escapeHtml } from '../outbound';
+import { fileUrl, putFile } from '../storage';
 import { profileFor } from '../trucks';
 import { cleanRoutingSettings, routingSettings, routingStatus, RoutingError } from './config';
 import { fuelPriceFor, routeOptions } from './cost';
@@ -25,6 +28,34 @@ export function routingErrorOf(err: unknown) {
 async function settingsOf(companyId: string) {
   const [c] = await sql`select settings from companies where id = ${companyId}`;
   return (typeof c?.settings === 'string' ? JSON.parse(c.settings) : c?.settings) ?? {};
+}
+
+/** Track plan: no loads. Planning from addresses is fine; anything load-based is part of the full office. */
+async function noLoadsOnTrack(companyId: string, what: string) {
+  if (env.billingEnforce && (await trackingOnly(companyId)))
+    throw new PlanError(402, `Upgrade to Fleet to ${what}. Track plans routes from addresses; you can export them.`, { upgrade: true, feature: 'full_office' });
+}
+
+const csvCell = (v: unknown) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+
+/** A planned day as a CSV (one row per stop) and a printable list per truck (one page each). */
+function planExports(plan: any) {
+  const tz = plan.timeZone || 'America/Chicago';
+  const time = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }) : '');
+  const head = ['day', 'truck', 'driver', 'stop', 'kind', 'name', 'address', 'city', 'eta', 'window_start', 'window_end', 'lat', 'lng', 'route_miles', 'route_drive_min', 'route_cost'];
+  const out = [head.join(',')];
+  for (const r of plan.routes ?? [])
+    (r.stops as any[]).forEach((st, i) => out.push([plan.day, r.unit, r.driverName ?? '', i + 1, st.kind, st.label, st.address, st.city, time(st.eta), time(st.windowStart), time(st.windowEnd), st.lat, st.lng, r.miles, r.driveMin, r.cost].map(csvCell).join(',')));
+  const pages = (plan.routes ?? []).filter((r: any) => r.stops.length).map((r: any) => `<section>
+<h1>${escapeHtml(r.unit)}${r.driverName ? ` · ${escapeHtml(r.driverName)}` : ''}</h1>
+<p>${escapeHtml(plan.day)} · ${r.stops.length} stops · ${r.miles} mi · ${Math.floor(r.driveMin / 60)} h ${r.driveMin % 60} min driving · leaves ${escapeHtml(time(r.startAt))}${r.returnsToYard ? ' · back to the yard' : ''}</p>
+<table><tr><th>#</th><th>Stop</th><th>Address</th><th>ETA</th><th>Window</th><th>Done</th></tr>
+${(r.stops as any[]).map((st, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(st.label)}</td><td>${escapeHtml(st.address ?? st.city ?? '')}</td><td>${escapeHtml(time(st.eta))}</td><td>${escapeHtml([time(st.windowStart), time(st.windowEnd)].filter(Boolean).join('–'))}</td><td>☐</td></tr>`).join('\n')}
+</table></section>`);
+  const html = `<!doctype html><meta charset="utf-8"><title>Routes ${escapeHtml(plan.day)}</title>
+<style>body{font:13px system-ui;margin:24px}section{page-break-after:always}h1{font-size:20px;margin:0 0 4px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}</style>
+${pages.join('\n') || '<p>No stops on this plan.</p>'}`;
+  return { csv: out.join('\n') + '\n', html };
 }
 
 const finite = (x: number) => (Number.isFinite(x) ? x : null);
@@ -198,7 +229,9 @@ export function registerRouting(app: Hono<Env>, deps: { request: (path: string, 
   app.post('/routing/plans', officeOnly, async (c) => {
     const s = c.get('session');
     await gate(s.companyId);
-    const plan = await planDay(s.companyId, s.userId, await c.req.json<any>().catch(() => ({})));
+    const body = await c.req.json<any>().catch(() => ({}));
+    if (Array.isArray(body?.loadIds) && body.loadIds.length) await noLoadsOnTrack(s.companyId, 'plan routes from loads');
+    const plan = await planDay(s.companyId, s.userId, body);
     return c.json(withMaps(s.companyId, plan), 201);
   });
   app.get('/routing/plans/:id', officeOnly, async (c) => {
@@ -206,10 +239,22 @@ export function registerRouting(app: Hono<Env>, deps: { request: (path: string, 
     await gate(s.companyId);
     return c.json(withMaps(s.companyId, await getPlan(s.companyId, c.req.param('id')!)));
   });
+  /** Export a planned day: CSV (one row per stop) and a printable list per truck. Links expire in an hour. */
+  app.post('/routing/plans/:id/export', officeOnly, async (c) => {
+    const s = c.get('session');
+    await gate(s.companyId);
+    const plan = await getPlan(s.companyId, c.req.param('id')!);
+    const { csv, html } = planExports(plan);
+    const base = `${s.companyId}/routes/${plan.id}`;
+    await putFile(`${base}.csv`, new TextEncoder().encode(csv), 'text/csv');
+    await putFile(`${base}.html`, new TextEncoder().encode(html), 'text/html; charset=utf-8');
+    return c.json({ csvUrl: fileUrl(`${base}.csv`), printUrl: fileUrl(`${base}.html`) });
+  });
   /** "Create loads": assigns the plan's loads and books its CSV stops as loads, per truck. */
   app.post('/routing/plans/:id/commit', officeOnly, async (c) => {
     const s = c.get('session');
     await gate(s.companyId);
+    await noLoadsOnTrack(s.companyId, 'turn routes into loads');
     const r = await commitPlan(s.companyId, c.req.param('id')!, await c.req.json<any>().catch(() => ({})), caller(c.req.header('authorization') ?? ''));
     return c.json(r, r.created.length || r.assigned.length ? 200 : 422);
   });

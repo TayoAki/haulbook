@@ -9,7 +9,7 @@ import { colors, radius } from '../theme';
 
 type Use = 'track' | 'full';
 const USES: { value: Use; icon: IconName; title: string; body: string; price: string }[] = [
-  { value: 'track', icon: 'map-outline', title: 'Track my trucks', body: 'See every truck on a map, from your ELD or your drivers’ phones. Share a truck’s location with a link.', price: '$9 per truck a month · 14-day free trial' },
+  { value: 'track', icon: 'map-outline', title: 'Track my trucks', body: 'See every truck on a map, from your ELD or your drivers’ phones. Share a truck’s location with a link.', price: '$27/month for up to 3 trucks, then $9 per truck · 14-day free trial' },
   { value: 'full', icon: 'receipt-outline', title: 'Run loads and billing', body: 'Book loads, dispatch, driver paperwork, invoices and factoring, driver pay. The truck map is included.', price: 'Fleet plan, $99 a month · 14-day free trial' },
 ];
 

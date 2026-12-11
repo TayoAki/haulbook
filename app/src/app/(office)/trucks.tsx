@@ -1,5 +1,5 @@
-// Trucks: add, take out of service, see who drives each and whether the ELD is matched. On the Track plan each active
-// truck is $9 a month, so a paying company confirms before one more is added (like extra drivers).
+// Trucks: add, take out of service, see who drives each and whether the ELD is matched. On the Track plan 3 trucks are
+// in the $27 base and each one after that is $9 a month, so a paying company confirms a 4th and later (like extra drivers).
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';

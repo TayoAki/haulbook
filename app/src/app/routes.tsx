@@ -2,7 +2,8 @@
 // windows) and the trucks → Optimize → a route per truck with a map → Create loads (drivers get the usual push).
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Image, Platform, View } from 'react-native';
+import { Image, Linking, Platform, View } from 'react-native';
+import { isTrackOffice } from '../api/track';
 import { hm, routingApi, usd, type CsvStop, type DayView, type PlanRoute, type RoutePlan, type RoutingSettings } from '../api/routing';
 import { Banner, Body, Button, Card, Field, H3, HStack, Muted, Pill, Screen, SectionTitle, useWide } from '../components/ui';
 import { fmtDay, fmtTime } from '../lib/format';
@@ -26,8 +27,10 @@ function pickCsv(): Promise<{ name: string; text: string } | null> {
 }
 
 export default function Routes() {
-  const { session, refresh } = useStore();
+  const { session, refresh, data } = useStore();
   const wide = useWide();
+  // Track plan: routes from addresses only; turning them into loads needs Fleet. Track exports the routes instead.
+  const track = isTrackOffice(data.plan);
   const api = routingApi(session);
   const [day, setDay] = useState(() => addDays(dayStr(new Date()), 1));
   const [view, setView] = useState<DayView | null>(null);
@@ -74,6 +77,12 @@ export default function Routes() {
     } catch (e) { setErr(msg(e)); }
     setBusy(null);
   }
+  async function exportPlan(kind: 'csv' | 'print') {
+    if (!plan) return;
+    setBusy(kind); setErr(null);
+    try { const r = await api.exportPlan(plan.id); await Linking.openURL(kind === 'csv' ? r.csvUrl : r.printUrl); } catch (e) { setErr(msg(e)); }
+    setBusy(null);
+  }
   const toggle = (list: string[], set: (v: string[]) => void, id: string) => set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const stopCount = loadIds.length + csvStops.length;
 
@@ -91,7 +100,9 @@ export default function Routes() {
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 16, alignItems: 'flex-start' }}>
           <View style={{ gap: 10, width: wide ? 380 : '100%' }}>
             <SectionTitle title={`Stops (${stopCount})`} />
-            <Card style={{ gap: 8 }}>
+            {track ? (
+              <Card><Muted>Track plans routes from addresses. Upgrade to Fleet to plan booked loads and turn routes into loads.</Muted></Card>
+            ) : <Card style={{ gap: 8 }}>
               <Muted>Booked loads picking up this day. Local ones are picked.</Muted>
               {view.candidates.length ? view.candidates.map((c) => (
                 <View key={c.loadId} style={{ gap: 2 }}>
@@ -99,7 +110,7 @@ export default function Routes() {
                   <Muted style={{ marginLeft: 32 }}>{fmtTime(c.pickupAt)}–{fmtTime(c.deliveryAt)}{c.miles ? ` · ${c.miles} mi` : ''}{c.local ? '' : ' · long haul'}{c.driverName ? ` · ${c.driverName}` : ''}{c.placed ? '' : ' · not on the map'}</Muted>
                 </View>
               )) : <Muted>No booked loads this day.</Muted>}
-            </Card>
+            </Card>}
             <Card style={{ gap: 8 }}>
               <Body style={{ fontWeight: '700' }}>Add addresses (CSV)</Body>
               <Muted>Columns: address (needed), name, from, to (times like 08:00), pallets, weight, service (minutes), rate.</Muted>
@@ -124,10 +135,21 @@ export default function Routes() {
           </View>
 
           <View style={{ gap: 10, flex: wide ? 1 : undefined, width: wide ? undefined : '100%' }}>
-            {plan ? <PlanView plan={plan} wide={wide} rates={rates} setRates={setRates} /> : (
+            {plan ? <PlanView plan={plan} wide={wide} rates={rates} setRates={setRates} track={track} /> : (
               <Card><Muted>Pick stops and trucks, then Optimize. Each truck gets a route that keeps time windows, truck capacity, the end of the day and the driver's hours.</Muted></Card>
             )}
             {plan ? (
+              <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+                <Button small variant="secondary" icon="download-outline" title="Export CSV" loading={busy === 'csv'} disabled={!plan.routes.some((r) => r.stops.length)} onPress={() => exportPlan('csv')} />
+                <Button small variant="secondary" icon="print-outline" title="Printable list per truck" loading={busy === 'print'} disabled={!plan.routes.some((r) => r.stops.length)} onPress={() => exportPlan('print')} />
+              </HStack>
+            ) : null}
+            {plan && track ? (
+              <View style={{ gap: 8 }}>
+                <Banner tone="amber" icon="arrow-up-circle-outline" title="Upgrade to Fleet to turn routes into loads" action="See plans" onAction={() => router.push('/plan')} />
+                <Button variant="secondary" title="Optimize again" onPress={optimize} />
+              </View>
+            ) : plan ? (
               plan.committedAt ? (
                 <Banner tone="green" icon="checkmark-circle" title={done ?? 'Loads were created from this plan.'} action="Open Dispatch" onAction={() => router.push('/dispatch')} />
               ) : (
@@ -201,7 +223,7 @@ function RoutingSettingsCard({ initial, onSaved }: { initial: RoutingSettings; o
   );
 }
 
-function PlanView({ plan, wide, rates, setRates }: { plan: RoutePlan; wide: boolean; rates: Record<string, string>; setRates: (r: Record<string, string>) => void }) {
+function PlanView({ plan, wide, rates, setRates, track }: { plan: RoutePlan; wide: boolean; rates: Record<string, string>; setRates: (r: Record<string, string>) => void; track: boolean }) {
   const used = plan.routes.filter((r) => r.stops.length);
   return (
     <>
@@ -217,7 +239,7 @@ function PlanView({ plan, wide, rates, setRates }: { plan: RoutePlan; wide: bool
         <Banner tone="amber" title={`${plan.unassigned.length} stop${plan.unassigned.length === 1 ? '' : 's'} didn't fit`} body={plan.unassigned.map((u) => `${u.label}: ${u.text}`).join('\n')} />
       ) : null}
       <View style={{ flexDirection: wide ? 'row' : 'column', flexWrap: 'wrap', gap: 10 }}>
-        {used.map((r) => <RouteCard key={r.truckId} r={r} wide={wide} rate={rates[r.truckId] ?? ''} setRate={(v) => setRates({ ...rates, [r.truckId]: v })} committed={!!plan.committedAt} />)}
+        {used.map((r) => <RouteCard key={r.truckId} r={r} wide={wide} rate={rates[r.truckId] ?? ''} setRate={(v) => setRates({ ...rates, [r.truckId]: v })} committed={!!plan.committedAt || track} />)}
       </View>
       {plan.routes.filter((r) => !r.stops.length).map((r) => <Muted key={r.truckId}>{r.unit}: no stops.</Muted>)}
     </>

@@ -55,6 +55,8 @@ export const routingApi = (s: StoredSession | null | undefined) => ({
   checkCsv: (csv: string) => call<{ stops: CsvStop[]; problems: string[] }>(s, 'POST', '/routing/csv', { csv }),
   plan: (b: { day: string; loadIds: string[]; stops: CsvStop[]; truckIds: string[] }) => call<RoutePlan>(s, 'POST', '/routing/plans', b),
   commit: (planId: string, routes: { truckId: string; rate?: number }[]) => call<{ created: string[]; assigned: string[]; failed: { truckId: string; error: string }[] }>(s, 'POST', `/routing/plans/${planId}/commit`, { routes }),
+  /** CSV (one row per stop) and a printable list per truck: signed links, an hour. */
+  exportPlan: (planId: string) => call<{ csvUrl: string; printUrl: string }>(s, 'POST', `/routing/plans/${planId}/export`, {}),
   setTruck: (truckId: string, patch: { mpg?: number | null; capacityPallets?: number | null; capacityLbs?: number | null }) => call(s, 'PATCH', `/routing/trucks/${truckId}`, patch),
 });
 

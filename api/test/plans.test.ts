@@ -263,7 +263,8 @@ describe.skipIf(!on)('pricing catalog and plans', () => {
   });
 });
 
-// Track plan (tracking only, $9 per truck): the trimmed office answers 402 upgrade, trucks are the Stripe quantity,
+// Track plan (tracking only, $27 a month for up to 3 trucks, then $9 per truck): the trimmed office answers 402 upgrade,
+// trucks past 3 are the Stripe quantity,
 // and the upgrade to Fleet keeps everything.
 describe.skipIf(!on)('Track plan with billing on', () => {
   let t = { token: '', cid: '' };
@@ -275,12 +276,13 @@ describe.skipIf(!on)('Track plan with billing on', () => {
     while (!fn() && Date.now() < end) await Bun.sleep(50);
   }
 
-  test('Stripe sync: a per-truck price ($9 a month, $90 a year) and no base price for Track', async () => {
+  test('Stripe sync: a $27 base price ($270 a year) and a $9 truck price ($90 a year) for Track', async () => {
     const latest = (await call('GET', '/admin/pricing', '', undefined, ADMIN)).json.latest.id;
     await call('POST', `/admin/pricing/${latest}/sync-stripe`, '', {}, ADMIN);
-    expect(S.prices.find((p) => p.lookup_key === `hb_track_truck_month_c${latest}`).unit_amount).toBe(900);
-    expect(S.prices.find((p) => p.lookup_key === `hb_track_truck_year_c${latest}`).unit_amount).toBe(9000);
-    expect(S.prices.some((p) => p.lookup_key === `hb_track_month_c${latest}`)).toBe(false);
+    const price = (k: string) => S.prices.find((p) => p.lookup_key === `${k}_c${latest}`)?.unit_amount;
+    expect([price('hb_track_month'), price('hb_track_year'), price('hb_track_truck_month'), price('hb_track_truck_year')]).toEqual([2700, 27000, 900, 9000]);
+    const choice = (await call('GET', '/plan', (await newCompany()).token)).json.choices.find((p: any) => p.key === 'track');
+    expect(choice).toMatchObject({ monthlyCents: 2700, annualCents: 27000, annualTruckCents: 9000, trucks: { included: 3, extraCents: 900 } });
   });
 
   test('tracking-only office: Map, Trucks, Drivers, Settings and Plan work; everything else is 402 upgrade', async () => {
@@ -294,6 +296,15 @@ describe.skipIf(!on)('Track plan with billing on', () => {
       expect([m, path, x.status, x.json.upgrade]).toEqual([m, path, 402, true]);
     }
     expect((await call('GET', '/loads', t.token)).json.error).toContain('Upgrade to Fleet');
+    // Track includes route optimization: planning from addresses and exports work; loads and truck match stay Fleet+.
+    expect((await call('GET', '/routing/settings', t.token)).status).toBe(200);
+    expect((await call('POST', '/routing/csv', t.token, { csv: 'address\n100 Main St, Dallas, TX' })).status).toBe(200);
+    for (const [m, path, body] of [['POST', '/routing/plans/rp_x/commit', {}], ['POST', '/loads/x/stop-order/preview', {}], ['GET', '/loads/x/route-cost'], ['POST', '/truck-match/suggest', {}], ['GET', '/truck-match/board']] as [string, string, unknown?][]) {
+      const x = await call(m, path, t.token, body);
+      expect([m, path, x.status, x.json.upgrade]).toEqual([m, path, 402, true]);
+    }
+    const fromLoads = await call('POST', '/routing/plans', t.token, { day: '2026-12-14', loadIds: ['l_x'] });
+    expect([fromLoads.status, fromLoads.json.upgrade]).toEqual([402, true]);
     // A plan without the map (Solo) gets the feature's 402.
     const solo = await newCompany();
     await setPlan(solo.cid, { planKey: 'solo', status: 'active' });
@@ -315,36 +326,39 @@ describe.skipIf(!on)('Track plan with billing on', () => {
     expect((await call('GET', '/map/trucks', t.token)).json.trucks[0].position.source).toBe('phone');
   });
 
-  test('Track checkout: needs a truck; the subscription is trucks × $9; one more truck asks to confirm, then the quantity follows', async () => {
+  test('Track checkout: $27 base covers 3 trucks; the 4th asks to confirm and goes on a truck line; out of service drops it', async () => {
     await call('PATCH', `/trucks/${(await call('GET', '/trucks', t.token)).json.trucks[0].id}`, t.token, { active: false });
     expect((await call('GET', '/plan', t.token)).json.plan.usage.trucks).toBe(0);
-    const none = await call('POST', '/plan/checkout', t.token, { planKey: 'track', interval: 'month' });
-    expect(none.status).toBe(422);
-    expect(none.json.error).toContain('Add your trucks');
     expect((await addTruck('K2')).status).toBe(201); // trial, not subscribed: no confirm
     expect((await addTruck('K3')).status).toBe(201);
     const co = await call('POST', '/plan/checkout', t.token, { planKey: 'track', interval: 'month' });
     expect(co.status).toBe(200);
     const session = S.sessions.at(-1);
-    expect(Object.values<any>(session.line_items).map((l) => [S.prices.find((p) => p.id === l.price).lookup_key.replace(/_c\d+$/, ''), Number(l.quantity)])).toEqual([['hb_track_truck_month', 2]]);
+    // 2 trucks: the base line only (no truck line until a 4th truck).
+    expect(Object.values<any>(session.line_items).map((l) => [S.prices.find((p) => p.id === l.price).lookup_key.replace(/_c\d+$/, ''), Number(l.quantity)])).toEqual([['hb_track_month', 1]]);
     const sub = completeCheckout(session);
     const { raw, sig } = signed({ id: `evt_${rnd()}`, type: 'customer.subscription.created', data: { object: { id: sub.id } } });
     expect((await call('POST', '/integrations/stripe/webhook', '', raw, { 'stripe-signature': sig, 'content-type': 'application/json' })).json.ok).toBe(true);
     const p = (await call('GET', '/plan', t.token)).json.plan;
-    expect([p.key, p.status, p.price.perMonthCents]).toEqual(['track', 'active', 1800]);
-    const ask = await addTruck('K4');
+    expect([p.key, p.status, p.price.perMonthCents]).toEqual(['track', 'active', 2700]);
+    // The 3rd truck is included: no confirmation.
+    expect((await addTruck('K4')).status).toBe(201);
+    const ask = await addTruck('K5');
     expect(ask.status).toBe(402);
     expect(ask.json).toMatchObject({ confirm: true, limit: 'trucks', extraCents: 900 });
     expect(ask.json.error).toContain('$9.00 a month');
-    expect((await addTruck('K4', { confirmExtraTruck: true })).status).toBe(201);
-    await until(() => truckQty(t.cid) === 3);
-    expect(truckQty(t.cid)).toBe(3);
-    // Out of service: one less on the bill. Back in service asks again.
-    const k4 = (await call('GET', '/trucks', t.token)).json.trucks.find((x: any) => x.unit === 'K4');
-    expect((await call('PATCH', `/trucks/${k4.id}`, t.token, { active: false })).status).toBe(200);
-    await until(() => truckQty(t.cid) === 2);
-    expect(truckQty(t.cid)).toBe(2);
-    expect((await call('PATCH', `/trucks/${k4.id}`, t.token, { active: true })).json.confirm).toBe(true);
+    expect(ask.json.error).toContain('3 included');
+    expect((await addTruck('K5', { confirmExtraTruck: true })).status).toBe(201);
+    await until(() => truckQty(t.cid) === 1);
+    expect(truckQty(t.cid)).toBe(1);
+    expect((await call('GET', '/plan', t.token)).json.plan.price.perMonthCents).toBe(3600);
+    // Out of service: back to 3 trucks, the truck line goes. Back in service asks again.
+    const k5 = (await call('GET', '/trucks', t.token)).json.trucks.find((x: any) => x.unit === 'K5');
+    expect((await call('PATCH', `/trucks/${k5.id}`, t.token, { active: false })).status).toBe(200);
+    await until(() => truckQty(t.cid) === undefined);
+    expect(truckQty(t.cid)).toBeUndefined();
+    expect(subOf(t.cid).items.data.map((i: any) => i.price.lookup_key.replace(/_c\d+$/, ''))).toEqual(['hb_track_month']);
+    expect((await call('PATCH', `/trucks/${k5.id}`, t.token, { active: true })).json.confirm).toBe(true);
   });
 
   test('Upgrade to Fleet: the subscription becomes Fleet, loads open up, trucks and positions stay', async () => {
@@ -355,10 +369,10 @@ describe.skipIf(!on)('Track plan with billing on', () => {
     expect(r.json.officeScope).toBe('full');
     expect(subOf(t.cid).items.data.map((i: any) => i.price.lookup_key.replace(/_c\d+$/, ''))).toEqual(['hb_fleet_month']);
     expect((await addLoad(t.token)).status).toBe(201);
-    expect((await call('GET', '/trucks', t.token)).json.trucks.length).toBe(4);
+    expect((await call('GET', '/trucks', t.token)).json.trucks.length).toBe(5);
     expect((await db`select count(*)::int as n from duty_locations where "companyId" = ${t.cid}`)[0].n).toBe(points);
     expect((await call('GET', '/map/trucks', t.token)).status).toBe(200);
     // Fleet doesn't bill trucks: a new one needs no confirmation.
-    expect((await addTruck('K5')).status).toBe(201);
+    expect((await addTruck('K6')).status).toBe(201);
   });
 });

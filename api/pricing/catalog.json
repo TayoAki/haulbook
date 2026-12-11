@@ -41,11 +41,11 @@
       "tagline": "Just track your trucks",
       "public": true,
       "officeScope": "tracking",
-      "monthlyCents": 0,
+      "monthlyCents": 2700,
       "officeSeats": { "included": 2, "extraCents": null },
       "drivers": { "included": null, "extraCents": null },
       "loadsPerMonth": { "included": 0, "overageCents": null },
-      "trucks": { "included": 0, "extraCents": 900 },
+      "trucks": { "included": 3, "extraCents": 900 },
       "features": ["truck_tracking", "load_board_links", "route_optimization"]
     },
     {

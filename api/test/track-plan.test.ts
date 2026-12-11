@@ -123,12 +123,12 @@ describe('Track plan', () => {
   let dana: Awaited<ReturnType<typeof addDriver>>;
   let eli: Awaited<ReturnType<typeof addDriver>>;
 
-  test('catalog: Track is $9 per truck a month, $90 a year, with the truck map; Fleet, Pro and Enterprise get the map too', async () => {
+  test('catalog: Track is $27 a month for up to 3 trucks, then $9 per truck, with the truck map and route planning; Fleet, Pro and Enterprise get the map too', async () => {
     const track = catalogFile.plans.find((p) => p.key === 'track')! as any;
-    expect(track.trucks).toEqual({ included: 0, extraCents: 900 });
-    expect(track.monthlyCents).toBe(0);
+    expect(track.trucks).toEqual({ included: 3, extraCents: 900 });
+    expect(track.monthlyCents).toBe(2700);
     expect(track.officeSeats.included).toBe(2);
-    expect(track.features).toEqual(['truck_tracking', 'load_board_links']);
+    expect(track.features).toEqual(['truck_tracking', 'load_board_links', 'route_optimization']);
     expect((catalogFile.features as any).truck_tracking.status).toBe('live');
     for (const k of ['fleet', 'pro', 'enterprise']) expect(catalogFile.plans.find((p) => p.key === k)!.features).toContain('truck_tracking');
     expect(catalogFile.plans.find((p) => p.key === 'solo')!.features).not.toContain('truck_tracking');
@@ -141,10 +141,10 @@ describe('Track plan', () => {
     expect(p.json.plan.status).toBe('trialing');
     expect(p.json.plan.officeScope).toBe('tracking');
     expect(Math.round((Date.parse(p.json.plan.trialEndsAt) - Date.now()) / 864e5)).toBe(14);
-    expect(p.json.plan.limits.trucks).toEqual({ included: 0, extraCents: 900 });
+    expect(p.json.plan.limits.trucks).toEqual({ included: 3, extraCents: 900 });
     expect(p.json.plan.notices).toEqual([]); // no "0 of 0 loads" on a tracking-only plan
     const choice = p.json.choices.find((c: any) => c.key === 'track');
-    expect(choice.annualTruckCents).toBe(9000);
+    expect(choice).toMatchObject({ monthlyCents: 2700, annualCents: 27000, annualTruckCents: 9000 });
     expect((await call('GET', '/snapshot', office)).json.settings.shareOnDuty).toBe(true);
     const full = await signup();
     const fp = (await call('GET', '/plan', full.token)).json.plan;
@@ -153,7 +153,7 @@ describe('Track plan', () => {
     expect(fp.features).toContain('truck_tracking');
   });
 
-  test('trucks count toward the price: $9 each', async () => {
+  test('trucks count toward the price: $27 covers the first 3', async () => {
     dana = await addDriver(office, 'T1');
     eli = await addDriver(office, 'T2');
     expect((await call('POST', '/trucks', office, { unit: 'T3' })).status).toBe(201);

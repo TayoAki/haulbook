@@ -191,6 +191,10 @@ export default function PlanScreen() {
         const p = trackPlan;
         const per = p.trucks?.extraCents ?? 0;
         const perYear = p.annualTruckCents ?? per * 10;
+        // $27 a month (or $270 a year) covers the first 3 trucks; each truck after that is $9 a month ($90 a year).
+        const included = p.trucks?.included ?? 0;
+        const base = interval === 'year' ? p.annualCents : p.monthlyCents;
+        const extraTrucks = Math.max(0, trucks - included);
         const current = onTrack && (plan.status !== 'trialing' || plan.subscribed) && plan.interval === interval;
         return (
           <Card style={{ gap: 10, borderWidth: onTrack ? 2 : 1, borderColor: onTrack ? colors.accent : colors.line, borderRadius: radius.lg }}>
@@ -201,17 +205,18 @@ export default function PlanScreen() {
               </View>
               <View style={{ minWidth: 170 }}>
                 <Text style={{ fontSize: 26, fontWeight: '800', color: colors.ink, fontVariant: ['tabular-nums'] }}>
-                  {money(interval === 'year' ? perYear / 12 : per)}<Text style={{ fontSize: 15, fontWeight: '600', color: colors.ink2 }}>/truck/mo</Text>
+                  {money(interval === 'year' ? base / 12 : base)}<Text style={{ fontSize: 15, fontWeight: '600', color: colors.ink2 }}>/mo</Text>
                 </Text>
-                {interval === 'year' ? <Muted>Billed {money(perYear)} per truck yearly</Muted> : null}
-                {onTrack ? <Muted>{trucks} {trucks === 1 ? 'truck' : 'trucks'} now = {money(trucks * (interval === 'year' ? perYear : per))} a {interval}</Muted> : null}
+                <Muted>{interval === 'year'
+                  ? `${money(base)} a year for up to ${included} trucks, then ${money(perYear)} per truck`
+                  : `For up to ${included} trucks, then ${money(per)} per truck`}</Muted>
+                {onTrack ? <Muted>{trucks} {trucks === 1 ? 'truck' : 'trucks'} now = {money(base + extraTrucks * (interval === 'year' ? perYear : per))} a {interval}</Muted> : null}
               </View>
               {current ? <Button title="Your plan" variant="secondary" disabled onPress={() => {}} /> : (
                 <Button title={onTrack ? `Choose ${p.name}` : plan.subscribed ? `Switch to ${p.name}` : `Choose ${p.name}`}
-                  disabled={(!billing.enabled && (onTrack || !(plan.status === 'trialing' && !plan.subscribed))) || !!busy || (onTrack && !trucks)} loading={busy === p.key} onPress={() => choose(p)} />
+                  disabled={(!billing.enabled && (onTrack || !(plan.status === 'trialing' && !plan.subscribed))) || !!busy} loading={busy === p.key} onPress={() => choose(p)} />
               )}
             </View>
-            {onTrack && !trucks ? <Muted>Add your trucks first; Track is billed per active truck.</Muted> : null}
             {onTrack ? <Banner tone="blue" icon="arrow-up-circle-outline" title="Upgrade to Fleet any time" body="Loads, dispatch, invoices, factoring and driver pay. Your trucks, drivers, positions and links stay as they are." /> : null}
           </Card>
         );

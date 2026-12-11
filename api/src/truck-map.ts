@@ -66,12 +66,15 @@ export async function trackSettings(companyId: string, b: any): Promise<Record<s
   return { shareOnDuty: b.shareOnDuty === true };
 }
 
-/** Before routes register: the tracking-only office (402 outside Map, Trucks, Drivers, Settings, Plan), and trucks as billed quantity. */
+/** Before routes register: the tracking-only office (402 outside Map, Trucks, Drivers, Settings, Plan, Routes), and trucks as billed quantity. */
 const TRACK_OK = [
   /^\/(plan|me|snapshot|drivers|users|trucks|truck-links|map)(\/|$)/,
   /^\/settings$/,
   /^\/eld(\/(connect|disconnect)\/[a-z]+|\/(geotab|match|sync|positions))?$/,
   /^\/postings(\/[^/]+\/dismiss)?$/,
+  // Route optimization (Track includes it): plan from addresses, settings, export. Not "Create loads" (commit),
+  // not stop order or route cost on a load, not truck-match suggestions: those stay 402 upgrade.
+  /^\/routing\/(settings|trucks(\/[^/]+)?|matrix|day|csv|plans(\/[^/]+(\/export)?)?)$/,
 ];
 export const trackPathOk = (path: string) => TRACK_OK.some((r) => r.test(path));
 

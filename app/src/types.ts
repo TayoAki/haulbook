@@ -543,7 +543,7 @@ export interface PlanView {
   currentPeriodEnd?: string | null;
   cancelAtPeriodEnd?: boolean;
   subscribed: boolean;
-  limits: { officeSeats: PlanAllowance; drivers: PlanAllowance; loadsPerMonth: PlanAllowance; /** Track: billed per truck. */ trucks?: PlanAllowance };
+  limits: { officeSeats: PlanAllowance; drivers: PlanAllowance; loadsPerMonth: PlanAllowance; /** Track: 3 trucks in the base price, then per truck. */ trucks?: PlanAllowance };
   usage: { officeSeats: number; drivers: number; loadsPerMonth: number; trucks?: number };
   /** "tracking" = Track plan: the office is Map, Trucks, Drivers and Settings. */
   officeScope?: 'full' | 'tracking';
@@ -562,7 +562,7 @@ export interface PlanChoice {
   officeSeats: PlanAllowance;
   drivers: PlanAllowance;
   loadsPerMonth: PlanAllowance;
-  /** Track: price per truck (included 0). */
+  /** Track: trucks past `included` (3) at extraCents each, on top of the base price. */
   trucks?: PlanAllowance;
   annualTruckCents?: number;
   officeScope?: 'full' | 'tracking';
