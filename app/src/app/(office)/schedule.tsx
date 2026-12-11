@@ -74,7 +74,7 @@ export default function Schedule() {
 
   const Wrap = ({ children }: { children: React.ReactNode }) =>
     wide ? (
-      <AdminPage title="Loads" sub={`${inWeek.length} loads this week · ${formatMoneyShort(booked)} booked`} actions={<Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} />}>{children}</AdminPage>
+      <AdminPage title="Loads" sub={`${inWeek.length} loads this week · ${formatMoneyShort(booked)} booked`} actions={<><Button small variant="secondary" title="Dispatch board" icon="grid-outline" onPress={() => router.push('/dispatch')} /><Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} /></>}>{children}</AdminPage>
     ) : (
       <Screen safeTop>
         <HStack style={{ justifyContent: 'space-between', marginTop: 4 }}>
@@ -86,6 +86,7 @@ export default function Schedule() {
             </HStack>
           </Pressable>
         </HStack>
+        <Button small variant="secondary" title="Dispatch board" icon="grid-outline" onPress={() => router.push('/dispatch')} style={{ alignSelf: 'flex-start' }} />
         {children}
       </Screen>
     );

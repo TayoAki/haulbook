@@ -6,7 +6,8 @@ import * as seed from '../data/mock';
 import { buildInvoiceLines, priceFromRule, sumLines } from '../lib/billing';
 import { uid } from '../lib/format';
 import type { EsignPayload } from '../lib/esignCore';
-import type { NewTrackingLink, WhereIsTruck,
+import { LOCKED, buildBoard } from '../lib/dispatch';
+import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove,
   Accessorial,
   Broker,
   BrokerEvent,
@@ -174,6 +175,10 @@ export interface HaulbookApi {
   snapshot(): Promise<Snapshot>;
   createLoad(input: NewLoad, rateCon?: DocPage[]): Promise<Load>;
   updateLoad(id: string, patch: Partial<Load>): Promise<Load>;
+  /** Dispatch board: loads in [from, from + days) by driver and truck, with warnings and ELD hours. from = YYYY-MM-DD (default this Monday). */
+  dispatchBoard(from: string | undefined, days: number): Promise<DispatchBoard>;
+  /** A move on the board. Same load PATCH as everywhere (push, pay prefill, truck); 409 on overlap unless confirmed. */
+  dispatchMove(loadId: string, move: DispatchMove): Promise<Load>;
   /** Pages for a known load. ocrText is what the phone read from the pages. */
   addDocument(loadId: string, type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string, esign?: EsignPayload): Promise<LoadDocument>;
   /** Office: the full record of an e-signed POD with its event log (opening it is logged). */
@@ -468,6 +473,20 @@ export const mockApi: HaulbookApi = {
   async updateLoad(id, patch) {
     await wait();
     const load = must(db.loads.find((l) => l.id === id), 'Load');
+    Object.assign(load, patch);
+    return clone(load);
+  },
+
+  async dispatchBoard(from, days) {
+    await wait();
+    return buildBoard(db, from, days);
+  },
+  async dispatchMove(loadId, move) {
+    await wait();
+    const load = must(db.loads.find((l) => l.id === loadId), 'Load');
+    const { confirmOverlap: _c, ...patch } = move;
+    if (('driverId' in patch || 'coDriverId' in patch) && LOCKED.has(load.status)) throw new Error(`This load is ${load.status}. Its driver can't change.`);
+    for (const k of ['driverId', 'coDriverId'] as const) if (patch[k] === '') (patch as Record<string, unknown>)[k] = undefined;
     Object.assign(load, patch);
     return clone(load);
   },

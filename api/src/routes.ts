@@ -43,6 +43,7 @@ import { feedStatus, feedsJob } from './fuel-feeds';
 import { packetPages, invoiceTime } from './template-render';
 import { registerEditors, editorsStatus } from './editors';
 import * as tickets from './tickets';
+import { assignGuard, registerDispatch } from './dispatch';
 
 export const api = new Hono<Env>();
 
@@ -569,6 +570,9 @@ app.patch('/loads/:id', async (c) => {
     for (const k of ['pickupAt', 'deliveryAt', 'pickedUpAt', 'deliveredAt'] as const)
       if (k in patch && patch[k] !== null && !isDate(patch[k])) return c.json(bad(`${k} is not a date.`), 422);
     for (const k of ['driverPay', 'coDriverPay'] as const) if (patch[k] === '') patch[k] = null;
+    // Dispatch (callers that send confirmOverlap): no driver change on a delivered load; overlaps get a 409 with details.
+    const guard = await assignGuard(s.companyId, load, patch, b);
+    if (guard) return c.json(guard.body, guard.status);
     await settle.prefillPay(s.companyId, patch, load);
     const pu = (patch.pickupAt as string) ?? load.pickupAt, de = (patch.deliveryAt as string) ?? load.deliveryAt;
     if (Date.parse(de) < Date.parse(pu)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
@@ -1510,5 +1514,6 @@ tracking.registerTracking(app);
 registerIfta(app);
 registerFuelCards(app);
 registerEditors(app, { loadFor });
+registerDispatch(app);
 
 api.route('/', app);

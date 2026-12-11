@@ -1046,3 +1046,65 @@ export interface CardPurchase extends FuelPurchase { loadId?: string; driverId?:
 export interface LoadFuel { loadId: string; rate: number; gallons: number; amount: number; afterFuel: number; purchases: CardPurchase[] }
 /** Driver's own card fuel taken off pay. */
 export interface MyCardFuel { id: string; purchasedAt: string; city: string | null; state: string | null; gallons: number | null; amount: number; product: string | null; onStatement: boolean }
+
+// ---- Dispatch board
+
+export type DispatchWarningKind = 'paperwork' | 'no_truck' | 'overlap' | 'hours';
+export interface DispatchWarning { kind: DispatchWarningKind; text: string; loadIds?: string[] }
+/** A load on the board. startDay / endDay are calendar days (YYYY-MM-DD) in the company time zone. */
+export interface DispatchLoad {
+  id: string;
+  loadNumber: string;
+  status: LoadStatus;
+  pickupCity: string;
+  pickupAt: string;
+  deliveryCity: string;
+  deliveryAt: string;
+  startDay: string;
+  endDay: string;
+  brokerId?: string | null;
+  brokerName: string | null;
+  driverId: string | null;
+  coDriverId: string | null;
+  truckId: string | null;
+  truckUnit: string | null;
+  miles: number | null;
+  driverPay: number | null;
+  coDriverPay: number | null;
+  /** Drive time at 50 mph. Null without miles. */
+  minutesNeeded: number | null;
+  warnings: DispatchWarning[];
+}
+export interface DispatchDriver {
+  id: string;
+  name: string;
+  active: boolean;
+  /** An office user who also drives. */
+  office?: boolean;
+  truckId: string | null;
+  truckUnit: string | null;
+  status: 'off' | 'on_load' | 'available';
+  hours: { driveMin: number | null; shiftMin: number | null; cycleMin: number | null; asOf: string } | null;
+}
+export interface DispatchTruck { id: string; unit: string; active: boolean; driverIds: string[] }
+export interface DispatchBoard {
+  from: string;
+  to: string;
+  days: number;
+  timeZone: string;
+  dayList: string[];
+  eld: { connected: boolean; error: string | null };
+  drivers: DispatchDriver[];
+  trucks: DispatchTruck[];
+  loads: DispatchLoad[];
+}
+export interface DispatchOverlap { loadId: string; loadNumber: string; pickupAt: string; deliveryAt: string; driverId: string }
+/** A move on the board. It goes through the load PATCH; confirmOverlap false asks the server to check first. */
+export interface DispatchMove {
+  driverId?: string;
+  coDriverId?: string;
+  truckId?: string | null;
+  driverPay?: number | null;
+  coDriverPay?: number | null;
+  confirmOverlap: boolean;
+}

@@ -29,6 +29,7 @@ export default function OfficeLayout() {
     { name: 'home', label: 'Today', icon: 'today-outline', badge: toReview, section: 'Work' },
     { name: 'inbox', label: 'Document inbox', icon: 'file-tray-full-outline', badge: inbox, section: 'Work' },
     { name: 'schedule', label: 'Loads', icon: 'calendar-outline', section: 'Work' },
+    { name: 'dispatch', label: 'Dispatch', icon: 'grid-outline', section: 'Work' },
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
     { name: 'brokers', label: 'Brokers', icon: 'business-outline', section: 'Company' },
@@ -60,6 +61,7 @@ export default function OfficeLayout() {
           the route unreachable on phones, so only the button is hidden. */}
       <Tabs.Screen name="drivers" options={{ title: 'Drivers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('people-outline') }} />
       <Tabs.Screen name="brokers" options={{ title: 'Brokers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('business-outline') }} />
+      <Tabs.Screen name="dispatch" options={{ title: 'Dispatch', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('grid-outline') }} />
       <Tabs.Screen name="documents" options={{ title: 'Documents', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('folder-open-outline') }} />
     </Tabs>
   );
