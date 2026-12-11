@@ -51,6 +51,7 @@ import * as driverEmail from './driver-email';
 import * as detentionNotices from './detention-notices';
 import { priceDetention, ruleForLoad } from './detention-terms';
 import * as pagecheck from './pagecheck';
+import { registerRouting, registerRoutingPublic, routingErrorOf, routingStatus } from './routing';
 
 export const api = new Hono<Env>();
 
@@ -85,6 +86,8 @@ api.onError((err, c) => {
   if (ie) return c.json(ie.body, ie.status);
   const fe = factorErrorOf(err);
   if (fe) return c.json(fe.body, fe.status);
+  const ro = routingErrorOf(err);
+  if (ro) return c.json(ro.body, ro.status);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -185,7 +188,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...driverEmail.status(), ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), routing: routingStatus(), ...driverEmail.status(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -301,6 +304,7 @@ registerTelematicsPublic(api);
 tracking.registerTrackingPublic(api);
 // Plan 16: live fuel card feed webhooks (AtoB, Standard Webhooks signature).
 registerFuelCardsPublic(api);
+registerRoutingPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -1590,5 +1594,6 @@ registerEditors(app, { loadFor });
 registerDispatch(app);
 registerFactorImport(app);
 registerBillingLag(app);
+registerRouting(app, { request: (path, init) => api.request(path, init) });
 
 api.route('/', app);

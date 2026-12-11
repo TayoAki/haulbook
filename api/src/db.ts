@@ -537,6 +537,7 @@ export async function migrate() {
   await migrateTracking();
   await migrateIfta();
   await migrateFuelCards();
+  await migrateRouting();
 }
 
 /**
@@ -1288,3 +1289,39 @@ export const json = (v: unknown) => JSON.stringify(v ?? null);
 
 let n = 0;
 export const id = (p: string) => `${p}_${Date.now().toString(36)}${(n++ % 1296).toString(36).padStart(2, '0')}${Math.random().toString(36).slice(2, 6)}`;
+
+/**
+ * Route optimization: travel-time matrix cache (HERE Matrix Routing), toll/fuel route options cache, saved daily
+ * route plans, and per-truck fuel economy and capacity.
+ */
+async function migrateRouting() {
+  await sql.unsafe(`
+  create table if not exists route_matrix_cache (
+    hash text primary key,
+    seconds integer not null,
+    meters integer not null,
+    provider text not null,
+    "fetchedAt" timestamptz not null default now()
+  );
+  create table if not exists route_cost_cache (
+    hash text primary key,
+    data jsonb not null,
+    "fetchedAt" timestamptz not null default now()
+  );
+  create table if not exists route_plans (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    day date not null,
+    input jsonb not null,
+    result jsonb not null,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    "committedAt" timestamptz,
+    committed jsonb
+  );
+  create index if not exists route_plans_day on route_plans ("companyId", day);
+  alter table trucks add column if not exists mpg numeric(5,2);
+  alter table trucks add column if not exists "capacityPallets" integer;
+  alter table trucks add column if not exists "capacityLbs" integer;
+  `);
+}
