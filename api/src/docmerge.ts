@@ -5,15 +5,21 @@
 // (none of the API's secrets), and size limits on what goes in and comes out.
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
 const e = (k: string, d = '') => (Bun.env[k] ?? d).trim();
 
 /** Read at call time, so tests in one process can point at a fake. */
+// Falls back to bin/<name> installed at build time by scripts/fetch-cli.ts.
+const installed = (name: string) => {
+  const p = join(import.meta.dir, '..', 'bin', name);
+  return existsSync(p) ? p : '';
+};
 export const cliConfig = () => ({
-  docs: e('DOCS_CLI_PATH'),
-  pdf: e('PDF_CLI_PATH'),
+  docs: e('DOCS_CLI_PATH') || installed('haulbook-docs-cli'),
+  pdf: e('PDF_CLI_PATH') || installed('haulbook-pdf-cli'),
   timeoutMs: Number(e('EDITOR_CLI_TIMEOUT_MS', '30000')),
 });
 

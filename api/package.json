@@ -7,7 +7,8 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "test": "bun test",
-    "bundle": "bun run scripts/bundle.ts"
+    "bundle": "bun run scripts/bundle.ts",
+    "build": "bun scripts/fetch-cli.ts"
   },
   "dependencies": {
     "basic-ftp": "5",

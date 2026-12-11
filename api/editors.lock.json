@@ -1,0 +1,7 @@
+{
+  "ref": "dist",
+  "cli": [
+    { "name": "haulbook-docs-cli", "env": "DOCS_CLI_PATH", "repo": "TayoAki/haulbook-docs", "file": "haulbook-docs-cli.gz", "sha256": "2fb1c75aa760ef413e67e160cc6f85c3eeb7efa1b9cfc55077a0c99684682890" },
+    { "name": "haulbook-pdf-cli", "env": "PDF_CLI_PATH", "repo": "TayoAki/haulbook-pdf", "file": "haulbook-pdf-cli.gz", "sha256": "c311003668f9859b9c90bc1be41b40c05ff032dcaca98f2c5cde3479064a9b60" }
+  ]
+}
