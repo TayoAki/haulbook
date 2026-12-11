@@ -1,4 +1,5 @@
 // Same rules as the app's src/lib/billing.ts. Keep the two in step.
+import { pageBlockers } from './pagecheck';
 export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late' | 'lumper' | 'tonu';
 export type RateUnit = 'hour' | 'day' | 'flat';
 
@@ -95,7 +96,8 @@ export function buildInvoiceLines(load: any, accessorials: any[]): Line[] {
     const amt = Math.round(a.quantity * a.customerRate * 100) / 100;
     if (amt <= 0) continue;
     const label = ACCESSORIAL_LABELS[a.type as AccessorialType];
-    const detail = a.type === 'lumper' ? 'Receipt attached' : a.unit === 'flat' ? a.stopCity ? `Stop in ${a.stopCity}` : undefined : `${a.quantity} ${a.unit === 'hour' ? 'hr' : a.quantity === 1 ? 'day' : 'days'} × ${money(a.customerRate)}`;
+    // Detention over the broker's cap is one flat line at the cap (detention-terms.ts).
+    const detail = a.type === 'lumper' ? 'Receipt attached' : a.type === 'detention' && a.unit === 'flat' ? 'Broker maximum per terms' : a.unit === 'flat' ? a.stopCity ? `Stop in ${a.stopCity}` : undefined : `${a.quantity} ${a.unit === 'hour' ? 'hr' : a.quantity === 1 ? 'day' : 'days'} × ${money(a.customerRate)}`;
     lines.push({ kind: 'accessorial', label, detail, amount: amt });
   }
   return lines;
@@ -110,7 +112,10 @@ export function blockers(load: any, docs: any[], accessorials: any[]) {
   const out: string[] = [];
   if (load.status !== 'delivered') out.push('Not delivered');
   for (const t of REQUIRED_DOCS) if (!have.has(t)) out.push(`No ${DOC_LABELS[t].toLowerCase()}`);
-  if (pod?.check && !pod.check.signed) out.push('POD not signed');
+  // Missing pages (pagecheck.ts): "POD page 2 of 2 is missing"; a signature on that page replaces "POD not signed".
+  const pages = pageBlockers(pod?.pageCheck);
+  out.push(...pages);
+  if (pod?.check && !pod.check.signed && !pod.pageCheck?.signatureMissing) out.push('POD not signed');
   if (pod?.check && !pod.check.legible) out.push('POD hard to read');
   if (pod?.reviewStatus === 'rescan') out.push('POD rescan requested');
   if (pod?.reviewStatus === 'rejected') out.push('POD rejected');

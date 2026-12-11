@@ -15,6 +15,7 @@ import { allows, requireFeature } from './plans';
 import { notify } from './push';
 import { sharesFor } from './tracking';
 import { DEFAULT_RULES, overFreeTime, visitsFor, type EventKind, type LocEvent, type StopPlace, type Visit } from './visits';
+import { ruleForLoad } from './detention-terms';
 
 export class GpsError extends Error {
   constructor(public status: 403 | 404 | 409 | 422, message: string, public detail: Record<string, unknown> = {}) {
@@ -119,11 +120,12 @@ export async function visitsOfLoad(companyId: string, load: any, settings?: any)
   return { stops, visits, rules, settings: s };
 }
 
-const freeHoursOf = (settings: any) => Number(settings?.rules?.detention?.freeHours ?? 2);
+/** Free time at this load's stops: the broker's detention terms when it has them, else the company's rule. */
+const freeHoursOf = async (load: any, settings: any) => (await ruleForLoad(load, settings)).freeHours;
 
 /** Closed visits past free time with no detention reported for them yet: the phone offers "Report detention" filled in. */
 async function detentionToReport(load: any, stops: StopPlace[], visits: Visit[], settings: any) {
-  const free = freeHoursOf(settings);
+  const free = await freeHoursOf(load, settings);
   const done = new Set((await sql`select "visitId" from accessorials where "loadId" = ${load.id} and "visitId" is not null`).map((r: any) => r.visitId));
   return visits.filter((v) => v.arrivedAt && v.departedAt && overFreeTime(v, free) && !done.has(v.id)).map((v) => {
     const s = stops.find((x) => x.stopKey === v.stopKey)!;
@@ -151,7 +153,7 @@ export async function detentionEvidence(companyId: string, load: any, visitId: s
     evidence: {
       visit: v,
       stop: { stopKey: s.stopKey, label: s.label, city: s.city, name: s.name ?? null, address: s.address ?? null, lat: s.lat ?? null, lng: s.lng ?? null, radiusM: s.radiusM },
-      freeHours: freeHoursOf(settings),
+      freeHours: await freeHoursOf(load, settings),
       /** The times on the report are the GPS times (the driver didn't change them on the form). */
       matchesGps: same(arrivedAt, v.arrivedAt) && same(departedAt, v.departedAt),
       takenAt: new Date().toISOString(),
@@ -267,7 +269,7 @@ export async function freeTimeAlerts(now = new Date()) {
     const settings = await settingsOf(load.companyId);
     if (!(await gpsState(load.companyId, settings)).on) continue;
     const { stops, visits } = await visitsOfLoad(load.companyId, load, settings);
-    const free = freeHoursOf(settings) * 3600e3;
+    const free = (await freeHoursOf(load, settings)) * 3600e3;
     for (const v of visits) {
       if (!v.arrivedAt || v.departedAt || v.flags.includes('no_exit')) continue;
       const ends = Date.parse(v.arrivedAt) + free;
@@ -306,7 +308,7 @@ export function registerGps(app: Hono<Env>, deps: { once: Once }) {
     const { stops, visits, settings, rules } = await visitsOfLoad(s.companyId, load);
     const st = await gpsState(s.companyId, settings);
     return c.json({
-      gps: { on: st.on, reason: st.reason, freeHours: freeHoursOf(settings), recording: st.on && windowFor(load, rules, 'any') },
+      gps: { on: st.on, reason: st.reason, freeHours: await freeHoursOf(load, settings), recording: st.on && windowFor(load, rules, 'any') },
       stops, visits,
       detention: s.role === 'driver' || st.on ? await detentionToReport(load, stops, visits, settings) : [],
     });

@@ -32,7 +32,11 @@ interface PacketInput {
 export interface DetentionRecord {
   arrivedAt?: string;
   departedAt?: string;
-  quantity: number;
+  /** Hours billed (undefined when the broker's cap made it one flat amount). */
+  quantity?: number;
+  amount?: number;
+  /** The detention notice the office sent the broker for this stop (detention-notices.ts). */
+  notice?: { sentAt: string; sentTo?: string[]; sentByName?: string } | null;
   evidence: {
     visit: { arrivedAt?: string; departedAt?: string; arrivedBy?: string; departedBy?: string; distanceM?: number; accuracyM?: number; verified: boolean; flags: string[]; onSiteMinutes?: number; editReason?: string };
     stop: { label: string; city: string; name?: string | null; address?: string | null; lat?: number | null; lng?: number | null; radiusM?: number };
@@ -130,7 +134,8 @@ function drawDetention(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInp
     ['Departed', when(d.departedAt)],
     ['On site', onSite !== null ? `${Math.floor(onSite / 60)} h ${onSite % 60} min` : '-'],
     ['Free time', `${d.evidence.freeHours} hours`],
-    ['Detention billed', `${d.quantity} hours`],
+    ['Detention billed', d.quantity !== undefined ? `${d.quantity} hours` : `$${(d.amount ?? 0).toFixed(2)} (broker's maximum)`],
+    ['Broker notified', d.notice ? `Broker notified at ${when(d.notice.sentAt)}${d.notice.sentTo?.length ? ` (${d.notice.sentTo.join(', ')})` : ''}` : ''],
     ['Arrival recorded by', HOW[v.arrivedBy ?? ''] ?? '-'],
     ['Departure recorded by', HOW[v.departedBy ?? ''] ?? '-'],
     ['Distance from facility', v.distanceM !== undefined ? `${v.distanceM} m (facility radius ${st.radiusM ?? 300} m)` : 'Inside the facility geofence'],
@@ -139,6 +144,7 @@ function drawDetention(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInp
     ['GPS-verified', v.verified ? 'Yes' : 'No'],
   ];
   for (const [k, val] of rows) {
+    if (!val) continue;
     t(k, L, y, 10, font, grey);
     t(val, L + 160, y, 11, bold);
     y -= 22;

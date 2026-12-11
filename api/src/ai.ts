@@ -206,7 +206,24 @@ export interface PodCheck {
   signed: boolean;
   note: string;
   by?: string;
+  /** Per page, in the order sent: the printed page number and count, and the receiver's signature block (pagecheck.ts). */
+  pages?: PodPageAnswer[];
 }
+
+export interface PodPageAnswer { photo: number; pageNumber: number; pageCount: number; receiverSignatureBlock: boolean; receiverSigned: boolean; signatureOnPage: number }
+
+const POD_PAGE_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      photo: { type: 'integer' }, pageNumber: { type: 'integer' }, pageCount: { type: 'integer' },
+      receiverSignatureBlock: { type: 'boolean' }, receiverSigned: { type: 'boolean' }, signatureOnPage: { type: 'integer' },
+    },
+    required: ['photo', 'pageNumber', 'pageCount', 'receiverSignatureBlock', 'receiverSigned', 'signatureOnPage'],
+  },
+};
 
 const noteFor = (c: Omit<PodCheck, 'note'>) =>
   !c.isDeliveryDocument ? 'This does not look like a delivery receipt' : !c.signed ? 'No receiver signature found' : !c.legible ? 'Page is hard to read' : '';
@@ -235,6 +252,10 @@ export async function checkPod(pages: Page[], ocrText = ''): Promise<PodCheck> {
         if (signedSure && deliverySure) {
           const text = ocrText.replace(/\s/g, '').length;
           const c = { isDeliveryDocument: p('delivery') > lo, signed: p('signed') >= hi, legible: text ? text > 150 : p('legible') > lo };
+          // Not signed: the signature may be on a page we don't have. The vision model reads the page markers.
+          if (!c.signed && c.isDeliveryDocument) {
+            try { return await visionPodCheck(pages); } catch (e) { console.error('POD page check failed, keeping Jev answer', e); }
+          }
           return { ...c, note: noteFor(c), by: 'jev' };
         }
       } catch (e) {
@@ -242,18 +263,23 @@ export async function checkPod(pages: Page[], ocrText = ''): Promise<PodCheck> {
       }
     }
   }
+  return visionPodCheck(pages);
+}
+
+async function visionPodCheck(pages: Page[]): Promise<PodCheck> {
   const r = await structured<PodCheck>('fast', pages, `These are photos of a trucking proof of delivery (a signed bill of lading or delivery receipt) that a factoring company will review.
 Answer:
 - isDeliveryDocument: is this a bill of lading / delivery receipt / POD?
 - legible: could a billing clerk read the load details, consignee and date?
 - signed: is there a receiver / consignee signature (handwritten or electronic) in the delivery section?
-- note: one short sentence for the office if anything is wrong (e.g. "No receiver signature found", "Page is blurry"), otherwise "".`, {
+- note: one short sentence for the office if anything is wrong (e.g. "No receiver signature found", "Page is blurry"), otherwise "".
+- pages: one entry per page in the order given (photo = 1, 2, ...; each page of a PDF counts). pageNumber and pageCount: the printed "Page X of Y" / "X/Y" marker (0 if none is printed). receiverSignatureBlock: the page has the receiver / consignee signature area. receiverSigned: someone signed there. signatureOnPage: if the page says the receiver signs on another page ("see page 2"), that page number, else 0.`, {
     type: 'object',
     additionalProperties: false,
-    properties: { isDeliveryDocument: { type: 'boolean' }, legible: { type: 'boolean' }, signed: { type: 'boolean' }, note: { type: 'string' } },
-    required: ['isDeliveryDocument', 'legible', 'signed', 'note'],
+    properties: { isDeliveryDocument: { type: 'boolean' }, legible: { type: 'boolean' }, signed: { type: 'boolean' }, note: { type: 'string' }, pages: POD_PAGE_SCHEMA },
+    required: ['isDeliveryDocument', 'legible', 'signed', 'note', 'pages'],
   }, 2000);
-  return { ...r.data, by: r.model };
+  return { ...r.data, pages: Array.isArray(r.data.pages) ? r.data.pages : [], by: r.model };
 }
 
 // ---------------------------------------------------------------- sorting driver scans

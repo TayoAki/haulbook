@@ -1082,6 +1082,34 @@ async function migrateFuelCards() {
   );
   create index if not exists ticket_readings_co on ticket_readings ("companyId", "createdAt");
   `);
+  // Per-broker detention terms and the broker notice (detention-notices.ts); missing POD pages (pagecheck.ts).
+  await sql.unsafe(`
+  alter table brokers add column if not exists "detentionTerms" jsonb;
+  alter table brokers add column if not exists "podAllPages" boolean not null default false;
+  alter table documents add column if not exists "pageCheck" jsonb;
+  create table if not exists detention_notices (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "loadId" text not null references loads(id) on delete cascade,
+    "stopKey" text not null,
+    place text not null default '',
+    "arrivedAt" timestamptz not null,
+    "arrivedFrom" text not null,
+    "freeEndsAt" timestamptz not null,
+    "dueAt" timestamptz,
+    "alertedAt" timestamptz,
+    "sentAt" timestamptz,
+    "sentById" text,
+    "sentByName" text,
+    "sentTo" jsonb,
+    subject text,
+    message text,
+    "emailId" text,
+    "createdAt" timestamptz not null default now(),
+    unique ("loadId", "stopKey")
+  );
+  create index if not exists detention_notices_open on detention_notices ("companyId", "sentAt", "alertedAt");
+  `);
 }
 
 const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
@@ -1093,7 +1121,7 @@ export function row<T = any>(r: Record<string, unknown>): T {
     if (v === null || v === undefined) continue;
     if (v instanceof Date) out[k] = v.toISOString();
     else if (NUMERIC.has(k)) out[k] = Number(v);
-    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired' || k === 'fmcsa' || k === 'emailedTo' || k === 'esign' || k === 'detail' || k === 'evidence')) out[k] = JSON.parse(v);
+    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired' || k === 'fmcsa' || k === 'emailedTo' || k === 'esign' || k === 'detail' || k === 'evidence' || k === 'detentionTerms' || k === 'pageCheck' || k === 'sentTo')) out[k] = JSON.parse(v);
     else out[k] = v;
   }
   return out as T;
