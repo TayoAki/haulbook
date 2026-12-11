@@ -1,0 +1,5 @@
+WAREHOUSE RECEIPT
+unload  trailer 53 ft
+recv by: J0SE
+$ 2l0.00 ?
+amt $210.00

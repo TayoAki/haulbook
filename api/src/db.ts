@@ -1066,6 +1066,22 @@ async function migrateFuelCards() {
   );
   create index if not exists template_activations_co on template_activations ("companyId", kind, at);
   `);
+  // AI reading of tickets and receipts: lumper, scale, fuel and other receipts (tickets.ts).
+  await sql.unsafe(`
+  alter table documents add column if not exists reading jsonb;
+  alter table accessorials add column if not exists reading jsonb;
+  alter table fuel_purchases add column if not exists reading jsonb;
+  create table if not exists ticket_readings (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "userId" text,
+    kind text not null,
+    pages jsonb not null,
+    reading jsonb not null,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists ticket_readings_co on ticket_readings ("companyId", "createdAt");
+  `);
 }
 
 const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);

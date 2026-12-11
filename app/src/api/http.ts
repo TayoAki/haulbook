@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import type { HaulbookApi, Snapshot } from './index';
@@ -153,12 +153,24 @@ export function httpApi(token: string): HaulbookApi {
 
     reportAccessorial(report, key) {
       const { receipt, loadId, ...rest } = report;
+      // Pages already stored by readTicket travel as readingId; only new photos are uploaded.
+      const fresh = (receipt ?? []).filter((p) => !(rest.readingId && p.key));
       return upload<Accessorial>(token, `/loads/${loadId}/accessorials`, async () => {
         const fd = new FormData();
         fd.append('data', JSON.stringify(rest));
-        if (receipt?.length) await appendPages(fd, receipt);
+        if (fresh.length) await appendPages(fd, fresh);
         return fd;
       }, key);
+    },
+
+    readTicket(kind, pages, ocrText) {
+      return upload<ReceiptRead>(token, '/ai/receipt', async () => {
+        const fd = new FormData();
+        fd.append('kind', kind);
+        if (ocrText) fd.append('ocrText', ocrText);
+        await appendPages(fd, pages);
+        return fd;
+      });
     },
 
     reviewAccessorial: (id, patch) => call<Accessorial>('PATCH', `/accessorials/${id}`, patch),
@@ -269,7 +281,14 @@ export function httpApi(token: string): HaulbookApi {
         return fd;
       }, key);
     },
-    readReceipt: (ocrText) => call<ReceiptFields>('POST', '/fuel/read', { ocrText }),
+    readReceipt: (ocrText, pages) => pages?.length
+      ? upload<ReceiptFields>(token, '/fuel/read', async () => {
+        const fd = new FormData();
+        fd.append('ocrText', ocrText);
+        await appendPages(fd, pages);
+        return fd;
+      })
+      : call<ReceiptFields>('POST', '/fuel/read', { ocrText }),
     fuelList: async (quarter, status) => (await call<{ purchases: FuelPurchase[] }>('GET', `/fuel?${new URLSearchParams({ ...(quarter ? { quarter } : {}), ...(status ? { status } : {}) })}`)).purchases,
     reviewFuel: (id, patch) => call<FuelPurchase>('PATCH', `/fuel/${id}`, patch),
     deleteFuel: async (id) => void (await call('DELETE', `/fuel/${id}`)),

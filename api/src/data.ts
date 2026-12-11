@@ -15,6 +15,7 @@ import { fmcsaConfigured } from './fmcsa';
 import { boardLinks } from './boards';
 import { eldBrief, eldSettingsOut } from './telematics';
 import { esignAllowed, esignOut } from './esign';
+import { readingOut } from './tickets';
 import { gpsSettingsOut } from './gps';
 import { facilitiesByIds } from './facilities';
 import { sharesFor, trackingSettingsOut } from './tracking';
@@ -32,8 +33,9 @@ export async function company(companyId: string) {
 const pagesOut = (pages?: { key?: string; sample?: string; width?: number; height?: number }[]) =>
   (pages ?? []).map((p) => (p.sample || !p.key ? { uri: `sample:${p.sample ?? 'pod'}` } : { uri: fileUrl(p.key), key: p.key, width: p.width, height: p.height }));
 
-export const docOut = (d: any) => ({ ...d, pages: pagesOut(d.pages), esign: d.esign ? esignOut(d.esign) : undefined });
-export const accOut = (a: any) => ({ ...a, receipt: a.receipt ? pagesOut(a.receipt) : undefined });
+export const docOut = (d: any) => ({ ...d, pages: pagesOut(d.pages), esign: d.esign ? esignOut(d.esign) : undefined, reading: readingOut(d.reading) });
+// reading: what the receipt photo says, with mismatch = the driver's amount differs by $1 or more.
+export const accOut = (a: any) => ({ ...a, receipt: a.receipt ? pagesOut(a.receipt) : undefined, reading: readingOut(a.reading, a.amountPaid) });
 
 export async function integrationsFor(companyId: string) {
   const r = await sql`select provider from integrations where "companyId" = ${companyId}`;

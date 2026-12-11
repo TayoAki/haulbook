@@ -8,9 +8,11 @@ import { ACCESSORIAL_LABELS, billableDetentionHours } from '../../lib/billing';
 import { capturePage, samplePage } from '../../lib/capture';
 import { formatDuration } from '../../lib/format';
 import { useLang } from '../../lib/i18n';
+import { markUploaded, prefillAmount } from '../../lib/receiptCore';
+import { getApi } from '../../api';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
-import type { AccessorialType, DocPage } from '../../types';
+import type { AccessorialType, DocPage, TicketReading } from '../../types';
 
 const TYPES: AccessorialType[] = ['detention', 'layover', 'extra_stop', 'fuel', 'lumper', 'early_late', 'tonu'];
 /** Charges where the driver enters a dollar amount (paid out of pocket, or the agreed TONU fee). */
@@ -38,6 +40,11 @@ export default function ReportExtra() {
   const [mins, setMins] = useState('60');
   const [note, setNote] = useState('');
   const [receipt, setReceipt] = useState<DocPage[]>([]);
+  // AI reading of the first receipt photo (lumper, fuel): fills the amount for the driver to confirm.
+  const [readingId, setReadingId] = useState<string | undefined>();
+  const [reading, setReading] = useState<TicketReading | null>(null);
+  const [readingBusy, setReadingBusy] = useState(false);
+  const [flagged, setFlagged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<false | 'sent' | 'queued'>(false);
   const [err, setErr] = useState<string | null>(null);
@@ -74,12 +81,41 @@ export default function ReportExtra() {
       minutesOff: type === 'early_late' ? (early === 'early' ? -1 : 1) * Number(mins) : undefined,
       note: note.trim() || undefined,
       receipt: receipt.length ? receipt : undefined,
+      readingId: (type === 'fuel' || type === 'lumper') ? readingId : undefined,
     });
     setSent(r);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not send. Try again.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function addReceipt(p: DocPage) {
+    const first = !receipt.length;
+    setReceipt((r) => [...r, p]);
+    if (!first || (type !== 'fuel' && type !== 'lumper') || p.uri.startsWith('sample:')) return;
+    setReadingBusy(true);
+    try {
+      const res = await getApi().readTicket(type, [p]);
+      setReading(res.reading);
+      if (res.reading.status === 'read') {
+        setReadingId(res.readingId);
+        setReceipt((r) => markUploaded([r[0]], res).concat(r.slice(1)));
+        setAmount((typed) => {
+          const f = prefillAmount(res.reading, typed);
+          if (f.filled) setFlagged(f.flagged);
+          return f.amount;
+        });
+      } else if (res.readingId) {
+        // Not read (AI off or unsure): the photo is stored anyway, so it still isn't uploaded twice.
+        setReadingId(res.readingId);
+        setReceipt((r) => markUploaded([r[0]], res).concat(r.slice(1)));
+      }
+    } catch {
+      // No signal: the driver types the amount; the office reads the receipt when it arrives.
+    } finally {
+      setReadingBusy(false);
     }
   }
 
@@ -141,7 +177,10 @@ export default function ReportExtra() {
 
       {type === 'extra_stop' ? <Field label={t('Where was the extra stop?')} value={stopCity} onChangeText={setStopCity} placeholder="Jackson, TN" /> : null}
 
-      {type === 'fuel' || type === 'lumper' ? <Field label={t('Amount you paid')} prefix="$" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" hint={t('Add the receipt below')} /> : null}
+      {type === 'fuel' || type === 'lumper' ? (
+        <Field label={t('Amount you paid')} prefix="$" value={amount} onChangeText={(v) => { setAmount(v); setFlagged(false); }} keyboardType="decimal-pad" placeholder="0.00" flagged={flagged}
+          hint={readingBusy ? t('Reading the receipt…') : flagged ? t('Not sure about this amount. Check it against the receipt.') : reading?.status === 'read' && reading.fields.amount ? t('Read from the receipt. Fix it if it is wrong.') : reading && reading.status !== 'read' && receipt.length ? t('Could not read the receipt. Type the amount.') : t('Add the receipt below')} />
+      ) : null}
       {type === 'tonu' ? <Field label={t('TONU fee on the cancellation')} prefix="$" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder={String(data.settings.rules.tonu?.customerRate ?? 250)} hint={t('Leave empty to use your company rate')} /> : null}
 
       {type === 'early_late' ? (
@@ -157,7 +196,7 @@ export default function ReportExtra() {
       <HStack gap={10}>
         {receipt.map((p, i) => <PaperThumb key={i} page={p} width={64} />)}
         <Pressable accessibilityRole="button"
-          onPress={async () => { const p = await capturePage('camera'); if (p) setReceipt((r) => [...r, p]); }}
+          onPress={async () => { const p = await capturePage('camera'); if (p) await addReceipt(p); }}
           onLongPress={() => setReceipt((r) => [...r, samplePage('receipt')])}
           style={{ width: 64, height: 82, borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.ink3, alignItems: 'center', justifyContent: 'center' }}
         >

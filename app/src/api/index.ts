@@ -72,6 +72,8 @@ import type { NewTrackingLink, WhereIsTruck,
   IftaTripSheet,
   IftaTripSheetInput,
   ReceiptFields,
+  ReceiptRead,
+  TicketKind,
   CardProvider,
   CardPurchase,
   FuelCardFeed,
@@ -139,8 +141,11 @@ export interface PacketExport { id: string; count: number; total: number; pdfUrl
 export type NewLoad = Omit<Load, 'id' | 'status'> & { allowDuplicate?: boolean; draftId?: string; postingId?: string };
 export type AccessorialReport = Omit<
   Accessorial,
-  'id' | 'status' | 'unit' | 'quantity' | 'customerRate' | 'driverRate' | 'billCustomer' | 'payDriver' | 'reportedAt'
->;
+  'id' | 'status' | 'unit' | 'quantity' | 'customerRate' | 'driverRate' | 'billCustomer' | 'payDriver' | 'reportedAt' | 'reading'
+> & {
+  /** The receipt was read with readTicket: its pages are on the server already and its reading comes along. */
+  readingId?: string;
+};
 
 export interface RateConExtraction {
   fields: Partial<NewLoad> & { brokerName?: string; brokerEmail?: string; brokerMc?: string };
@@ -321,7 +326,10 @@ export interface HaulbookApi {
   /** A receipt scan or typed fill. Retries with the same key return the first purchase. */
   addFuel(entry: FuelEntry, receipt: DocPage[], ocrText?: string, idempotencyKey?: string): Promise<FuelPurchase>;
   /** Fields read from a receipt's text, for the driver to confirm. */
-  readReceipt(ocrText: string): Promise<ReceiptFields>;
+  /** Fuel receipt: the phone's text read on the server. With pages, the AI reads the photo for anything the text missed. */
+  readReceipt(ocrText: string, pages?: DocPage[]): Promise<ReceiptFields>;
+  /** Read a lumper / scale / fuel / other receipt photo right after it's taken (stored on the server). */
+  readTicket(kind: TicketKind, pages: DocPage[], ocrText?: string): Promise<ReceiptRead>;
   fuelList(quarter?: string, status?: 'new' | 'confirmed' | 'rejected'): Promise<FuelPurchase[]>;
   reviewFuel(id: string, patch: Partial<FuelEntry> & { status?: 'new' | 'confirmed' | 'rejected'; taxPaid?: boolean }): Promise<FuelPurchase>;
   deleteFuel(id: string): Promise<void>;
@@ -907,6 +915,7 @@ export const mockApi: HaulbookApi = {
   async driverFuel() { return { enabled: false, purchases: [], trucks: [], truckId: null }; },
   async addFuel() { throw new Error('Fuel purchases need the live server.'); },
   async readReceipt() { return {}; },
+  async readTicket(kind) { return { readingId: '', pages: [], reading: { status: 'not_read', kind, fields: {}, confidence: {}, lowConfidence: [], source: '', cost: 0, note: 'Reading receipts needs the live server.', readAt: new Date().toISOString() } }; },
   async fuelList() { throw new Error('The IFTA report needs the live server.'); },
   async reviewFuel() { throw new Error('The IFTA report needs the live server.'); },
   async deleteFuel() { throw new Error('The IFTA report needs the live server.'); },

@@ -8,6 +8,7 @@ import { FacilityStops } from '../../components/gps';
 import { WhereCard } from '../../components/tracking';
 import { LoadFuelCard } from '../../components/fuelCards';
 import { LoadEditorsCard } from '../../components/editors';
+import { ScaleWeight } from '../../components/tickets';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -117,6 +118,7 @@ export default function LoadDetail() {
       <Card style={{ paddingVertical: 2 }}>
         <DocChecklist load={load} docs={data.documents} onOpen={(d) => router.push(`/doc/${d.id}`)} />
       </Card>
+      <ScaleWeight docs={data.documents.filter((d) => d.loadId === load.id)} />
       {!hasRateCon ? <Button title="Attach rate confirmation" icon="attach" variant="secondary" onPress={uploadRateCon} loading={uploading} /> : null}
       {session?.role === 'office' ? <LoadEditorsCard load={load} /> : null}
 

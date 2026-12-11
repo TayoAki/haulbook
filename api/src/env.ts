@@ -25,6 +25,8 @@ export const env = {
 
   // AI document reading through OpenRouter (preferred): one key, any model, automatic fallbacks.
   openrouterKey: e('OPENROUTER_API_KEY'),
+  /** OpenRouter API base. Tests point it at a fake OpenRouter. */
+  openrouterBase: e('OPENROUTER_API_BASE', 'https://openrouter.ai/api/v1').replace(/\/$/, ''),
   /** Cheap vision model that reads most rate cons (and checks PODs Jev isn't sure about). */
   aiModelFast: e('AI_MODEL_FAST', 'google/gemini-3.5-flash-lite'),
   /** Stronger model for a second try when the cheap answer doesn't hold together. */

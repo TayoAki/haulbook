@@ -42,6 +42,7 @@ import { cardErrorOf } from './fuel-cards';
 import { feedStatus, feedsJob } from './fuel-feeds';
 import { packetPages, invoiceTime } from './template-render';
 import { registerEditors, editorsStatus } from './editors';
+import * as tickets from './tickets';
 
 export const api = new Hono<Env>();
 
@@ -174,7 +175,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -672,6 +673,12 @@ async function documentChecks(docId: string, type: string, pages: { key: string;
       await sql`update documents set type = ${docType}, fields = coalesce(fields, '{}'::jsonb) || ${json({ typeFrom: 'jev', typeConfidence: c.confidence })}::jsonb where id = ${docId}`;
     }
   }
+  // Lumper receipts and scale tickets: read the amount / weights (tickets.ts).
+  if (docType === 'lumper' || docType === 'scale') {
+    const [d] = await sql`select "companyId" from documents where id = ${docId}`;
+    if (d) await tickets.readDocument(d.companyId, docId, docType, pages, ocrText);
+    return;
+  }
   if (docType !== 'pod') return;
   const files = await Promise.all(pages.map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
   const r = await checkPod(files, ocrText);
@@ -787,6 +794,25 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
   });
 });
 
+// ---- AI: tickets and receipts (lumper, scale, fuel, toll / parking / repair)
+
+/**
+ * Read a receipt photo right after it's taken: { kind?, ocrText?, files|samples } -> { readingId, reading, pages }.
+ * The driver confirms the amount, then sends the extra with readingId (the pages are already stored).
+ * Without an AI key (or off the plan) reading.status is "not_read" and the driver types the amount as before.
+ */
+app.post('/ai/receipt', async (c) => {
+  const s = c.get('session');
+  const body = await c.req.parseBody({ all: true });
+  const kind = tickets.TICKET_KINDS.includes(String(body.kind) as tickets.TicketKind) ? (String(body.kind) as tickets.TicketKind) : undefined;
+  const pages = await storeUploads(s.companyId, 'receipts', asFiles(body.files), asFiles(body.samples));
+  if (!pages.length) return c.json(bad('Take a photo of the receipt first.'), 422);
+  const ocrText = typeof body.ocrText === 'string' ? body.ocrText.slice(0, 20000) : '';
+  const reading = await tickets.readForCompany(s.companyId, pages, { kind, ocrText });
+  const readingId = await tickets.saveReading(s.companyId, s.userId, reading.kind, pages, reading);
+  return c.json({ readingId, reading, pages: pages.map((p) => (p.sample ? { uri: `sample:${p.sample}`, key: `sample:${p.sample}` } : { key: p.key, uri: fileUrl(p.key) })) });
+});
+
 // ---- extra charges
 
 app.post('/loads/:id/accessorials', async (c) => {
@@ -808,8 +834,11 @@ app.post('/loads/:id/accessorials', async (c) => {
     if (!r.stopCity) r.stopCity = ev.evidence.stop.city;
     evidence = ev.evidence;
   }
+  // A receipt already read with POST /ai/receipt: its pages and reading come along.
+  const pre = r.readingId ? await tickets.getReading(s.companyId, String(r.readingId)) : null;
+  if (r.readingId && !pre) return c.json(bad('That receipt reading was not found. Take the photo again.'), 422);
   return once(c, s.companyId, async () => {
-  const receipt = await storeUploads(s.companyId, `loads/${load.id}/receipts`, asFiles(body.files), asFiles(body.samples));
+  const receipt = [...(pre?.pages ?? []), ...(await storeUploads(s.companyId, `loads/${load.id}/receipts`, asFiles(body.files), asFiles(body.samples)))];
   const co = await company(s.companyId);
   const rule: AccessorialRule = co.settings.rules?.[r.type as AccessorialType] ?? defaultSettings().rules[r.type as AccessorialType];
   const priced = priceFromRule(r, rule);
@@ -835,6 +864,8 @@ app.post('/loads/:id/accessorials', async (c) => {
     values (${accId}, ${s.companyId}, ${load.id}, ${r.type}, ${r.arrivedAt ?? null}, ${r.departedAt ?? null}, ${r.days ?? null}, ${r.amountPaid ?? null}, ${r.minutesOff ?? null}, ${r.stopCity ?? null}, ${r.note ?? null},
             ${receipt.length ? json(receipt) : null}::jsonb, ${priced.unit}, ${priced.quantity}, ${priced.customerRate}, ${priced.driverRate}, ${priced.billCustomer}, ${priced.payDriver},
             ${evidence ? String(r.visitId) : null}, ${evidence ? json(evidence) : null}::jsonb)`;
+  if (pre) await sql`update accessorials set reading = ${json(pre.reading)}::jsonb where id = ${accId}`;
+  tickets.afterExtraSaved(s.companyId, accId, r.type, receipt, !!pre && pre.reading.status === 'read');
   const [a] = await sql`select * from accessorials where id = ${accId}`;
   notify(s.companyId, { kind: 'extra_reported', accessorialId: accId, actorUserId: s.userId });
   return { status: 201, body: accOut(row(a)) };

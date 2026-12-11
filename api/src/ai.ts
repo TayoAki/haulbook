@@ -22,7 +22,7 @@ export class AiUnavailable extends Error {
 }
 
 export const aiProvider = () => (env.openrouterKey ? 'openrouter' : env.anthropicKey ? 'anthropic' : null);
-const OR = 'https://openrouter.ai/api/v1';
+const OR = env.openrouterBase;
 const orHeaders = () => ({
   authorization: `Bearer ${env.openrouterKey}`,
   'content-type': 'application/json',
@@ -81,7 +81,7 @@ async function viaAnthropic<T>(pages: Page[], prompt: string, schema: object, ma
 }
 
 /** tier "fast" = cheap model (+ fallbacks); "strong" = the stronger model for second tries. */
-async function structured<T>(tier: 'fast' | 'strong', pages: Page[], prompt: string, schema: object, maxTokens = 4000) {
+export async function structured<T>(tier: 'fast' | 'strong', pages: Page[], prompt: string, schema: object, maxTokens = 4000) {
   if (env.openrouterKey) {
     const models = tier === 'fast' ? [env.aiModelFast, ...env.aiFallbackModels] : [env.aiModelStrong, env.aiModelFast];
     return viaOpenRouter<T>([...new Set(models.filter(Boolean))], pages, prompt, schema, maxTokens);

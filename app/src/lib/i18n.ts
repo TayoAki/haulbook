@@ -291,6 +291,11 @@ const es: Record<string, string> = {
   'Not accepted': 'No aceptado',
   'Fuel is for the truck, not the trailer. Reefer fuel the broker pays back: report it as an extra.': 'El combustible es del camión, no del remolque. El combustible del reefer que paga el bróker: repórtelo como extra.',
   'Add a receipt or type the gallons.': 'Agregue un recibo o escriba los galones.',
+  // AI reading of receipts and tickets
+  'Reading the receipt…': 'Leyendo el recibo…',
+  'Read from the receipt. Fix it if it is wrong.': 'Leído del recibo. Corríjalo si está mal.',
+  'Not sure about this amount. Check it against the receipt.': 'No estamos seguros de este monto. Compárelo con el recibo.',
+  'Could not read the receipt. Type the amount.': 'No se pudo leer el recibo. Escriba el monto.',
 };
 
 const listeners = new Set<() => void>();
