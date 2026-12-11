@@ -76,7 +76,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       sql`select d.* from documents d left join loads l on l.id = d."loadId" where d."companyId" = ${companyId}
           and (l."pickupAt" > now() - interval '120 days' or (d."loadId" is null and d."uploadedAt" > now() - interval '60 days'))`,
       sql`select a.* from accessorials a join loads l on l.id = a."loadId" where a."companyId" = ${companyId} and l."pickupAt" > now() - interval '120 days'`,
-      sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
+      sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid", "dueAt", "billedTo" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
       // push: can this driver's phone get notifications? on / off (turned off or phone gone) / never (never set up)
       sql`select id, name, phone, truck, active, "payType", "payBasis",
           case when exists (select 1 from push_devices p where p."userId" = users.id and p."disabledAt" is null) then 'on'

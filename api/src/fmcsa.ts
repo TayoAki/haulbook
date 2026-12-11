@@ -10,6 +10,7 @@
 // Off when FMCSA_WEBKEY is unset: fmcsaConfigured() is false and checkBroker returns 'error' without a call.
 // Reused by plan 09 (collections).
 import { sql } from './db';
+import type { BrokerAuthority, BrokerAuthorityLookup } from './brokerAuthority';
 
 const e = (k: string, d = '') => (Bun.env[k] ?? d).trim();
 const cfg = () => ({
@@ -172,3 +173,22 @@ export function statusLabel(c: Pick<BrokerCheck, 'status' | 'brokerAuthority'>) 
     default: return "Couldn't check FMCSA";
   }
 }
+
+// ---------------------------------------------------------------- Collections (plan 09) authority lookup
+
+/** A check in Collections' terms (legal name, broker authority). null when FMCSA has no answer. */
+export function authorityFromCheck(c: BrokerCheck): BrokerAuthority | null {
+  if (c.status === 'error' || c.status === 'not_found') return null;
+  const brokerAuthority = c.status === 'not_authorised' || c.status === 'out_of_service' || c.brokerAuthority === 'inactive' || c.brokerAuthority === 'none'
+    ? 'inactive' : c.brokerAuthority === 'active' ? 'active' : 'unknown';
+  return { legalName: c.legalName ?? '', dotNumber: c.dot, brokerAuthority, checkedAt: c.checkedAt };
+}
+
+/** Plugged into ./brokerAuthority at boot: Collections' lookups go through checkBroker and its shared cache. */
+export const fmcsaAuthorityLookup: BrokerAuthorityLookup = {
+  configured: fmcsaConfigured,
+  async lookup(mcOrDot: string) {
+    const dot = /^\s*(US)?DOT/i.test(mcOrDot);
+    return authorityFromCheck(await checkBroker(dot ? { dot: mcOrDot } : { mc: mcOrDot }));
+  },
+};

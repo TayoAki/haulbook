@@ -8,11 +8,16 @@ import { ensureDemo } from './demo';
 import { ensureCatalog } from './plans';
 import { getFile } from './storage';
 import { migrateVault } from './qbo';
+import { setBrokerAuthority } from './brokerAuthority';
+import { fmcsaAuthorityLookup } from './fmcsa';
 
 if (!env.databaseUrl || !env.jwtSecret) {
   console.error('DATABASE_URL and JWT_SECRET must be set.');
   process.exit(1);
 }
+
+// Collections (plan 09) looks up broker authority through plan 15's FMCSA client (same cache, same webKey).
+setBrokerAuthority(fmcsaAuthorityLookup);
 
 await migrate();
 await ensureDemo();

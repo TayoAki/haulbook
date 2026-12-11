@@ -16,7 +16,13 @@ import type {
   Driver,
   EmailStatus,
   EmailVerification,
+  BrokerStatement,
+  CollectionsLogItem,
+  CollectionsView,
+  DaysToPay,
   Invoice,
+  Reminder,
+  ReminderQueue,
   Load,
   LoadDocument,
   MileageQuote,
@@ -176,7 +182,7 @@ export interface HaulbookApi {
   /** Stripe's billing portal: card, invoices, cancel. */
   planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
-  addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
   /** Broker with its FMCSA and credit history, and the credit-check links. */
   brokerDetail(id: string): Promise<BrokerDetail>;
   /** "Check now" with FMCSA (live server only). */
@@ -189,7 +195,7 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
   /** Email a sent invoice again, to the broker's billing email as it is now. */
   resendInvoice(invoiceId: string): Promise<Invoice>;
   // Rate cons by email
@@ -234,6 +240,23 @@ export interface HaulbookApi {
   dismissPosting(id: string): Promise<void>;
   /** "Book it": a pre-filled Book a load draft. Nothing is booked until the load form is saved. */
   bookPosting(id: string): Promise<PostingDraft>;
+  // Collections (plan 09)
+  /** Unpaid invoices by broker with aging buckets. asOf: a calendar day (YYYY-MM-DD), default today. */
+  collections(asOf?: string): Promise<CollectionsView>;
+  /** Today's reminder queue. Nothing is emailed until sendReminders. */
+  reminders(): Promise<ReminderQueue>;
+  sendReminders(ids: string[]): Promise<{ results: { id: string; status: string; error?: string }[] }>;
+  skipReminders(ids: string[]): Promise<void>;
+  editReminder(id: string, patch: { subject?: string | null; message?: string | null }): Promise<Reminder>;
+  setReminderSettings(patch: { auto?: boolean; schedule?: number[] }): Promise<{ auto: boolean; schedule: number[] }>;
+  collectionsLog(brokerId?: string): Promise<CollectionsLogItem[]>;
+  /** Build a broker statement PDF (open invoices and aging). */
+  buildStatement(brokerId: string): Promise<BrokerStatement>;
+  /** Email a statement that was built to the broker's billing address. */
+  emailStatement(statementId: string): Promise<{ id: string; emailedTo: string[] }>;
+  /** Own (and, when shared, network) days-to-pay for every broker. */
+  daysToPay(): Promise<Record<string, DaysToPay>>;
+  setShareDaysToPay(on: boolean): Promise<void>;
 }
 
 const statementsLiveOnly = async (): Promise<never> => {
@@ -551,7 +574,7 @@ export const mockApi: HaulbookApi = {
 
   async addBroker(input) {
     await wait();
-    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '', creditStatus: 'unknown', creditNudge: 'unknown' };
+    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '', termsDays: input.termsDays ?? 30, creditStatus: 'unknown', creditNudge: 'unknown' };
     db.brokers.push(b);
     return clone(b);
   },
@@ -719,6 +742,20 @@ export const mockApi: HaulbookApi = {
     const broker = db.brokers.find((b) => (mc.length >= 4 && (b.mc ?? '').replace(/\D/g, '') === mc) || (!!p.brokerName && b.name.toLowerCase() === p.brokerName.trim().toLowerCase()));
     return { postingId: p.id, source: p.board, sourceRef: p.ref, pickupCity: p.origin, deliveryCity: p.destination, pickupDate: p.pickupDate, brokerId: broker?.id, brokerName: p.brokerName, brokerMc: p.brokerMc, postedRate: p.postedRate, loadId: p.loadId };
   },
+  // Collections need the live server (aging and reminders are worked out there).
+  collections: () => liveOnly(),
+  reminders: () => liveOnly(),
+  sendReminders: () => liveOnly(),
+  skipReminders: () => liveOnly(),
+  editReminder: () => liveOnly(),
+  setReminderSettings: () => liveOnly(),
+  collectionsLog: async () => [],
+  buildStatement: () => liveOnly(),
+  emailStatement: () => liveOnly(),
+  async daysToPay() {
+    return {};
+  },
+  setShareDaysToPay: () => liveOnly(),
 };
 
 export function resetOfflineDemo() {

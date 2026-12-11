@@ -6,7 +6,7 @@ import type { Hono } from 'hono';
 import { localToIso, type RateCon } from './ai';
 import { officeOnly, type Env } from './auth';
 import { id, json, row, rows, sql } from './db';
-import { checkBroker, fmcsaConfigured, normMc, statusLabel, type BrokerCheck } from './fmcsa';
+import { authorityFromCheck, checkBroker, fmcsaConfigured, normMc, statusLabel, type BrokerCheck } from './fmcsa';
 
 const norm = (x: string) => (x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -85,6 +85,9 @@ export function brokerOut(r: any, settings: any) {
   const b = row<any>(r);
   const out: any = { id: b.id, name: b.name, email: b.email ?? '', mc: b.mc ?? '' };
   if (b.emailBouncedAt) out.emailBouncedAt = b.emailBouncedAt;
+  // Collections (plan 09): payment terms, and authority as Collections shows it.
+  out.termsDays = b.termsDays ?? 30;
+  if (b.fmcsa) out.fmcsa = typeof b.fmcsa === 'string' ? JSON.parse(b.fmcsa) : b.fmcsa;
   if (b.dot) out.dot = b.dot;
   if (b.legalName) out.legalName = b.legalName;
   if (fmcsaConfigured() && b.mc) {
@@ -119,11 +122,14 @@ export async function applyCheck(companyId: string, brokerId: string, check: Bro
   if (!cur) return { changed: false };
   const changed = cur.fmcsaStatus !== check.status;
   const fill = !!(opts.fillName && check.legalName);
+  // Collections' view of the same answer (plan 09); not found clears it.
+  const authority = authorityFromCheck(check);
   await sql`update brokers set
       "fmcsaStatus" = ${check.status}, "fmcsaAuthority" = ${check.brokerAuthority ?? null}, "fmcsaCheckedAt" = ${check.checkedAt},
       "fmcsaChangedAt" = case when ${changed}::boolean then now() else "fmcsaChangedAt" end,
       dot = coalesce(${check.dot ?? null}, dot), "legalName" = coalesce(${check.legalName ?? null}, "legalName"),
-      name = case when ${fill}::boolean then ${check.legalName ?? ''} else name end
+      name = case when ${fill}::boolean then ${check.legalName ?? ''} else name end,
+      fmcsa = ${authority ? json(authority) : null}::jsonb
     where id = ${brokerId} and "companyId" = ${companyId}`;
   if (changed)
     await event(companyId, brokerId, 'fmcsa', check.status, cur.fmcsaStatus ?? null, {

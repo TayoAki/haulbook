@@ -117,6 +117,10 @@ export interface Broker {
   creditNote?: string;
   /** Set when Book a load should nudge: credit unknown, declined, "call the factor", or older than the set days. */
   creditNudge?: 'unknown' | 'declined' | 'call' | 'recheck';
+  /** Payment terms in days (default 30). An invoice is due this many days after it is sent. */
+  termsDays?: number;
+  /** Broker authority at FMCSA, when the lookup is set up on the server. */
+  fmcsa?: BrokerAuthority;
 }
 
 export type FmcsaStatus = 'authorised' | 'not_authorised' | 'out_of_service' | 'not_found' | 'error';
@@ -163,6 +167,8 @@ export interface BrokerChecksSettings {
   /** The factor's credit-check page (RTS prefilled). */
   factorCreditUrl: string;
 }
+
+export interface BrokerAuthority { legalName: string; dotNumber?: string; brokerAuthority: 'active' | 'inactive' | 'unknown'; checkedAt: string }
 
 export interface Load {
   id: string;
@@ -400,6 +406,10 @@ export interface Invoice {
   qboDocNumber?: string;
   /** What happened to the last email carrying this invoice. A fact about the email, not the invoice. */
   emailStatus?: { status: 'sent' | 'delivered' | 'bounced' | 'complained' | 'failed'; at: string; to: string[] };
+  /** Sent date + the broker's payment terms. */
+  dueAt?: string;
+  /** Who it was billed to when it went out: the broker (direct) or the factor. */
+  billedTo?: 'broker' | 'factor';
 }
 
 /** A rate con that arrived by email, read and waiting for the office to book, attach or dismiss. */
@@ -469,6 +479,10 @@ export interface Settings {
   quickbooksAttachPacket?: boolean;
   /** Put before invoice numbers in QuickBooks (e.g. HB-), when the fleet's own numbers clash. */
   quickbooksNumberPrefix?: string;
+  /** Collections: payment reminders to brokers. auto = send the queue without the office clicking Send. */
+  reminders?: { auto: boolean; schedule: number[] };
+  /** Share payment history (aggregate only) for the network days-to-pay. Who turned it on or off, and when. */
+  shareDaysToPay?: { on: boolean; by: string; at: string };
   rules: Record<AccessorialType, AccessorialRule>;
   /** Truck miles: company default truck for routing. Fields in truckProfileDefaults are still the built-in defaults. */
   truckProfile?: TruckProfile;
@@ -600,3 +614,54 @@ export interface Deduction {
   createdAt: string;
 }
 export interface Escrow { balance: number; entries: { id: string; amount: number; kind: 'deposit' | 'withdrawal' | 'return'; note?: string; createdAt: string }[] }
+
+// ---------------------------------------------------------------- collections (plan 09)
+
+export type AgingBucket = 'current' | '1-30' | '31-60' | '61-90' | '90+';
+
+export interface OpenInvoice {
+  id: string; number: string; loadId: string; loadNumber: string; brokerId?: string; brokerName?: string;
+  sentAt: string; dueAt?: string; dueOn?: string; total: number; paid: number; balance: number;
+  daysLate: number; bucket: AgingBucket; shortPaid: boolean; fundedAt?: string; fundedAmount?: number;
+}
+
+/** Days from sent to paid: median and 75th percentile over the last 12 months. */
+export interface PayStat { median: number; p75: number; invoices: number; companies?: number }
+export interface DaysToPay { own: PayStat | null; network: PayStat | null }
+
+export interface BrokerAging {
+  brokerId: string | null; name: string; email: string; mc: string; termsDays: number; emailBounced: boolean;
+  authority?: BrokerAuthority | null; buckets: Record<AgingBucket, number>; total: number; invoices: OpenInvoice[]; daysToPay: PayStat | null;
+}
+
+export interface CollectionsView {
+  asOf: string;
+  totals: Record<AgingBucket, number> & { total: number };
+  overdue: { amount: number; count: number };
+  brokers: BrokerAging[];
+  fundedUnpaid: OpenInvoice[];
+  awaitingFunding: OpenInvoice[];
+  warnings: { brokerId: string; name: string; message: string }[];
+}
+
+export interface Reminder {
+  id: string; invoiceId: string; brokerId?: string; brokerName: string; to: string; number: string; loadNumber: string;
+  kind: string; step: number; dueOn: string; status: 'queued' | 'failed' | 'sending'; error?: string;
+  bounced: boolean; edited: boolean; daysLate: number; balance: number; subject: string; message: string;
+}
+
+export interface ReminderQueue {
+  day: string;
+  reminders: Reminder[];
+  settings: { auto: boolean; schedule: number[] };
+  /** Automatic sending is offered only after the office has sent from the queue. */
+  canAuto: boolean;
+  email: boolean;
+}
+
+export interface CollectionsLogItem {
+  type: 'reminder' | 'statement'; id: string; at: string; brokerId: string; brokerName: string;
+  status: string; emailStatus?: string; text: string; by?: string; url?: string;
+}
+
+export interface BrokerStatement { id: string; url: string; total: number; invoiceCount: number; asOf: string; to: string }

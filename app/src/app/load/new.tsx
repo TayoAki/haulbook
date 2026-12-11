@@ -14,7 +14,8 @@ import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import { ApiError } from '../../api/http';
-import type { DocPage, LoadSource, LoadStop, SavedPosting } from '../../types';
+import type { DaysToPay, DocPage, LoadSource, LoadStop, SavedPosting } from '../../types';
+import { daysToPayLines } from '../../lib/collections';
 
 const at = (days: number, h: number) => {
   const d = new Date();
@@ -32,6 +33,9 @@ export default function NewLoad() {
   const [coDriverId, setCoDriverId] = useState('');
   const [coDriverPay, setCoDriverPay] = useState('');
   const [dup, setDup] = useState<string | null>(null);
+  // How long the picked broker took to pay, and its FMCSA authority when known.
+  const [dtp, setDtp] = useState<Record<string, DaysToPay>>({});
+  useEffect(() => { getApi().daysToPay().then(setDtp).catch(() => setDtp({})); }, []);
   const [f, setF] = useState({
     loadNumber: '', pickupNumber: '', brokerId: data.brokers[0]?.id ?? '', driverId: '' as string,
     pickupCity: '', pickupAt: at(1, 8), deliveryCity: '', deliveryAt: at(2, 10),
@@ -326,6 +330,7 @@ export default function NewLoad() {
       <Chips value={f.brokerId} onChange={set('brokerId')} options={data.brokers.map((b) => ({ value: b.id, label: b.name }))} />
       {brokerLines()}
       {flags.has('brokerId') ? <Muted style={{ color: colors.amber }}>The rate con names a different broker than the posting. Check it.</Muted> : null}
+      <BrokerFacts broker={data.brokers.find((b) => b.id === f.brokerId)} dtp={dtp[f.brokerId]} showAuthority={!data.settings?.integrations?.fmcsa} />
 
       <SectionTitle title="Pickup" />
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />
@@ -396,3 +401,17 @@ export default function NewLoad() {
 const st = StyleSheet.create({
   ai: { gap: 8, borderColor: colors.accentSoft, borderWidth: 1, backgroundColor: '#FFF8F3', borderRadius: radius.lg },
 });
+
+/** showAuthority: off when plan 15's FMCSA lines above already say it. */
+function BrokerFacts({ broker, dtp, showAuthority }: { broker?: { termsDays?: number; fmcsa?: { legalName: string; brokerAuthority: string } }; dtp?: DaysToPay; showAuthority: boolean }) {
+  if (!broker) return null;
+  const lines = daysToPayLines(dtp);
+  const a = showAuthority ? broker.fmcsa : undefined;
+  return (
+    <View style={{ gap: 2 }}>
+      {lines.length ? lines.map((l) => <Muted key={l}>{l}</Muted>) : <Muted>{broker.termsDays ?? 30}-day terms. Not enough paid invoices yet to show how fast they pay.</Muted>}
+      {a?.brokerAuthority === 'inactive' ? <Muted style={{ color: colors.red, fontWeight: '700' }}>FMCSA: {a.legalName}, broker authority is not active.</Muted> : null}
+      {a?.brokerAuthority === 'active' ? <Muted>FMCSA: {a.legalName}, authority active.</Muted> : null}
+    </View>
+  );
+}

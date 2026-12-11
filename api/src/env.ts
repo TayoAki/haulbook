@@ -120,6 +120,8 @@ export const env = {
   androidStoreUrl: e('ANDROID_STORE_URL'),
   /** Optional: send /v1/privacy to a privacy policy hosted elsewhere instead of api/legal/privacy.html. */
   privacyPolicyUrl: e('PRIVACY_POLICY_URL'),
+  /** Network days-to-pay across fleets that opted in (plan 09). Off until enough fleets share. */
+  networkDaysToPay: e('NETWORK_DTP') === 'true',
 };
 
 export const has = {
