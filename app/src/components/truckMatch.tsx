@@ -7,8 +7,10 @@ import { getApi } from '../api';
 import { ApiError } from '../api/http';
 import { shortCity } from '../lib/format';
 import { colors, radius } from '../theme';
-import type { AppliedSuggestion, AssignSuggestions, TruckCandidate, TruckMatch, TruckMatchHint, TruckMatchQuoteInput } from '../types';
-import { Banner, Body, Button, Card, Checkbox, H3, HStack, Icon, Muted, Pill } from './ui';
+import { EQUIPMENT_OPTIONS, cmText, equipmentLabel, ftInToCm } from '../lib/equipment';
+import type { AppliedSuggestion, AssignSuggestions, Equipment, Load, Truck, TruckCandidate, TruckMatch, TruckMatchHint, TruckMatchQuoteInput } from '../types';
+import { HAZMAT_OPTIONS, cmToFtIn } from './miles';
+import { Banner, Body, Button, Card, Checkbox, Chips, Field, H3, HStack, Icon, Label, Muted, Pill, Toggle } from './ui';
 
 /** Not on the plan (402) or the offline demo: hide quietly. Anything else is worth a message. */
 export const hiddenError = (e: unknown) => (e instanceof ApiError ? e.status === 402 : true);
@@ -303,7 +305,154 @@ const st = StyleSheet.create({
   rank: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   rankText: { fontSize: 12, fontWeight: '800', color: colors.ink2 },
   summary: { fontSize: 13, color: colors.ink, fontWeight: '500' },
+  truck: { gap: 6, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   pick: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
   backdrop: { flex: 1, backgroundColor: 'rgba(22,24,29,0.45)', alignItems: 'center', justifyContent: 'center', padding: 16 },
   sheet: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: 20, width: '100%' },
 });
+
+// ---------------------------------------------------------------- what a load needs, what a truck pulls
+
+/** The form's needs: equipment ('' = any), hazmat, and max height as feet / inches ('' = no limit). */
+export interface NeedsForm { needsEquipment: Equipment | ''; needsHazmat: boolean; maxFt: string; maxIn: string }
+export const emptyNeeds = (l?: Partial<Load>): NeedsForm => {
+  const h = l?.maxHeightCm ? cmToFtIn(l.maxHeightCm) : null;
+  return { needsEquipment: l?.needsEquipment ?? '', needsHazmat: !!l?.needsHazmat, maxFt: h?.ft ?? '', maxIn: h?.in ?? '' };
+};
+/** For POST / PATCH /loads. */
+export const needsBody = (n: NeedsForm) => ({ needsEquipment: n.needsEquipment || null, needsHazmat: n.needsHazmat, maxHeightCm: ftInToCm(n.maxFt, n.maxIn) });
+export const needsText = (l: Partial<Load>) =>
+  [equipmentLabel(l.needsEquipment), l.needsHazmat ? 'Hazmat' : null, l.maxHeightCm ? `Max ${cmText(l.maxHeightCm)} tall` : null].filter(Boolean).join(' · ');
+
+/** "Needs" row (Book a load, load page): equipment chips, hazmat, max height. Phones stack. */
+export function LoadNeedsFields({ value, onChange, wide }: { value: NeedsForm; onChange: (n: NeedsForm) => void; wide: boolean }) {
+  const set = (p: Partial<NeedsForm>) => onChange({ ...value, ...p });
+  return (
+    <View style={{ gap: 8 }}>
+      <Label>Equipment</Label>
+      <Chips<Equipment | ''> value={value.needsEquipment} onChange={(v) => set({ needsEquipment: v })} options={[{ value: '', label: 'Any' }, ...EQUIPMENT_OPTIONS]} />
+      <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10, alignItems: wide ? 'flex-end' : 'stretch' }}>
+        <HStack gap={10} style={wide ? { flex: 1 } : undefined}>
+          <Toggle value={value.needsHazmat} onChange={(v) => set({ needsHazmat: v })} />
+          <View style={{ flex: 1 }}>
+            <Body>Hazmat</Body>
+            <Muted style={{ fontSize: 12 }}>Only trucks set up for hazmat</Muted>
+          </View>
+        </HStack>
+        <HStack gap={8} style={wide ? { flex: 1 } : undefined}>
+          <Field style={{ flex: 1 }} label="Max height (ft)" value={value.maxFt} onChangeText={(v) => set({ maxFt: v.replace(/\D/g, '') })} keyboardType="number-pad" placeholder="No limit" />
+          <Field style={{ flex: 1 }} label="(in)" value={value.maxIn} onChangeText={(v) => set({ maxIn: v.replace(/\D/g, '') })} keyboardType="number-pad" />
+        </HStack>
+      </View>
+    </View>
+  );
+}
+
+/** Load page: what the load needs, with Edit (PATCH /loads/:id). */
+export function LoadNeedsCard({ load, wide, onChanged, editable }: { load: Load; wide: boolean; onChanged: () => void; editable: boolean }) {
+  const [form, setForm] = useState<NeedsForm | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const text = needsText(load);
+  const save = async () => {
+    if (!form) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await getApi().updateLoad(load.id, needsBody(form) as Partial<Load>);
+      setForm(null);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card style={{ gap: 10 }}>
+      {form ? (
+        <>
+          <LoadNeedsFields value={form} onChange={setForm} wide={wide} />
+          {err ? <Muted style={{ color: colors.red }}>{err}</Muted> : null}
+          <HStack>
+            <Button small title="Save" loading={busy} onPress={save} />
+            <Button small variant="secondary" title="Cancel" onPress={() => setForm(null)} />
+          </HStack>
+        </>
+      ) : (
+        <HStack style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <Body style={{ fontWeight: text ? '700' : '400' }}>{text || 'Any truck'}</Body>
+            <Muted style={{ fontSize: 12 }}>Truck suggestions leave out trucks that don't fit.</Muted>
+          </View>
+          {editable ? <Button small variant="secondary" title={text ? 'Change' : 'Add needs'} icon="create-outline" onPress={() => setForm(emptyNeeds(load))} /> : null}
+        </HStack>
+      )}
+    </Card>
+  );
+}
+
+/** Settings: each truck's equipment, and its own height / hazmat over the company default (PATCH /trucks/:id). */
+export function TrucksCard({ wide }: { wide: boolean }) {
+  const [trucks, setTrucks] = useState<Truck[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let live = true;
+    getApi().listTrucks().then((t) => live && setTrucks(t.filter((x) => x.active)), () => live && setTrucks([]));
+    return () => { live = false; };
+  }, [n]);
+  const patch = async (id: string, p: Parameters<ReturnType<typeof getApi>['updateTruck']>[1]) => {
+    setErr(null);
+    try {
+      await getApi().updateTruck(id, p);
+      setN((x) => x + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save');
+    }
+  };
+  if (!trucks?.length) return null;
+  return (
+    <Card style={{ gap: 10 }}>
+      <Body style={{ fontWeight: '700' }}>Trucks</Body>
+      <Muted>What each truck pulls, and its height and hazmat if they differ from Your truck. Truck suggestions use these.</Muted>
+      {err ? <Muted style={{ color: colors.red }}>{err}</Muted> : null}
+      {trucks.map((t) => (
+        <View key={t.id} style={[st.truck]} testID={`truck-form-${t.unit}`}>
+          <HStack style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Body style={{ fontWeight: '700' }}>{t.unit}</Body>
+            <Muted>{[t.heightCm ? cmText(t.heightCm) : null, t.hazmat ? `Hazmat: ${t.hazmat}` : null].filter(Boolean).join(' · ') || 'Height and hazmat: Your truck'}</Muted>
+          </HStack>
+          <Chips<Equipment | ''> value={t.equipment ?? ''} onChange={(v) => patch(t.id, { equipment: v || null })} options={[{ value: '', label: 'Your truck' }, ...EQUIPMENT_OPTIONS]} />
+          {open === t.id ? <TruckProfileEdit truck={t} wide={wide} onSave={async (p) => { await patch(t.id, p); setOpen(null); }} onCancel={() => setOpen(null)} />
+            : <Button small variant="ghost" title="Height and hazmat" icon="create-outline" onPress={() => setOpen(t.id)} style={{ alignSelf: 'flex-start' }} />}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function TruckProfileEdit({ truck, wide, onSave, onCancel }: { truck: Truck; wide: boolean; onSave: (p: { heightCm: number | null; hazmat: string | null }) => Promise<void>; onCancel: () => void }) {
+  const h = truck.heightCm ? cmToFtIn(truck.heightCm) : { ft: '', in: '' };
+  const [ft, setFt] = useState(h.ft);
+  const [inch, setInch] = useState(h.in);
+  const [hazmat, setHazmat] = useState<string>(truck.hazmat ?? '');
+  const [busy, setBusy] = useState(false);
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: wide ? 'row' : 'column', gap: 8 }}>
+        <HStack gap={8} style={wide ? { flex: 1 } : undefined}>
+          <Field style={{ flex: 1 }} label="Height (ft)" value={ft} onChangeText={(v) => setFt(v.replace(/\D/g, ''))} keyboardType="number-pad" placeholder="Your truck" />
+          <Field style={{ flex: 1 }} label="(in)" value={inch} onChangeText={(v) => setInch(v.replace(/\D/g, ''))} keyboardType="number-pad" />
+        </HStack>
+      </View>
+      <Muted>Hazmat</Muted>
+      <Chips value={hazmat} onChange={setHazmat} options={HAZMAT_OPTIONS} />
+      <HStack>
+        <Button small title="Save" loading={busy} onPress={async () => { setBusy(true); try { await onSave({ heightCm: ftInToCm(ft, inch), hazmat: hazmat || null }); } finally { setBusy(false); } }} />
+        <Button small variant="secondary" title="Cancel" onPress={onCancel} />
+      </HStack>
+    </View>
+  );
+}

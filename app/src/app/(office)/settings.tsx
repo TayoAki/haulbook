@@ -8,6 +8,7 @@ import { DeleteCompany, NotificationSettings } from '../../components/AccountSet
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { QuickBooksBanner, QuickBooksRows } from '../../components/QuickBooks';
 import { TruckMilesSettings } from '../../components/miles';
+import { TrucksCard } from '../../components/truckMatch';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { EmailStatus, LoadBoard, OfficeUser, SubmitMethod } from '../../types';
@@ -139,6 +140,7 @@ export default function Settings() {
 
       <SectionTitle title="Truck miles" />
       <TruckMilesSettings settings={s} wide={wide} save={updateSettings} />
+      {session?.mode === 'live' ? <TrucksCard wide={wide} /> : null}
 
       <SectionTitle title="How you get paid" />
       <Card style={{ gap: 10 }}>

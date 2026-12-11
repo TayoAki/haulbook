@@ -7,7 +7,7 @@ import { buildInvoiceLines, priceFromRule, sumLines } from '../lib/billing';
 import { uid } from '../lib/format';
 import type { EsignPayload } from '../lib/esignCore';
 import { LOCKED, buildBoard } from '../lib/dispatch';
-import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, TruckMatchQuoteInput,
+import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, Equipment, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, TruckMatchQuoteInput,
   Accessorial,
   Broker,
   BrokerEvent,
@@ -182,6 +182,9 @@ export interface HaulbookApi {
   dispatchBoard(from: string | undefined, days: number): Promise<DispatchBoard>;
   /** A move on the board. Same load PATCH as everywhere (push, pay prefill, truck); 409 on overlap unless confirmed. */
   dispatchMove(loadId: string, move: DispatchMove): Promise<Load>;
+  /** Trucks (plan 11): the list, and editing one (equipment, height, hazmat…) through PATCH /trucks/:id. */
+  listTrucks(): Promise<Truck[]>;
+  updateTruck(id: string, patch: { equipment?: Equipment | '' | null; heightCm?: number | null; hazmat?: string | null }): Promise<Truck>;
   /** Truck match: drivers ranked for a saved load (top 5) and who can't take it, with reasons. */
   truckMatch(loadId: string): Promise<TruckMatch>;
   /** Truck match for Book a load, before saving. */
@@ -535,6 +538,8 @@ export const mockApi: HaulbookApi = {
   },
 
   esignRecord: () => liveOnly(),
+  listTrucks: async () => [],
+  updateTruck: () => liveOnly(),
   truckMatch: () => liveOnly(),
   truckMatchQuote: () => liveOnly(),
   truckMatchBoard: () => liveOnly(),

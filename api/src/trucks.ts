@@ -14,9 +14,15 @@ export interface TruckProfile {
   heightCm: number;
   grossWeightKg: number;
   axleCount?: number;
-  /** HERE shippedHazardousGoods value, e.g. flammable. Empty = none. */
+  /** HERE shippedHazardousGoods value, e.g. flammable. Empty = none. Truck match: set = the truck can haul hazmat. */
   hazmat?: string;
+  /** What it pulls (truck match, not routing): van, reefer, flatbed… Empty = not set. */
+  equipment?: string;
 }
+
+/** Equipment types a truck pulls and a load can need. power_only fits any trailer the load brings. */
+export const EQUIPMENT = ['van', 'reefer', 'flatbed', 'step_deck', 'tanker', 'power_only', 'other'] as const;
+const EQUIP = new Set<string>(EQUIPMENT);
 
 /** A 53' dry van at 80,000 lb gross: 13'6" tall, 5 axles. */
 export const DEFAULT_PROFILE: TruckProfile = { heightCm: 411, grossWeightKg: 36287, axleCount: 5, hazmat: '' };
@@ -41,6 +47,10 @@ export function cleanProfile(p: any, partial = true): Partial<TruckProfile> {
     if (!HAZMAT.has(String(p.hazmat))) throw new TruckError(422, 'Unknown hazmat class.');
     out.hazmat = String(p.hazmat);
   }
+  if (p.equipment !== undefined && p.equipment !== null) {
+    if (p.equipment !== '' && !EQUIP.has(String(p.equipment))) throw new TruckError(422, `Equipment must be one of: ${EQUIPMENT.join(', ')}.`);
+    out.equipment = String(p.equipment);
+  }
   if (!partial && (out.heightCm === undefined || out.grossWeightKg === undefined)) throw new TruckError(422, 'Height and gross weight are required.');
   return out;
 }
@@ -57,13 +67,14 @@ export function companyProfile(settings: any) {
 export async function profileFor(companyId: string, settings: any, truckId?: string | null): Promise<TruckProfile> {
   const base = companyProfile(settings).profile;
   if (!truckId) return base;
-  const [t] = await sql`select "heightCm", "grossWeightKg", "axleCount", hazmat from trucks where id = ${truckId} and "companyId" = ${companyId}`;
+  const [t] = await sql`select "heightCm", "grossWeightKg", "axleCount", hazmat, equipment from trucks where id = ${truckId} and "companyId" = ${companyId}`;
   if (!t) return base;
   return {
     heightCm: t.heightCm ?? base.heightCm,
     grossWeightKg: t.grossWeightKg ?? base.grossWeightKg,
     axleCount: t.axleCount ?? base.axleCount,
     hazmat: t.hazmat ?? base.hazmat,
+    equipment: t.equipment ?? base.equipment,
   };
 }
 
@@ -142,7 +153,7 @@ function cleanTruck(b: any, partial: boolean) {
   if (b.active !== undefined) out.active = !!b.active;
   // Profile fields: null clears back to the company default.
   const prof = cleanProfile(b);
-  for (const k of ['heightCm', 'grossWeightKg', 'axleCount', 'hazmat'] as const) if (b[k] !== undefined) out[k] = b[k] === null || b[k] === '' ? null : prof[k];
+  for (const k of ['heightCm', 'grossWeightKg', 'axleCount', 'hazmat', 'equipment'] as const) if (b[k] !== undefined) out[k] = b[k] === null || b[k] === '' ? null : prof[k];
   return out;
 }
 

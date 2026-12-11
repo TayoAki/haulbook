@@ -47,7 +47,7 @@ import { packetPages, invoiceTime } from './template-render';
 import { registerEditors, editorsStatus } from './editors';
 import * as tickets from './tickets';
 import { assignGuard, registerDispatch } from './dispatch';
-import { registerMatch } from './match';
+import { loadNeeds, registerMatch } from './match';
 import * as driverEmail from './driver-email';
 import * as detentionNotices from './detention-notices';
 import { priceDetention, ruleForLoad } from './detention-terms';
@@ -521,6 +521,9 @@ app.post('/loads', officeOnly, async (c) => {
   }
   // The driver can be a driver login or an office user who also drives (owner-operator).
   if (b.driverId && !(await sameCompanyUser(s.companyId, b.driverId))) return c.json(bad('Driver not found'), 422);
+  // Truck match: what the load needs (equipment, hazmat, max height), optional.
+  const needs = loadNeeds(b);
+  if (needs.error) return c.json(bad(needs.error), 422);
   await settle.prefillPay(s.companyId, b);
   const loadId = id('l');
   const source = b.source || null;
@@ -542,7 +545,7 @@ app.post('/loads', officeOnly, async (c) => {
   });
   if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
   // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
-  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId) })} where id = ${loadId}`;
+  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
   // Plan 07: pickup, stop and delivery addresses become facilities (geocoded when GPS arrival times are on).
   await linkLoadFacilities(s.companyId, loadId, b, { geocode: (await gps.gpsState(s.companyId)).on });
@@ -569,6 +572,9 @@ app.patch('/loads/:id', async (c) => {
   } else {
     for (const k of LOAD_FIELDS) if (k in b) patch[k] = b[k] === '' && (k === 'driverId' || k === 'brokerId' || k === 'coDriverId') ? null : b[k];
     if ('stops' in b) patch.stops = json(cleanStops(b.stops) ?? []);
+    const needs = loadNeeds(b);
+    if (needs.error) return c.json(bad(needs.error), 422);
+    Object.assign(patch, needs.needs);
     if (patch.status && !STATUSES.has(patch.status as string)) return c.json(bad('Unknown status'), 422);
     if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad(SOURCE_ERROR), 422);
     if (patch.driverId && !(await sameCompanyUser(s.companyId, patch.driverId))) return c.json(bad('Driver not found'), 422);

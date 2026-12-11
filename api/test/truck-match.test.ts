@@ -392,3 +392,63 @@ describe.skipIf(!ready)('truck match over HTTP', () => {
     expect((await call('GET', `/loads/${L.cPrev.id}/truck-match`, o)).status).toBe(409);
   });
 });
+
+describe.skipIf(!ready)('equipment and load needs through the normal routes', () => {
+  let o = '';
+  const iso = (ms: number) => new Date(now + ms).toISOString();
+  const drivers: Record<string, { id: string; truckId: string }> = {};
+  test('trucks: equipment on POST / PATCH /trucks, with the routing profile (height, hazmat); company default in settings', async () => {
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Needs ${rnd()} (safe to delete)`, name: 'Nia Needs', email: `needs-${rnd()}@example.com`, password: 'password123' });
+    o = r.json.token;
+    const mk = async (k: string, truck: Record<string, unknown>) => {
+      const d = await call('POST', '/drivers', o, { name: `${k} Needs`, phone: phone(), pin: '4321', confirmExtraSeat: true });
+      const t = await call('POST', '/trucks', o, { unit: `N-${k}-${rnd()}`, driverId: d.json.id, ...truck });
+      expect(t.status).toBe(201);
+      drivers[k] = { id: d.json.id, truckId: t.json.id };
+      return t.json;
+    };
+    expect((await mk('van', { equipment: 'van' })).equipment).toBe('van');
+    expect((await mk('reefer', { equipment: 'van' })).equipment).toBe('van');
+    await mk('plain', {});
+    await mk('tall', { equipment: 'van', heightCm: 425 });
+    // PATCH: change equipment and the routing profile's hazmat; blank clears back to the default.
+    const p = await call('PATCH', `/trucks/${drivers.reefer.truckId}`, o, { equipment: 'reefer' });
+    expect(p.status).toBe(200);
+    expect(p.json.equipment).toBe('reefer');
+    expect((await call('PATCH', `/trucks/${drivers.van.truckId}`, o, { hazmat: 'flammable' })).json.hazmat).toBe('flammable');
+    expect((await call('PATCH', `/trucks/${drivers.van.truckId}`, o, { equipment: 'boat' })).status).toBe(422);
+    expect((await call('POST', '/trucks', o, { unit: `N-bad-${rnd()}`, equipment: 'boat' })).status).toBe(422);
+    const list = (await call('GET', '/trucks', o)).json.trucks;
+    expect(list.find((t: any) => t.id === drivers.reefer.truckId).equipment).toBe('reefer');
+    // Company default ("Your truck"): equipment for trucks that don't set their own.
+    const s = await call('PATCH', '/settings', o, { truckProfile: { heightCm: 411, grossWeightKg: 36287, equipment: 'flatbed' } });
+    expect(s.status).toBe(200);
+    expect((await call('PATCH', '/settings', o, { truckProfile: { heightCm: 411, grossWeightKg: 36287, equipment: 'boat' } })).status).toBe(422);
+  });
+
+  test('loads: needs on POST and PATCH /loads, checked; matching uses them', async () => {
+    const bad = await call('POST', '/loads', o, { loadNumber: `N-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: iso(30 * H), deliveryAt: iso(50 * H), rate: 2000, miles: 450, needsEquipment: 'boat' });
+    expect(bad.status).toBe(422);
+    const l = await call('POST', '/loads', o, { loadNumber: `N-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: iso(30 * H), deliveryAt: iso(50 * H), rate: 2000, miles: 450, needsEquipment: 'van', needsHazmat: true });
+    expect(l.status).toBe(201);
+    expect(l.json).toMatchObject({ needsEquipment: 'van', needsHazmat: true });
+    const out = async () => Object.fromEntries((await call('GET', `/loads/${l.json.id}/truck-match`, o)).json.disqualified.map((d: any) => [d.driverId, d.reason]));
+    let o1 = await out();
+    expect(o1[drivers.reefer.id]).toMatch(/^Needs van; N-reefer-\w+ is reefer$/);
+    expect(o1[drivers.plain.id]).toMatch(/^Needs van; N-plain-\w+ is flatbed$/); // company default
+    expect(o1[drivers.tall.id]).toMatch(/isn't set up for hazmat$/);
+    expect(o1[drivers.van.id]).toBeUndefined(); // van + hazmat on its routing profile
+
+    // PATCH: no hazmat, max height 420 cm: the tall truck is out for height, the hazmat-only reason goes.
+    const p = await call('PATCH', `/loads/${l.json.id}`, o, { needsHazmat: false, maxHeightCm: 420 });
+    expect(p.status).toBe(200);
+    expect(p.json).toMatchObject({ needsHazmat: false, maxHeightCm: 420 });
+    o1 = await out();
+    expect(o1[drivers.tall.id]).toMatch(/is 425 cm tall; this load allows 420 cm$/);
+    expect((await call('PATCH', `/loads/${l.json.id}`, o, { maxHeightCm: 99 })).status).toBe(422);
+    // Cleared: nothing filters.
+    const c = await call('PATCH', `/loads/${l.json.id}`, o, { needsEquipment: '', maxHeightCm: null });
+    expect(c.json.needsEquipment ?? null).toBeNull();
+    expect(Object.keys(await out())).toEqual([]);
+  });
+});

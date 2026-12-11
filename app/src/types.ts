@@ -330,6 +330,10 @@ export interface Load {
   commodity?: string;
   weightLbs?: number;
   notes?: string;
+  /** Truck match: what the load needs. Blank = not known (no check). Max height is checked against the truck's routing height. */
+  needsEquipment?: Equipment | null;
+  needsHazmat?: boolean;
+  maxHeightCm?: number | null;
   status: LoadStatus;
   pickedUpAt?: string;
   deliveredAt?: string;
@@ -443,12 +447,15 @@ export interface Truck {
   grossWeightKg?: number;
   axleCount?: number;
   hazmat?: string;
+  /** What it pulls (truck match). Unset = the company default from Settings → Your truck. */
+  equipment?: Equipment | null;
   active: boolean;
   /** Drivers on this truck now. */
   driverIds: string[];
 }
 
-export interface TruckProfile { heightCm: number; grossWeightKg: number; axleCount?: number; hazmat?: string }
+export interface TruckProfile { heightCm: number; grossWeightKg: number; axleCount?: number; hazmat?: string; equipment?: Equipment | '' }
+export type Equipment = 'van' | 'reefer' | 'flatbed' | 'step_deck' | 'tanker' | 'power_only' | 'other';
 
 export interface Rpm { loaded: number | null; allIn: number | null; billableExtras: number; tonu: boolean }
 
@@ -1257,4 +1264,4 @@ export interface AppliedSuggestion {
   error: string | null;
   before?: { driverId: string | null; coDriverId: string | null; truckId: string | null; driverPay: number | null; coDriverPay: number | null };
 }
-export interface TruckMatchQuoteInput { pickupCity: string; deliveryCity: string; pickupAt: string; deliveryAt: string; rate?: number; miles?: number | null }
+export interface TruckMatchQuoteInput { pickupCity: string; deliveryCity: string; pickupAt: string; deliveryAt: string; rate?: number; miles?: number | null; needsEquipment?: Equipment | null; needsHazmat?: boolean; maxHeightCm?: number | null }

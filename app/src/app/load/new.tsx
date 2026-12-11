@@ -11,8 +11,9 @@ import { BookMilesPanel, useMilesQuote } from '../../components/miles';
 import { perMile } from '../../lib/miles';
 import { rpm } from '../../lib/rpm';
 import { HoursLine, useEldHours } from '../../components/eld';
-import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
-import { QuoteSuggestedTrucks } from '../../components/truckMatch';
+import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle, useWide } from '../../components/ui';
+import { LoadNeedsFields, QuoteSuggestedTrucks, emptyNeeds, needsBody, type NeedsForm } from '../../components/truckMatch';
+import { equipmentFromText } from '../../lib/equipment';
 import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
@@ -34,6 +35,9 @@ export default function NewLoad() {
   const draft = draftId ? data.rateConDrafts?.find((d) => d.id === draftId) : undefined;
   const [stops, setStops] = useState<LoadStop[]>([]);
   const [coDriverId, setCoDriverId] = useState('');
+  // Truck match: what the load needs (optional). A rate con that names the equipment fills it.
+  const [needs, setNeeds] = useState<NeedsForm>(emptyNeeds());
+  const wide = useWide();
   const [coDriverPay, setCoDriverPay] = useState('');
   const [dup, setDup] = useState<string | null>(null);
   // How long the picked broker took to pay, and its FMCSA authority when known.
@@ -110,6 +114,8 @@ export default function NewLoad() {
     if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type, address: x.address, name: x.name })));
     // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
     if (pages?.length) setRateCon(pages);
+    const eq = equipmentFromText((fields as { equipment?: string }).equipment);
+    if (eq) setNeeds((n) => ({ ...n, needsEquipment: eq }));
     setF((p) => ({
       ...p,
       loadNumber: fields.loadNumber || p.loadNumber,
@@ -200,6 +206,7 @@ export default function NewLoad() {
       // Truck route picked (or nothing typed): the server works the miles out after saving.
       ...(useRoute ? {} : { miles: typedMiles, milesSource: milesFrom }),
       weightLbs: num(f.weightLbs), notes: f.notes || undefined,
+      ...needsBody(needs),
       pickupAddress: f.pickupAddress.trim() || undefined, pickupFacilityName: f.pickupFacilityName.trim() || undefined,
       deliveryAddress: f.deliveryAddress.trim() || undefined, deliveryFacilityName: f.deliveryFacilityName.trim() || undefined,
       coDriverId: f.driverId && coDriverId && coDriverId !== f.driverId ? coDriverId : undefined,
@@ -384,13 +391,16 @@ export default function NewLoad() {
         <Muted>{perMile(rpm({ rate: num(f.rate)!, miles: typedMiles }).loaded)} loaded</Muted>
       ) : null}
 
+      <SectionTitle title="Needs (optional)" />
+      <LoadNeedsFields value={needs} onChange={setNeeds} wide={wide} />
+
       <SectionTitle title="Driver" />
       {session?.mode === 'live' && session?.role === 'office' ? (
         <>
           <Label>Suggested trucks</Label>
           <QuoteSuggestedTrucks picked={f.driverId} onUse={set('driverId')}
             input={f.pickupCity.trim() && f.deliveryCity.trim() && f.pickupAt && f.deliveryAt
-              ? { pickupCity: f.pickupCity.trim(), deliveryCity: f.deliveryCity.trim(), pickupAt: f.pickupAt, deliveryAt: f.deliveryAt, rate: num(f.rate) ?? undefined, miles: typedMiles ?? null }
+              ? { pickupCity: f.pickupCity.trim(), deliveryCity: f.deliveryCity.trim(), pickupAt: f.pickupAt, deliveryAt: f.deliveryAt, rate: num(f.rate) ?? undefined, miles: typedMiles ?? null, ...needsBody(needs) }
               : null} />
         </>
       ) : null}

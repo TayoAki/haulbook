@@ -5,7 +5,8 @@ import { getApi, type MilesQuoteInput } from '../api';
 import { milesSourceLabel, milesText, perMile } from '../lib/miles';
 import { milesMismatch, rpm } from '../lib/rpm';
 import { colors } from '../theme';
-import type { Accessorial, Load, MileageQuote, Settings } from '../types';
+import type { Accessorial, Equipment, Load, MileageQuote, Settings } from '../types';
+import { EQUIPMENT_OPTIONS } from '../lib/equipment';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Muted, Toggle } from './ui';
 
 /** Book a load: asks the server for truck miles, empty miles and RPM as the form changes (debounced; cached on the server). */
@@ -118,11 +119,11 @@ export function LoadMilesCard({ load, extras, autoMiles, onChanged }: { load: Lo
   );
 }
 
-const HAZMAT_OPTIONS = [
+export const HAZMAT_OPTIONS = [
   { value: '', label: 'None' }, { value: 'flammable', label: 'Flammable' }, { value: 'explosive', label: 'Explosive' }, { value: 'gas', label: 'Gas' },
   { value: 'corrosive', label: 'Corrosive' }, { value: 'poison', label: 'Poison' }, { value: 'radioactive', label: 'Radioactive' }, { value: 'other', label: 'Other' },
 ];
-const cmToFtIn = (cm: number) => { const inches = Math.round(cm / 2.54); return { ft: String(Math.floor(inches / 12)), in: String(inches % 12) }; };
+export const cmToFtIn = (cm: number) => { const inches = Math.round(cm / 2.54); return { ft: String(Math.floor(inches / 12)), in: String(inches % 12) }; };
 
 /** Settings: truck miles on/off and the default truck routes are planned for (height, weight, hazmat). */
 export function TruckMilesSettings({ settings, wide, save }: { settings: Settings; wide: boolean; save: (patch: Partial<Settings>) => Promise<void> }) {
@@ -133,6 +134,7 @@ export function TruckMilesSettings({ settings, wide, save }: { settings: Setting
   const [inch, setInch] = useState(h0.in);
   const [lbs, setLbs] = useState(String(Math.round(p.grossWeightKg * 2.20462 / 100) * 100));
   const [hazmat, setHazmat] = useState(p.hazmat ?? '');
+  const [equipment, setEquipment] = useState<Equipment | ''>(p.equipment ?? '');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const configured = !!settings.integrations?.mileage?.configured;
@@ -144,7 +146,7 @@ export function TruckMilesSettings({ settings, wide, save }: { settings: Setting
     try {
       const heightCm = Math.round((Number(ft) * 12 + Number(inch || 0)) * 2.54);
       const grossWeightKg = Math.round(Number(lbs.replace(/\D/g, '')) / 2.20462);
-      await save({ truckProfile: { heightCm, grossWeightKg, axleCount: p.axleCount ?? 5, hazmat } });
+      await save({ truckProfile: { heightCm, grossWeightKg, axleCount: p.axleCount ?? 5, hazmat, equipment } });
       setMsg({ ok: true, text: 'Truck saved. New routes use it; locked miles stay as they are.' });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save' });
@@ -176,6 +178,8 @@ export function TruckMilesSettings({ settings, wide, save }: { settings: Setting
         </View>
         <Muted>Hazmat</Muted>
         <Chips value={hazmat} onChange={setHazmat} options={HAZMAT_OPTIONS} />
+        <Muted>Equipment (for truck suggestions; each truck can differ below)</Muted>
+        <Chips<Equipment | ''> value={equipment} onChange={setEquipment} options={[{ value: '', label: 'Not set' }, ...EQUIPMENT_OPTIONS]} />
         {msg ? <Muted style={{ color: msg.ok ? colors.green : colors.red }}>{msg.text}</Muted> : null}
         <Button small variant="secondary" title="Save truck" loading={busy} onPress={saveProfile} style={{ alignSelf: 'flex-start' }} />
       </Card>

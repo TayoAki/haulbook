@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { LoadMilesCard } from '../../components/miles';
-import { LoadSuggestedTrucks } from '../../components/truckMatch';
+import { LoadNeedsCard, LoadSuggestedTrucks } from '../../components/truckMatch';
 import { HoursLine, LoadEldCard, useEldHours } from '../../components/eld';
 import { FacilityStops } from '../../components/gps';
 import { WhereCard } from '../../components/tracking';
@@ -11,7 +11,7 @@ import { LoadFuelCard } from '../../components/fuelCards';
 import { LoadEditorsCard } from '../../components/editors';
 import { ScaleWeight } from '../../components/tickets';
 import { DetentionTermsLine, LoadDetentionCard } from '../../components/detention';
-import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
+import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle, useWide } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
 import { bookedFromLabel, fmtDayTime, formatMoney } from '../../lib/format';
@@ -25,6 +25,7 @@ export default function LoadDetail() {
   const { id, notify } = useLocalSearchParams<{ id: string; notify?: string }>();
   const { data, load: getLoad, readinessOf, updateLoad, addDocument , session, refresh } = useStore();
   const [uploading, setUploading] = useState(false);
+  const wide = useWide();
   const load = getLoad(id);
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
@@ -118,6 +119,12 @@ export default function LoadDetail() {
         </Card>
       )}
 
+      {session?.role === 'office' ? (
+        <>
+          <SectionTitle title="Needs" />
+          <LoadNeedsCard load={load} wide={wide} onChanged={refresh} editable={!['delivered', 'invoiced', 'paid'].includes(load.status)} />
+        </>
+      ) : null}
       {session?.mode === 'live' && session?.role === 'office' && load.status === 'booked' ? (
         <>
           {!load.driverId ? <SectionTitle title="Suggested trucks" /> : null}

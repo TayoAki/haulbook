@@ -26,7 +26,7 @@ import { addDay, board, isDay, LOCKED_STATUSES, overlaps } from './dispatch';
 import { env } from './env';
 import { cachedPoint, legMiles, ProviderDown, routingOn, straightMiles, type LatLng } from './mileage';
 import { requireFeature } from './plans';
-import { companyProfile, type TruckProfile } from './trucks';
+import { companyProfile, EQUIPMENT, type TruckProfile } from './trucks';
 import { eldBrief, hoursLeft } from './telematics';
 
 export const FEATURE = 'route_optimization';
@@ -41,7 +41,7 @@ const UNKNOWN_COST = 3000;
 const STALE_MS = 12 * H;
 /** Per load, the nearest this many drivers (straight line) get a routed leg; the rest an estimate. */
 const ROUTED_PER_LOAD = 8;
-export const EQUIPMENT = ['van', 'reefer', 'flatbed', 'step_deck', 'tanker', 'power_only', 'other'] as const;
+export { EQUIPMENT };
 const EQUIP_LABEL: Record<string, string> = { van: 'van', reefer: 'reefer', flatbed: 'flatbed', step_deck: 'step deck', tanker: 'tanker', power_only: 'power only', other: 'other' };
 
 export class MatchError extends Error {
@@ -290,10 +290,12 @@ const nextAfter = (w: World, d: MDriver, load: MLoad) =>
 export function fits(load: Pick<MLoad, 'needsEquipment' | 'needsHazmat' | 'maxHeightCm'>, truck: MTruck | null, profile: TruckProfile) {
   const no: string[] = [], soft: string[] = [];
   if (!truck) return { no, soft };
+  // The truck's own values, else the company's truck profile (Settings → Your truck): equipment, hazmat, height.
+  const equipment = truck.equipment || profile.equipment || null;
   if (load.needsEquipment) {
-    if (!truck.equipment) soft.push(`${truck.unit}: equipment not set`);
-    else if (truck.equipment !== load.needsEquipment && truck.equipment !== 'power_only')
-      no.push(`Needs ${EQUIP_LABEL[load.needsEquipment] ?? load.needsEquipment}; ${truck.unit} is ${EQUIP_LABEL[truck.equipment] ?? truck.equipment}`);
+    if (!equipment) soft.push(`${truck.unit}: equipment not set`);
+    else if (equipment !== load.needsEquipment && equipment !== 'power_only')
+      no.push(`Needs ${EQUIP_LABEL[load.needsEquipment] ?? load.needsEquipment}; ${truck.unit} is ${EQUIP_LABEL[equipment] ?? equipment}`);
   }
   if (load.needsHazmat && !(truck.hazmat ?? profile.hazmat)) no.push(`Hazmat load; ${truck.unit} isn't set up for hazmat`);
   const h = truck.heightCm ?? profile.heightCm;
@@ -517,20 +519,31 @@ const meta = (w: World, legs: Legs) => ({
   rule: 'Drive at 50 mph; 11 h drive and 14 h shift, then a 10-hour break; 30-minute break after 8 h driving; 1 h to load and to unload; the 70-hour cycle must last (no 34-hour restart).',
 });
 
-function cleanNeeds(b: any) {
+/** A load's needs (equipment, hazmat, max height), checked. Throws a MatchError(422) with a plain message. */
+export function cleanNeeds(b: any) {
   const out: Record<string, unknown> = {};
+  if (!b || typeof b !== 'object') return out;
   if ('needsEquipment' in b) {
     const v = b.needsEquipment || null;
-    if (v !== null && !EQUIPMENT.includes(v)) throw new MatchError(422, `Equipment must be one of: ${EQUIPMENT.join(', ')}.`);
+    if (v !== null && !(EQUIPMENT as readonly string[]).includes(v)) throw new MatchError(422, `Equipment must be one of: ${EQUIPMENT.join(', ')}.`);
     out.needsEquipment = v;
   }
   if ('needsHazmat' in b) out.needsHazmat = !!b.needsHazmat;
   if ('maxHeightCm' in b) {
-    const v = b.maxHeightCm === null || b.maxHeightCm === '' ? null : Number(b.maxHeightCm);
+    const v = b.maxHeightCm === null || b.maxHeightCm === '' || b.maxHeightCm === undefined ? null : Number(b.maxHeightCm);
     if (v !== null && (!Number.isInteger(v) || v < 200 || v > 500)) throw new MatchError(422, 'Max height must be a whole number of cm between 200 and 500.');
     out.maxHeightCm = v;
   }
   return out;
+}
+/** For the load POST / PATCH: the needs in a body, checked, or the error message. */
+export function loadNeeds(b: any): { needs: Record<string, unknown>; error: string | null } {
+  try {
+    return { needs: cleanNeeds(b), error: null };
+  } catch (e) {
+    if (e instanceof MatchError) return { needs: {}, error: e.message };
+    throw e;
+  }
 }
 
 async function loadById(companyId: string, w: World, id: string): Promise<MLoad> {
@@ -651,7 +664,7 @@ export function registerMatch(app: Hono<Env>, deps: { patchLoad: PatchLoad }) {
     const companyId = c.get('session').companyId;
     const b = await c.req.json<any>();
     const v = b.equipment || null;
-    if (v !== null && !EQUIPMENT.includes(v)) throw new MatchError(422, `Equipment must be one of: ${EQUIPMENT.join(', ')}.`);
+    if (v !== null && !(EQUIPMENT as readonly string[]).includes(v)) throw new MatchError(422, `Equipment must be one of: ${EQUIPMENT.join(', ')}.`);
     const r = await sql`update trucks set equipment = ${v} where id = ${c.req.param('id')} and "companyId" = ${companyId} returning id, unit, equipment`;
     if (!r.length) throw new MatchError(404, 'Truck not found');
     return c.json(r[0]);
