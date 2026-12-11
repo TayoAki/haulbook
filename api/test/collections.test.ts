@@ -402,6 +402,10 @@ describe('broker authority (FMCSA lookup from plan 15)', () => {
     const { setBrokerAuthority } = await import('../src/brokerAuthority');
     const col = await import('../src/collections');
     const asked: string[] = [];
+    // FMCSA answers are cached for 24 h in the shared fmcsa_checks table; a run earlier the same day would answer
+    // these two MCs from the cache instead of the fake below, so clear them first.
+    const { sql } = await import('../src/db');
+    await sql`delete from fmcsa_checks where mc like '%990012%' or mc like '%990013%'`;
     setBrokerAuthority({
       configured: () => true,
       lookup: async (mc) => { asked.push(mc); return { legalName: 'GONE BROKER LLC', dotNumber: '3001', brokerAuthority: mc.includes('990012') ? 'inactive' : 'active', checkedAt: new Date().toISOString() }; },
