@@ -30,6 +30,7 @@ export default function OfficeLayout() {
     { name: 'inbox', label: 'Document inbox', icon: 'file-tray-full-outline', badge: inbox, section: 'Work' },
     { name: 'schedule', label: 'Loads', icon: 'calendar-outline', section: 'Work' },
     { name: 'dispatch', label: 'Dispatch', icon: 'grid-outline', section: 'Work' },
+    { name: 'routes', label: 'Routes', icon: 'git-network-outline', section: 'Work', href: '/routes' },
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
     { name: 'brokers', label: 'Brokers', icon: 'business-outline', section: 'Company' },

@@ -42,7 +42,7 @@ export async function costRates(companyId: string, settings: any, truckId?: stri
 
 function problemText(v: Violation, byKey: Map<string, LoadStop>) {
   const name = (k: string) => { const s = byKey.get(k); return s ? `${s.label} (${s.city})` : k; };
-  if (v.kind === 'late') return `${name(v.key)}: ${v.minutes} min late for the appointment`;
+  if (v.kind === 'late') return `${name(v.key)}: ${v.minutes >= 90 ? `${Math.floor(v.minutes / 60)} h ${v.minutes % 60} min` : `${v.minutes} min`} late for the appointment`;
   if (v.kind === 'hours') return `${Math.round(v.minutes / 6) / 10} h more driving than the driver has left`;
   if (v.kind === 'precedence') return `${name(v.key)} comes before ${name(v.before)}`;
   return `No truck route to ${name(v.key)}`;
@@ -86,7 +86,9 @@ export async function previewStopOrder(companyId: string, loadId: string, opts: 
   const precedence: [string, string][] = [];
   for (const p of open.filter((s) => s.type === 'pickup')) for (const d of open.filter((s) => s.type === 'delivery')) precedence.push([p.key, d.key]);
   const hours = load.driverId ? (await driveMinutes(companyId, [load.driverId])).get(load.driverId) : undefined;
-  const startTime = from ? Math.floor(Date.now() / 1000) : Math.min(...seq.map((s) => s.window?.start ?? Infinity).filter(Number.isFinite), Math.floor(Date.now() / 1000));
+  // From the truck: now. Otherwise the day starts at the first appointment (the first stop's when it stays first).
+  const starts = (locked.has(open[0]?.key) && seq[0]?.window?.start != null ? [seq[0].window!.start!] : seq.map((s) => s.window?.start ?? Infinity)).filter(Number.isFinite) as number[];
+  const startTime = from || !starts.length ? Math.floor(Date.now() / 1000) : Math.min(...starts);
   const input: SequenceInput = {
     matrix: mx, start: from ? { node: 0 } : null, startTime, stops: seq, precedence,
     hos: hours != null ? { driveSec: hours * 60, hard: (opts.hosMode ?? rs.hosMode) === 'hard' } : null,

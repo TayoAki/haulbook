@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { LoadMilesCard } from '../../components/miles';
+import { OptimizeStopsButton } from '../../components/routing';
 import { HoursLine, LoadEldCard, useEldHours } from '../../components/eld';
 import { FacilityStops } from '../../components/gps';
 import { WhereCard } from '../../components/tracking';
@@ -74,6 +75,7 @@ export default function LoadDetail() {
         <Route load={load} />
         <StopsList load={load} />
       </Card>
+      <OptimizeStopsButton load={load} />
 
       {load.status === 'in_transit' ? <SectionTitle title="Where's my truck" /> : null}
       <WhereCard load={load} broker={broker} />
