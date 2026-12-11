@@ -1002,6 +1002,69 @@ async function migrateFuelCards() {
     "receivedAt" timestamptz not null default now(),
     primary key (provider, id)
   );
+  -- HaulBook Docs / HaulBook PDF (editors). Load documents edited in HaulBook PDF keep every version here;
+  -- the documents row always shows the current one. No foreign key: the history outlives a deleted document.
+  create table if not exists document_versions (
+    id text primary key,
+    "companyId" text not null,
+    "documentId" text not null,
+    version integer not null,
+    pages jsonb not null,
+    sha256 text,
+    source text not null,
+    note text,
+    "createdById" text,
+    "createdByName" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists document_versions_doc on document_versions ("documentId", version);
+  alter table documents add column if not exists version integer not null default 1;
+  alter table documents add column if not exists title text;
+  alter table documents add column if not exists "editedAt" timestamptz;
+  alter table documents add column if not exists "editedById" text;
+  -- Company files (letters, agreements, carrier packet...) and the per-company document templates (template = kind).
+  create table if not exists company_documents (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    name text not null,
+    kind text not null default 'other',
+    format text not null check (format in ('docx', 'pdf')),
+    template text,
+    active boolean not null default true,
+    "currentVersion" integer not null default 1,
+    "createdById" text,
+    "createdAt" timestamptz not null default now(),
+    "updatedAt" timestamptz not null default now(),
+    "deletedAt" timestamptz
+  );
+  create index if not exists company_documents_co on company_documents ("companyId", "updatedAt");
+  create unique index if not exists company_documents_template on company_documents ("companyId", template) where template is not null;
+  create table if not exists company_document_versions (
+    id text primary key,
+    "documentId" text not null references company_documents(id) on delete cascade,
+    version integer not null,
+    key text not null,
+    "contentType" text not null,
+    "fileName" text not null,
+    size integer not null,
+    sha256 text not null,
+    note text,
+    "createdById" text,
+    "createdByName" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists company_document_versions_doc on company_document_versions ("documentId", version);
+  -- Which template version was in use when: an invoice or statement is always rebuilt with the template of the
+  -- moment it was sent / approved, so changing a template never changes paperwork already sent. versionId null = built-in.
+  create table if not exists template_activations (
+    id text primary key,
+    "companyId" text not null,
+    kind text not null,
+    "versionId" text,
+    "byUserId" text,
+    at timestamptz not null default clock_timestamp()
+  );
+  create index if not exists template_activations_co on template_activations ("companyId", kind, at);
   `);
 }
 

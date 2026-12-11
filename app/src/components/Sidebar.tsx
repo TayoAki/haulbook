@@ -5,7 +5,8 @@ import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
 import { Icon, type IconName } from './ui';
 
-export interface NavItem { name: string; label: string; icon: IconName; badge?: number; section?: string }
+/** href: a stack screen outside the tabs (e.g. the stand-alone editors). */
+export interface NavItem { name: string; label: string; icon: IconName; badge?: number; section?: string; href?: string }
 
 /** Admin sidebar for wide screens (web, tablets). Same routes as the phone's bottom tabs. */
 export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { items: NavItem[] }) {
@@ -36,7 +37,7 @@ export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { i
             <View key={it.name}>
               {header ? <Text style={st.section}>{header}</Text> : null}
               <Pressable accessibilityRole="button"
-                onPress={() => { const r = state.routes.find((x) => x.name === it.name); if (r) navigateToTab(r.key); }}
+                onPress={() => { if (it.href) return router.push(it.href as never); const r = state.routes.find((x) => x.name === it.name); if (r) navigateToTab(r.key); }}
                 style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [st.item, on && st.itemOn, (hovered || pressed) && !on && { backgroundColor: 'rgba(255,255,255,0.06)' }]}
               >
                 <Icon name={it.icon} size={18} color={on ? colors.ink : 'rgba(255,255,255,0.75)'} />

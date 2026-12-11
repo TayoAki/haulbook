@@ -23,6 +23,10 @@ interface PacketInput {
   detention?: DetentionRecord[];
   /** For the times on the detention record. */
   timeZone?: string;
+  /** The company's own invoice page (Templates, filled in by HaulBook Docs). Replaces the built-in invoice page. */
+  invoicePdf?: Uint8Array;
+  /** The company's own cover page (Templates). The built-in packet has none. */
+  coverPdf?: Uint8Array;
 }
 
 export interface DetentionRecord {
@@ -45,7 +49,9 @@ export async function buildPacket(p: PacketInput): Promise<Uint8Array> {
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-  drawInvoice(pdf.addPage(LETTER), font, bold, p);
+  if (p.coverPdf) await placeFile(pdf, bold, p.coverPdf, 'application/pdf', '');
+  if (p.invoicePdf) await placeFile(pdf, bold, p.invoicePdf, 'application/pdf', '');
+  else drawInvoice(pdf.addPage(LETTER), font, bold, p);
 
   const lastPod = p.docs.map((d) => d.type).lastIndexOf('pod');
   const detentionPages = () => (p.detention ?? []).forEach((d) => drawDetention(pdf.addPage(LETTER), font, bold, p, d));
@@ -193,7 +199,7 @@ function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput
 }
 
 /** A drawn stand-in for demo pages that have no photo. Clearly marked as a sample. */
-function drawSamplePage(page: PDFPage, font: PDFFont, bold: PDFFont, type: string, load: PacketInput['load']) {
+export function drawSamplePage(page: PDFPage, font: PDFFont, bold: PDFFont, type: string, load: PacketInput['load']) {
   const L = 60;
   let y = LETTER[1] - 80;
   const t = (s: string, x: number, yy: number, size = 11, f = font, color = ink) => page.drawText(safe(s), { x, y: yy, size, font: f, color });

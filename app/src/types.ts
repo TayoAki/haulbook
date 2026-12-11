@@ -52,6 +52,10 @@ export interface LoadDocument {
   reviewNote?: string;
   reviewedAt?: string;
   matchedBy?: 'driver' | 'office' | 'ocr';
+  /** HaulBook PDF: current version (1 = as uploaded), when it was last edited, and a name for combined/edited files. */
+  version?: number;
+  editedAt?: string;
+  title?: string;
 }
 
 export type ESignFlag = 'clock_skew' | 'hash_mismatch' | 'no_gps' | 'receipt_differs';

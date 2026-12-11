@@ -40,6 +40,8 @@ import { iftaReminder, iftaStatus } from './ifta';
 import { registerFuelCards, registerFuelCardsPublic } from './fuel-cards-routes';
 import { cardErrorOf } from './fuel-cards';
 import { feedStatus, feedsJob } from './fuel-feeds';
+import { packetPages, invoiceTime } from './template-render';
+import { registerEditors, editorsStatus } from './editors';
 
 export const api = new Hono<Env>();
 
@@ -172,7 +174,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -901,12 +903,17 @@ async function packetFor(companyId: string, loadId: string, inv: any, sent?: { u
   const { load, docs: all, broker, accs } = await loadContext(companyId, loadId);
   const docs = esign.packetDocs(all);
   const ordered = ['rate_con', 'pod', 'bol', 'lumper', 'scale'].flatMap((t) => docs.filter((d) => d.type === t));
+  const coInfo = { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.billingMode === 'direct' ? co.name : co.settings.factorName };
+  const invoice = { number: inv.number, lines: inv.lines, total: inv.total, date: inv.sentAt ?? new Date().toISOString() };
+  // Company templates (HaulBook Docs): the version in use when the invoice went out, so sent packets never change.
+  const custom = await packetPages(companyId, { company: coInfo, broker, load, invoice, docs: ordered }, invoiceTime(inv));
   const pdf = await buildPacket({
-    company: { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.billingMode === 'direct' ? co.name : co.settings.factorName },
+    company: coInfo,
     broker,
     load,
-    invoice: { number: inv.number, lines: inv.lines, total: inv.total, date: inv.sentAt ?? new Date().toISOString() },
+    invoice,
     docs: ordered,
+    ...custom,
     // Plan 07: a "Detention record" page after the POD for approved detention with GPS evidence.
     detention: accs.filter((a) => a.type === 'detention' && a.status === 'approved' && a.evidence).map((a) => ({ arrivedAt: a.arrivedAt, departedAt: a.departedAt, quantity: a.quantity, evidence: a.evidence })),
     timeZone: co.settings?.timeZone || 'America/Chicago',
@@ -1466,5 +1473,6 @@ gps.registerGps(app, { once });
 tracking.registerTracking(app);
 registerIfta(app);
 registerFuelCards(app);
+registerEditors(app, { loadFor });
 
 api.route('/', app);

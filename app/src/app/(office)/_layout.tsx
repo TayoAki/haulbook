@@ -32,7 +32,10 @@ export default function OfficeLayout() {
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
     { name: 'brokers', label: 'Brokers', icon: 'business-outline', section: 'Company' },
+    { name: 'documents', label: 'Documents', icon: 'folder-open-outline', section: 'Company' },
     { name: 'settings', label: 'Settings', icon: 'settings-outline', section: 'Company' },
+    { name: 'editor-docs', label: 'HaulBook Docs', icon: 'document-text-outline', section: 'Tools', href: '/editor/docs' },
+    { name: 'editor-pdf', label: 'HaulBook PDF', icon: 'document-attach-outline', section: 'Tools', href: '/editor/pdf' },
   ];
 
   return (
@@ -56,6 +59,7 @@ export default function OfficeLayout() {
       {/* Reached from Settings on phones, from the sidebar on wide screens. */}
       <Tabs.Screen name="drivers" options={{ title: 'Drivers', href: wide ? undefined : null, tabBarIcon: tab('people-outline') }} />
       <Tabs.Screen name="brokers" options={{ title: 'Brokers', href: wide ? undefined : null, tabBarIcon: tab('business-outline') }} />
+      <Tabs.Screen name="documents" options={{ title: 'Documents', href: wide ? undefined : null, tabBarIcon: tab('folder-open-outline') }} />
     </Tabs>
   );
 }

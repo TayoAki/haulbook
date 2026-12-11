@@ -1,6 +1,7 @@
 // Driver settlements (plan 10). One module owns driver pay maths: load pay (team split), approved extras,
 // reimbursements kept apart from pay, deductions (one-off, recurring, escrow), adjustments, approval, export.
 // HaulBook calculates, shows and exports. It never moves money: "paid" is a fact the office records.
+import { statementFromTemplate } from './template-render';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { ACCESSORIAL_LABELS, buildInvoiceLines, type AccessorialType } from './billing';
 import { id, json, sql } from './db';
@@ -868,7 +869,9 @@ export async function statementPdf(c: { name: string; mcNumber: string }, s: Sta
 export async function pdfLink(companyId: string, s: Statement, lang: 'en' | 'es') {
   const c = await companyRow(companyId);
   const key = `${companyId}/settlements/${s.id}_${lang}.pdf`;
-  await putFile(key, await statementPdf(c, s, lang), 'application/pdf');
+  // English copies use the company's statement template when it has one (Templates); Spanish keeps the built-in layout.
+  const custom = lang === 'en' ? await statementFromTemplate(companyId, c, s) : null;
+  await putFile(key, custom ?? (await statementPdf(c, s, lang)), 'application/pdf');
   if (lang === 'en') await sql`update settlements set "pdfKey" = ${key} where id = ${s.id}`;
   return fileUrl(key);
 }

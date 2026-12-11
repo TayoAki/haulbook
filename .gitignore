@@ -10,3 +10,7 @@ web-build/
 ios/
 android/
 node_modules/
+
+# HaulBook Docs / HaulBook PDF web bundles and CLIs (~300 MB): installed by scripts/fetch-editors.sh, never committed.
+app/web/editors/
+vendor/editors-bin/

@@ -50,6 +50,8 @@ export default function RootLayout() {
             <Stack.Screen name="statement/[id]" options={{ title: t('Statement') }} />
             <Stack.Screen name="driver-pay/[id]" options={{ title: 'Driver pay' }} />
             <Stack.Screen name="doc/[id]" options={{ title: 'Document' }} />
+            <Stack.Screen name="templates" options={{ title: 'Templates' }} />
+            <Stack.Screen name="editor/[app]" options={{ title: 'Editor' }} />
             <Stack.Screen name="trip/[id]" options={{ title: t('Load') }} />
             <Stack.Screen name="scan/[loadId]" options={{ title: 'Scan paperwork', presentation: 'fullScreenModal', headerShown: false }} />
             <Stack.Screen name="esign/[loadId]" options={{ title: t('Receiver signs'), presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
