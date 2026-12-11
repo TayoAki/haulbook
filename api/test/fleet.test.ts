@@ -37,7 +37,7 @@ const scan = (type: string, ocrText = '') => {
 const REALM = `realm-${rnd()}`;
 const qb = { invoices: new Map<string, any>(), creates: 0, updates: 0, attachments: 0, failNextAttach: false, nextId: 100 };
 const fake = Bun.serve({
-  port: 3199,
+  port: Number(Bun.env.FAKE_QBO_PORT ?? 3199),
   async fetch(req) {
     const u = new URL(req.url);
     const path = u.pathname.replace(/^\/v3\/company\/[^/]+\//, '');

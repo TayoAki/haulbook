@@ -38,7 +38,7 @@ function parseForm(text: string) {
 const S = { products: new Map<string, any>(), prices: [] as any[], customers: new Map<string, any>(), sessions: [] as any[], subs: new Map<string, any>(), invoiceItems: [] as any[], n: 1 };
 const sid = (p: string) => `${p}_${S.n++}`;
 const fake = on ? Bun.serve({
-  port: 3197,
+  port: Number(Bun.env.FAKE_STRIPE_PORT ?? 3197),
   async fetch(req) {
     const u = new URL(req.url);
     const path = u.pathname.replace(/^\/v1\//, '');
