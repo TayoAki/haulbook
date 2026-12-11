@@ -123,7 +123,80 @@ export interface Load {
   source?: LoadSource;
   /** DAT posting / reference number, or the broker's. */
   sourceRef?: string;
+  /** The truck it ran on. Defaults to the driver's truck. */
+  truckId?: string;
+  // Truck miles (office only; drivers get just `miles`). `miles` is the number RPM uses.
+  /** Where `miles` came from. */
+  milesSource?: MilesSource;
+  /** Miles on the rate con, kept as agreed. */
+  rateConMiles?: number;
+  /** Truck route miles through every stop (HERE), kept next to typed or rate con miles. */
+  routedMiles?: number;
+  /** Empty miles from the truck's previous delivery. */
+  deadheadMiles?: number;
+  deadheadFrom?: string;
+  routedAt?: string;
+  routeVersion?: string;
+  /** Why miles couldn't be worked out ("We couldn't find …", "Retry miles"). */
+  milesNote?: string;
+  /** Typed miles, or the invoice has gone out: routing never changes `miles`. */
+  milesLocked?: boolean;
 }
+
+export type MilesSource = 'rate_con' | 'typed' | 'here' | 'fake' | 'pcmiler';
+
+/** Trucks as records (shared with IFTA and ELD). */
+export interface Truck {
+  id: string;
+  unit: string;
+  vin?: string;
+  plate?: string;
+  plateState?: string;
+  fuelType: string;
+  iftaQualified: boolean;
+  heightCm?: number;
+  grossWeightKg?: number;
+  axleCount?: number;
+  hazmat?: string;
+  active: boolean;
+  /** Drivers on this truck now. */
+  driverIds: string[];
+}
+
+export interface TruckProfile { heightCm: number; grossWeightKg: number; axleCount?: number; hazmat?: string }
+
+export interface Rpm { loaded: number | null; allIn: number | null; billableExtras: number; tonu: boolean }
+
+/** Book a load: miles, empty miles and RPM before saving. */
+export interface MileageQuote {
+  configured: boolean;
+  autoMiles: boolean;
+  routedMiles: number | null;
+  deadheadMiles: number | null;
+  deadheadFrom: string | null;
+  deadheadNote: string | null;
+  miles: number | null;
+  milesSource: MilesSource | null;
+  rpm: Rpm;
+  warnings: string[];
+  retry: boolean;
+}
+
+export interface MilesGroup {
+  key: string;
+  label: string;
+  loads: number;
+  revenue: number;
+  extras: number;
+  loadedMiles: number;
+  emptyMiles: number;
+  emptyPct: number | null;
+  rpm: number | null;
+  allInRpm: number | null;
+  missingMiles: number;
+  excluded: number;
+}
+export interface MilesReport { from: string; to: string; group: 'truck' | 'driver' | 'broker'; groups: MilesGroup[]; total: Omit<MilesGroup, 'key' | 'label'> }
 
 export type LoadSource = 'dat' | 'broker' | 'other';
 
@@ -241,7 +314,17 @@ export interface Settings {
   quickbooksAutoSync?: boolean;
   quickbooksAttachPacket?: boolean;
   rules: Record<AccessorialType, AccessorialRule>;
+  /** Truck miles: company default truck for routing. Fields in truckProfileDefaults are still the built-in defaults. */
+  truckProfile?: TruckProfile;
+  truckProfileDefaults?: string[];
+  /** Miles are worked out on this server for this company right now. */
+  autoMiles?: boolean;
+  /** The company's own on/off choice. */
+  autoMilesSetting?: boolean;
+  /** How far back to look for the previous delivery (empty miles). */
+  deadheadHours?: number;
   integrations: {
+    mileage?: { provider: 'here' | 'fake' | 'off'; configured: boolean };
     quickbooks: boolean;
     quickbooksAvailable?: boolean;
     /** DAT: "Open DAT" links out; booking is by hand. In-app search waits on DAT's licensed API. */
@@ -264,5 +347,7 @@ export interface Settlement {
   linePay: number;
   extrasPay: number;
   total: number;
-  items: { loadId: string; loadNumber: string; deliveredAt: string; route: string; pay: number; extras: number }[];
+  loadedMiles?: number;
+  emptyMiles?: number;
+  items: { loadId: string; loadNumber: string; deliveredAt: string; route: string; pay: number; extras: number; miles?: number | null; emptyMiles?: number | null }[];
 }

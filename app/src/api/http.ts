@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -189,6 +189,10 @@ export function httpApi(token: string): HaulbookApi {
     planPortal: () => call<{ url: string }>('POST', '/plan/portal', {}),
     updateOfficeUser: (id, patch) => call<OfficeUser>('PATCH', `/users/${id}`, patch),
     settlements: (from, to) => call<{ from: string; to: string; drivers: Settlement[] }>('GET', `/reports/settlements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    quoteMiles: (input) => call<MileageQuote>('POST', '/mileage/quote', input),
+    retryMiles: (loadId) => call<Load>('POST', `/loads/${loadId}/miles`),
+    milesReport: (from, to, group) => call<MilesReport>('GET', `/reports/miles?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&group=${group}`),
+    milesCsv: (from, to, group) => call<{ url: string }>('GET', `/reports/miles/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&group=${group}`),
   };
 }
 

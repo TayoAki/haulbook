@@ -38,7 +38,7 @@ export default function Drivers() {
       <SectionTitle title={`Driver pay · week of ${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`} action={week < 0 ? 'Next week' : 'Last week'} onAction={() => setWeek(week < 0 ? week + 1 : week - 1)} />
       <Card style={{ paddingVertical: 0 }}>
         {pay === null ? <Row label="Loading…" last /> : pay.length ? pay.map((d, i) => (
-          <Row key={d.driverId} label={d.name} sub={`${d.loads} ${d.loads === 1 ? 'load' : 'loads'} · line ${formatMoney(d.linePay)} · extras ${formatMoney(d.extrasPay)}`} value={formatMoney(d.total)} last={i === pay.length - 1} />
+          <Row key={d.driverId} label={d.name} sub={`${d.loads} ${d.loads === 1 ? 'load' : 'loads'} · line ${formatMoney(d.linePay)} · extras ${formatMoney(d.extrasPay)}${d.loadedMiles ? ` · ${d.loadedMiles.toLocaleString()} loaded mi · ${(d.emptyMiles ?? 0).toLocaleString()} empty` : ''}`} value={formatMoney(d.total)} last={i === pay.length - 1} />
         )) : <Row label="No deliveries this week" last />}
       </Card>
       <Muted>Load pay plus approved extras the driver is paid for (detention, fuel and lumper reimbursements…), by delivery date.</Muted>
