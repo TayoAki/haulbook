@@ -160,6 +160,16 @@ export const env = {
       apiBase: e('GEOTAB_API_BASE').replace(/\/$/, ''),
     },
   },
+
+  // Fuel card live feed (plan 16 ticket 08): AtoB Partner API. Credentials come from an AtoB partnership (human step).
+  // Off unless both the key and the webhook secret are set; statement file import works without them.
+  atob: {
+    apiKey: e('ATOB_API_KEY'),
+    /** Production https://partner-api.atob.com, sandbox https://partner-api-sandbox.atob.com; tests point it at a fake. */
+    apiBase: e('ATOB_API_BASE', 'https://partner-api.atob.com').replace(/\/$/, ''),
+    /** Standard Webhooks signing secret (whsec_...). */
+    webhookSecret: e('ATOB_WEBHOOK_SECRET'),
+  },
 };
 
 export const has = {
@@ -181,4 +191,6 @@ export const has = {
     return !!(t[p].clientId && t[p].clientSecret && env.publicUrl);
   },
   mapbox: () => !!env.mapbox.token,
+  /** AtoB live fuel card feed (plan 16). */
+  atob: () => !!(env.atob.apiKey && env.atob.webhookSecret),
 };

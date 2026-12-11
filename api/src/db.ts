@@ -527,6 +527,7 @@ export async function migrate() {
   await migrateGps();
   await migrateTracking();
   await migrateIfta();
+  await migrateFuelCards();
 }
 
 /**
@@ -925,6 +926,81 @@ async function migrateIfta() {
     confirmation text,
     "keepUntil" date,
     primary key ("companyId", quarter)
+  );
+  `);
+}
+
+/**
+ * Plan 16 (fuel cards): cards linked to drivers (last 4 only), statement imports (parsed lines wait here between
+ * preview and confirm; the file itself is never stored), remembered column maps, live card feeds (AtoB) and their
+ * webhook deliveries. Purchases themselves are plan 12's fuel_purchases; deductions are plan 10's deductions.
+ */
+async function migrateFuelCards() {
+  await sql.unsafe(`
+  create table if not exists fuel_cards (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    last4 text not null check (last4 ~ '^[0-9]{4}$'),
+    "driverId" text references users(id) on delete set null,
+    "deductFromPay" boolean not null default false,
+    active boolean not null default true,
+    nickname text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists fuel_cards_active on fuel_cards ("companyId", provider, last4) where active;
+  create table if not exists fuel_imports (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    filename text,
+    status text not null default 'preview' check (status in ('preview', 'saving', 'saved', 'deleted')),
+    rows integer not null default 0,
+    saved integer not null default 0,
+    merged integer not null default 0,
+    duplicates integer not null default 0,
+    deductions integer not null default 0,
+    "unknownCards" jsonb,
+    problems jsonb,
+    mapping jsonb,
+    lines jsonb,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    "confirmedAt" timestamptz
+  );
+  create index if not exists fuel_imports_company on fuel_imports ("companyId", "createdAt");
+  create table if not exists fuel_card_maps (
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    mapping jsonb not null,
+    "updatedAt" timestamptz not null default now(),
+    primary key ("companyId", provider)
+  );
+  alter table fuel_purchases add column if not exists "batchId" text;
+  alter table fuel_purchases add column if not exists "extraChargeId" text;
+  create unique index if not exists fuel_purchases_extra on fuel_purchases ("extraChargeId") where "extraChargeId" is not null;
+  create index if not exists fuel_purchases_batch on fuel_purchases ("batchId") where "batchId" is not null;
+  create index if not exists fuel_purchases_load on fuel_purchases ("loadId") where "loadId" is not null;
+  create table if not exists fuel_card_feeds (
+    "companyId" text not null references companies(id) on delete cascade,
+    provider text not null,
+    "accountId" text not null,
+    "accountName" text,
+    status text not null default 'connected' check (status in ('connected', 'failing')),
+    "connectedAt" timestamptz not null default now(),
+    "syncedUntil" timestamptz,
+    "lastOkAt" timestamptz,
+    "lastError" text,
+    "failingSince" timestamptz,
+    "alertedAt" timestamptz,
+    primary key ("companyId", provider)
+  );
+  create unique index if not exists fuel_card_feeds_account on fuel_card_feeds (provider, "accountId");
+  create table if not exists fuel_feed_events (
+    provider text not null,
+    id text not null,
+    "receivedAt" timestamptz not null default now(),
+    primary key (provider, id)
   );
   `);
 }

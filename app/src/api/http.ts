@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import type { HaulbookApi, Snapshot } from './index';
@@ -286,6 +286,21 @@ export function httpApi(token: string): HaulbookApi {
     unlockIfta: (q) => call<IftaQuarter>('POST', `/ifta/${q}/unlock`, {}),
     markIftaFiled: (q, input) => call<IftaQuarter>('POST', `/ifta/${q}/filed`, input),
     iftaDownload: (q, kind) => call<{ url: string }>('GET', `/ifta/${q}/${kind}`),
+
+    fuelCards: () => call<FuelCardsView>('GET', '/fuel-cards'),
+    addFuelCard: (input) => call<FuelCardLink>('POST', '/fuel-cards', input),
+    updateFuelCard: (id, patch) => call<FuelCardLink>('PATCH', `/fuel-cards/${id}`, patch),
+    previewStatement: (input) => call<FuelStatementPreview>('POST', '/fuel-cards/imports', input),
+    confirmStatement: (batchId) => call<FuelStatementImport>('POST', `/fuel-cards/imports/${batchId}/confirm`, {}),
+    statementImports: async () => (await call<{ imports: FuelStatementImport[] }>('GET', '/fuel-cards/imports')).imports,
+    deleteStatementImport: async (batchId) => void (await call('DELETE', `/fuel-cards/imports/${batchId}`)),
+    cardPurchases: async (f = {}) => (await call<{ purchases: CardPurchase[] }>('GET', `/fuel-cards/purchases?${new URLSearchParams({ card: '1', ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) as Record<string, string> })}`)).purchases,
+    billCardPurchase: (id, loadId) => call<Accessorial>('POST', `/fuel-cards/purchases/${id}/bill`, loadId ? { loadId } : {}),
+    loadFuel: (loadId) => call<LoadFuel>('GET', `/loads/${loadId}/fuel`),
+    extraFuelCardMatches: (id) => call<{ matches: CardPurchase[]; warning?: string }>('GET', `/accessorials/${id}/fuel-card`),
+    connectFuelFeed: (provider, accountId) => call<FuelCardFeed>('POST', `/fuel-cards/feeds/${provider}`, { accountId }),
+    disconnectFuelFeed: async (provider) => void (await call('DELETE', `/fuel-cards/feeds/${provider}`)),
+    myCardFuel: async () => (await call<{ purchases: MyCardFuel[] }>('GET', '/fuel-cards/mine')).purchases,
   };
 }
 

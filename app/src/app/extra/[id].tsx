@@ -8,6 +8,7 @@ import { ACCESSORIAL_LABELS, describeAccessorial } from '../../lib/billing';
 import { fmtDayTime, formatMoney } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
+import { FuelCardWarning } from '../../components/fuelCards';
 
 /** Office review: confirm the quantity and rate, decide who is billed and who is paid. */
 export default function ReviewExtra() {
@@ -66,6 +67,7 @@ export default function ReviewExtra() {
         </View>
       </HStack>
 
+      {a.type === 'fuel' ? <FuelCardWarning accessorialId={a.id} /> : null}
       <SectionTitle title="What the driver reported" />
       <Card style={{ paddingVertical: 0 }}>
         <Row label="Summary" value={describeAccessorial(a)} />

@@ -280,6 +280,7 @@ export default function Settings() {
           icon="hardware-chip-outline"
           onPress={() => router.push('/eld')}
         />
+        <Row label="Fuel cards" sub="Link cards to drivers, import statements, fuel off owner-operator pay" icon="card-outline" onPress={() => router.push('/fuel-cards')} />
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
         {BOARDS.map((b) => {
           const used = fleetBoards(s).includes(b);

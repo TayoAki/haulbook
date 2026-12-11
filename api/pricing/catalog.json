@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.5",
+  "version": "2026-12-11.6",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },
@@ -25,6 +25,7 @@
     "gps_detention": { "label": "Automatic detention capture", "status": "live" },
     "eld": { "label": "ELD connection (Samsara, Motive)", "status": "live" },
     "ifta": { "label": "IFTA fuel-tax report", "status": "live" },
+    "fuel_cards": { "label": "Fuel card import, driver fuel deductions", "status": "live" },
     "priority_support": { "label": "Priority support (4 business hours)", "status": "live" },
     "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" }
   },
@@ -60,7 +61,7 @@
       "officeSeats": { "included": 5, "extraCents": 1500 },
       "drivers": { "included": 10, "extraCents": 1000 },
       "loadsPerMonth": { "included": 600, "overageCents": 40 },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "priority_support"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support"]
     },
     {
       "key": "enterprise",
@@ -72,7 +73,7 @@
       "officeSeats": { "included": null, "extraCents": null },
       "drivers": { "included": null, "extraCents": null },
       "loadsPerMonth": { "included": null, "overageCents": null },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "priority_support", "custom_integrations"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support", "custom_integrations"]
     }
   ]
 }

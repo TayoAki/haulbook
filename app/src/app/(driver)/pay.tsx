@@ -10,6 +10,7 @@ import { addDays, formatMoney, startOfWeek } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { PAID_METHOD_LABELS, weekRange } from '../../lib/settlements';
 import { colors } from '../../theme';
+import { MyCardFuelList } from '../../components/fuelCards';
 import type { Accessorial, Load } from '../../types';
 
 /** What the driver has earned this week: load pay plus approved extras. */
@@ -83,6 +84,7 @@ export default function Pay() {
           />
         )) : <Row label={t('No statements yet')} sub={t('The office approves a statement each week. It shows up here.')} last />}
       </Card>
+      <MyCardFuelList locale={locale} />
 
       {data.escrow ? (
         <>

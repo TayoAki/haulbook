@@ -37,6 +37,9 @@ import { linkLoadFacilities } from './facilities';
 import * as tracking from './tracking';
 import { iftaError, iftaSettings, registerIfta } from './ifta-routes';
 import { iftaReminder, iftaStatus } from './ifta';
+import { registerFuelCards, registerFuelCardsPublic } from './fuel-cards-routes';
+import { cardErrorOf } from './fuel-cards';
+import { feedStatus, feedsJob } from './fuel-feeds';
 
 export const api = new Hono<Env>();
 
@@ -65,6 +68,8 @@ api.onError((err, c) => {
   if (ms) return c.json(bad((err as Error).message), ms);
   const ts = telematicsErrorStatus(err);
   if (ts) return c.json(bad((err as Error).message), ts);
+  const fc = cardErrorOf(err);
+  if (fc) return c.json(fc.body, fc.status);
   const ie = iftaError(err);
   if (ie) return c.json(ie.body, ie.status);
   console.error(err);
@@ -167,7 +172,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -281,6 +286,8 @@ qboSync.registerPublic(api);
 registerTelematicsPublic(api);
 // Plan 08: the office's signed map picture URL.
 tracking.registerTrackingPublic(api);
+// Plan 16: live fuel card feed webhooks (AtoB, Standard Webhooks signature).
+registerFuelCardsPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -304,6 +311,7 @@ api.post('/cron/:job', async (c) => {
       else if (c.req.param('job') === 'reminders') out[cid] = await collections.remindersJob(cid);
       // One FMCSA job: with plan 15's FMCSA set up, "fmcsa" runs the same recheck as "brokers" (shared cache, both views updated).
       else if (c.req.param('job') === 'fmcsa') out[cid] = fmcsaConfigured() ? await brokersJob(cid) : await collections.authorityJob(cid);
+      else if (c.req.param('job') === 'fuel-cards') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'fuel_cards')) ? 'not on plan' : await feedsJob(cid);
       else if (c.req.param('job') === 'telematics') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eld')) ? 'not on plan' : await telematicsSync(cid);
     } catch (e) {
       out[cid] = String(e);
@@ -1457,5 +1465,6 @@ registerTelematics(app);
 gps.registerGps(app, { once });
 tracking.registerTracking(app);
 registerIfta(app);
+registerFuelCards(app);
 
 api.route('/', app);

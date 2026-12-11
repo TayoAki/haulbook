@@ -452,7 +452,7 @@ function deductionLine(d: any): Line {
   const kind = d.kind as DeductionKind;
   if (kind === 'adjustment')
     return { key: `ded:${d.id}`, kind: 'adjustment', label: 'Adjustment', detail: d.note ?? undefined, amount: r2(Number(d.amount)), deductionId: d.id, refStatementId: d.refStatementId ?? undefined };
-  return { key: `ded:${d.id}`, kind: 'deduction', label: DEDUCTION_LABELS[kind] ?? 'Deduction', detail: d.note ?? undefined, amount: -r2(Math.abs(Number(d.amount))), deductionId: d.id, receipt: d.receipt ? parse(d.receipt) : undefined };
+  return { key: `ded:${d.id}`, kind: 'deduction', label: d.source === 'fuel_card' ? 'Fuel card' : DEDUCTION_LABELS[kind] ?? 'Deduction', detail: d.note ?? undefined, amount: -r2(Math.abs(Number(d.amount))), deductionId: d.id, receipt: d.receipt ? parse(d.receipt) : undefined };
 }
 
 async function lockedDraft(companyId: string, statementId: string) {

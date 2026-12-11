@@ -967,3 +967,43 @@ export interface IftaOverview { enabled: boolean; quarters: { quarter: string; l
 export interface IftaTripSheet { id: string; truckId: string; startedOn: string; endedOn: string; startOdometer: number; startJurisdiction: string; crossings: { odometer: number; into: string }[]; endOdometer: number; note?: string; legs: { jurisdiction: string; miles: number }[] }
 export interface IftaTripSheetInput { truckId: string; startedOn: string; endedOn?: string; startOdometer: number; startJurisdiction: string; crossings: { odometer: number; into: string }[]; endOdometer: number; driverId?: string; note?: string }
 export interface IftaRatesPreview { quarter: string; rates: { jurisdiction: string; fuelType: string; rate: number; kind: 'base' | 'surcharge' }[]; problems: string[]; jurisdictions: number; fuels: string[]; surcharges: string[]; saved: boolean }
+
+// ---------------------------------------------------------------- fuel cards (plan 16)
+
+export type CardProvider = 'atob' | 'coast' | 'wex' | 'efs' | 'comdata' | 'tcs' | 'mudflap' | 'other';
+export interface FuelCardLink { id: string; provider: CardProvider; last4: string; driverId: string | null; driverName: string | null; deductFromPay: boolean; active: boolean; nickname: string | null; createdAt: string; rematched?: number }
+export interface FuelCardFeed {
+  provider: 'atob';
+  /** The server has AtoB partner keys. */
+  configured: boolean;
+  connection: { accountId: string; accountName: string | null; status: 'connected' | 'failing'; connectedAt: string | null; lastOkAt: string | null; lastError: string | null; failingSince: string | null } | null;
+}
+export interface FuelCardsView {
+  providers: { key: CardProvider; label: string }[];
+  cards: FuelCardLink[];
+  /** Card purchases nobody could match to a driver, per card. */
+  unlinked: { provider: CardProvider; last4: string; purchases: number; amount: number; lastAt: string }[];
+  feeds: FuelCardFeed[];
+}
+export interface FuelStatementPreview {
+  batchId: string | null;
+  provider: CardProvider;
+  filename: string;
+  headers: string[];
+  mapping: Record<string, string>;
+  layout: 'given' | 'saved' | 'preset' | 'guessed';
+  rows: number;
+  newRows: number;
+  duplicates: number;
+  locked: number;
+  unknownCards: string[];
+  noCard: number;
+  cardNumbersRemoved: number;
+  problems: string[];
+  preview: { purchasedAt: string; card: string | null; driver: string | null; linked: boolean; city: string | null; state: string | null; product: string | null; gallons: number | null; amount: number | null }[];
+}
+export interface FuelStatementImport { id: string; provider: CardProvider; filename: string; status: string; rows: number; saved: number; merged: number; duplicates: number; deductions: number; unknownCards: string[]; problems: string[]; createdAt: string; confirmedAt: string | null }
+export interface CardPurchase extends FuelPurchase { loadId?: string; driverId?: string; batchId?: string; extraChargeId?: string; deducted: boolean }
+export interface LoadFuel { loadId: string; rate: number; gallons: number; amount: number; afterFuel: number; purchases: CardPurchase[] }
+/** Driver's own card fuel taken off pay. */
+export interface MyCardFuel { id: string; purchasedAt: string; city: string | null; state: string | null; gallons: number | null; amount: number; product: string | null; onStatement: boolean }

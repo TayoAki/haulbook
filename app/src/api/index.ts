@@ -72,6 +72,15 @@ import type { NewTrackingLink, WhereIsTruck,
   IftaTripSheet,
   IftaTripSheetInput,
   ReceiptFields,
+  CardProvider,
+  CardPurchase,
+  FuelCardFeed,
+  FuelCardLink,
+  FuelCardsView,
+  FuelStatementImport,
+  FuelStatementPreview,
+  LoadFuel,
+  MyCardFuel,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
 import { rpm } from '../lib/rpm';
@@ -329,6 +338,26 @@ export interface HaulbookApi {
   unlockIfta(quarter: string): Promise<IftaQuarter>;
   markIftaFiled(quarter: string, input: { filedAt?: string; amountPaid?: number; confirmation?: string }): Promise<IftaQuarter>;
   iftaDownload(quarter: string, kind: 'csv' | 'pdf' | 'pack'): Promise<{ url: string }>;
+
+  // Fuel cards (plan 16). Cards linked to drivers, statement import (preview, then confirm), AtoB live feed.
+  fuelCards(): Promise<FuelCardsView>;
+  addFuelCard(input: { provider: CardProvider; last4: string; driverId?: string | null; deductFromPay?: boolean; nickname?: string }): Promise<FuelCardLink>;
+  updateFuelCard(id: string, patch: { driverId?: string | null; deductFromPay?: boolean; nickname?: string; active?: boolean }): Promise<FuelCardLink>;
+  /** Reads the statement and shows what would happen; nothing is saved until confirmStatement. */
+  previewStatement(input: { csv: string; provider: CardProvider; filename?: string; mapping?: Record<string, string> }): Promise<FuelStatementPreview>;
+  confirmStatement(batchId: string): Promise<FuelStatementImport>;
+  statementImports(): Promise<FuelStatementImport[]>;
+  deleteStatementImport(batchId: string): Promise<void>;
+  cardPurchases(filter?: { driverId?: string; loadId?: string; from?: string; to?: string }): Promise<CardPurchase[]>;
+  /** A card purchase billed to the broker as a fuel extra (not paid to the driver). */
+  billCardPurchase(id: string, loadId?: string): Promise<Accessorial>;
+  loadFuel(loadId: string): Promise<LoadFuel>;
+  /** Card purchases that look like the same fill as a driver's fuel extra. */
+  extraFuelCardMatches(accessorialId: string): Promise<{ matches: CardPurchase[]; warning?: string }>;
+  connectFuelFeed(provider: 'atob', accountId: string): Promise<FuelCardFeed>;
+  disconnectFuelFeed(provider: 'atob'): Promise<void>;
+  /** Driver: own card fuel taken off pay (company drivers: none). */
+  myCardFuel(): Promise<MyCardFuel[]>;
 }
 
 const statementsLiveOnly = async (): Promise<never> => {
@@ -894,6 +923,22 @@ export const mockApi: HaulbookApi = {
   async unlockIfta() { throw new Error('The IFTA report needs the live server.'); },
   async markIftaFiled() { throw new Error('The IFTA report needs the live server.'); },
   async iftaDownload() { throw new Error('Downloads need the live server.'); },
+
+  // Offline demo: no fuel cards. Settings shows the page with a "needs the live server" note.
+  async fuelCards() { throw new Error('Fuel cards need the live server.'); },
+  async addFuelCard() { throw new Error('Fuel cards need the live server.'); },
+  async updateFuelCard() { throw new Error('Fuel cards need the live server.'); },
+  async previewStatement() { throw new Error('Fuel card import needs the live server.'); },
+  async confirmStatement() { throw new Error('Fuel card import needs the live server.'); },
+  async statementImports() { return []; },
+  async deleteStatementImport() { throw new Error('Fuel card import needs the live server.'); },
+  async cardPurchases() { return []; },
+  async billCardPurchase() { throw new Error('Fuel cards need the live server.'); },
+  async loadFuel(loadId: string) { return { loadId, rate: 0, gallons: 0, amount: 0, afterFuel: 0, purchases: [] }; },
+  async extraFuelCardMatches() { return { matches: [] }; },
+  async connectFuelFeed() { throw new Error('The AtoB connection needs the live server.'); },
+  async disconnectFuelFeed() { throw new Error('The AtoB connection needs the live server.'); },
+  async myCardFuel() { return []; },
 };
 
 export function resetOfflineDemo() {

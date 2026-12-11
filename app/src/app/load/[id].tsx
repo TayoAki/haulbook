@@ -6,6 +6,7 @@ import { LoadMilesCard } from '../../components/miles';
 import { HoursLine, LoadEldCard, useEldHours } from '../../components/eld';
 import { FacilityStops } from '../../components/gps';
 import { WhereCard } from '../../components/tracking';
+import { LoadFuelCard } from '../../components/fuelCards';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -90,6 +91,7 @@ export default function LoadDetail() {
 
       <SectionTitle title="Miles" />
       <LoadMilesCard load={load} extras={extras} autoMiles={!!data.settings?.autoMiles} onChanged={refresh} />
+      {session?.mode === 'live' && session?.role === 'office' ? <LoadFuelCard loadId={load.id} /> : null}
 
       <SectionTitle title="Driver" />
       {driver ? (
