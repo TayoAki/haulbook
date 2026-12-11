@@ -45,6 +45,7 @@ export default function RootLayout() {
             <Stack.Screen name="doc/[id]" options={{ title: 'Document' }} />
             <Stack.Screen name="trip/[id]" options={{ title: t('Load') }} />
             <Stack.Screen name="scan/[loadId]" options={{ title: 'Scan paperwork', presentation: 'fullScreenModal', headerShown: false }} />
+            <Stack.Screen name="esign/[loadId]" options={{ title: t('Receiver signs'), presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="report/[loadId]" options={{ title: t('Report an extra'), presentation: 'modal' }} />
           </Stack>
         </UpdateGate>

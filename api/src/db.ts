@@ -514,6 +514,29 @@ async function migrateTrucksAndMileage() {
     version text,
     "fetchedAt" timestamptz not null default now()
   );
+  -- E-signed POD (plan 06): the signature record on the document, and an append-only event log.
+  alter table documents add column if not exists esign jsonb;
+  alter table brokers add column if not exists "needsPaperPod" boolean not null default false;
+  create table if not exists signature_events (
+    id text primary key,
+    "companyId" text not null,
+    "documentId" text not null,
+    "loadId" text,
+    kind text not null,
+    at timestamptz not null,
+    "actorUserId" text,
+    detail jsonb not null default '{}'::jsonb,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists signature_events_doc on signature_events ("companyId", "documentId", at);
+  -- No foreign keys on purpose: the log outlives a replaced or deleted document. Rows can't be changed or removed.
+  create or replace function signature_events_append_only() returns trigger language plpgsql as $$
+    begin raise exception 'signature_events is append-only'; end $$;
+  do $t$ begin
+    if not exists (select 1 from pg_trigger where tgname = 'signature_events_no_change') then
+      create trigger signature_events_no_change before update or delete on signature_events for each row execute function signature_events_append_only();
+    end if;
+  end $t$;
   `);
 }
 
@@ -526,7 +549,7 @@ export function row<T = any>(r: Record<string, unknown>): T {
     if (v === null || v === undefined) continue;
     if (v instanceof Date) out[k] = v.toISOString();
     else if (NUMERIC.has(k)) out[k] = Number(v);
-    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired')) out[k] = JSON.parse(v);
+    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types' || k === 'pageKeys' || k === 'lowConfidence' || k === 'to' || k === 'inboundRetired' || k === 'esign' || k === 'detail')) out[k] = JSON.parse(v);
     else out[k] = v;
   }
   return out as T;

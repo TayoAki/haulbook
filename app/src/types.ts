@@ -43,13 +43,47 @@ export interface LoadDocument {
   uploadedBy: Role;
   uploadedAt: string; // ISO
   /** Result of the backend legibility / signature check. Undefined until it runs. */
-  check?: { legible: boolean; signed: boolean; note?: string };
+  check?: { legible: boolean; signed: boolean; note?: string; by?: string };
+  /** E-signed on the driver's phone (plan 06). Summary only; the office loads the full record. */
+  esign?: ESignSummary;
   ocrText?: string;
   fields?: DocFields;
   reviewStatus?: ReviewStatus;
   reviewNote?: string;
   reviewedAt?: string;
   matchedBy?: 'driver' | 'office' | 'ocr';
+}
+
+export type ESignFlag = 'clock_skew' | 'hash_mismatch' | 'no_gps' | 'receipt_differs';
+export interface ESignSummary {
+  signerName: string;
+  signedAt: string;
+  receivedAt: string;
+  consentLang: 'en' | 'es';
+  gps?: { lat: number; lng: number; accuracyM: number; at: string };
+  exceptions?: string;
+  refused?: { reason: string };
+  /** Signed a delivery receipt made from the load (no paper). */
+  receipt: boolean;
+  flags: ESignFlag[];
+  handedBy: string;
+  /** The stamped POD with its signature certificate page. */
+  certificateUrl?: string;
+}
+export interface ESignEvent { kind: string; at: string; actorName?: string; actorRole?: string; detail: Record<string, any> }
+export interface ESignRecord extends ESignSummary {
+  handedByName?: string;
+  consentText: string;
+  consentedAt?: string;
+  tz: string;
+  deviceId: string;
+  appVersion: string;
+  pagesSha256: string[];
+  strokesSha256: string;
+  stampedSha256: string;
+  strokes: { x: number; y: number; t: number }[][];
+  padAspect?: number;
+  events: ESignEvent[];
 }
 
 export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late' | 'lumper' | 'tonu';
@@ -101,6 +135,8 @@ export interface Broker {
   mc: string;
   /** The last invoice email to this billing address bounced. Cleared when the email is changed. */
   emailBouncedAt?: string;
+  /** This broker wants the receiver's own paper POD: the phone doesn't offer e-signing on its loads. */
+  needsPaperPod?: boolean;
 }
 
 export interface Load {
@@ -358,6 +394,8 @@ export interface Settings {
   billingMode?: 'factor' | 'direct';
   /** Used for the end-of-day report's "today". */
   timeZone?: string;
+  /** E-signed POD: the receiver can sign on the driver's phone. Off until the owner turns it on. */
+  esignPod?: boolean;
   officeEmails?: string[];
   /** The company's rate con address (rate cons by email). Missing when that's off on the server. */
   inboundEmail?: { address: string; retired: { address: string; retiredAt: string }[]; enabled: boolean; sample: boolean };

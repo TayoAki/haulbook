@@ -106,7 +106,8 @@ export default function Settings() {
       <SectionTitle title="Invoicing" />
       <Card style={{ paddingVertical: 0 }}>
         <Row label="Extra charge rates" sub="Detention, layover, stops, fuel, early/late — and who pays" icon="pricetags-outline" onPress={() => router.push('/rates')} />
-        <Row label="Review before sending" sub="Tick each packet before it goes to the factor" icon="eye-outline" right={<Toggle value={s.requireApproval} onChange={(v) => updateSettings({ requireApproval: v })} />} last />
+        <Row label="Review before sending" sub="Tick each packet before it goes to the factor" icon="eye-outline" right={<Toggle value={s.requireApproval} onChange={(v) => updateSettings({ requireApproval: v })} />} />
+        <Row label="E-signed POD" sub="The receiver can sign on the driver's phone. Ask your factor and brokers first; mark brokers that need paper on the Brokers page." icon="create-outline" right={<Toggle value={!!s.esignPod} onChange={(v) => updateSettings({ esignPod: v })} />} last />
       </Card>
 
       <SectionTitle title="Truck miles" />

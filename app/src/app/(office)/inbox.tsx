@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { DocReview, REVIEW } from '../../components/DocReview';
 import { EmailDrafts } from '../../components/EmailDrafts';
+import { EsignBadge } from '../../components/EsignCard';
 import { Empty, H1, HStack, Icon, Muted, PaperThumb, Pill, Screen, Segmented, useWide } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtDayTime } from '../../lib/format';
@@ -102,7 +103,7 @@ function Row({ doc, on, onPress }: { doc: LoadDocument; on: boolean; onPress: ()
   const load = data.loads.find((l) => l.id === doc.loadId);
   const driver = data.drivers.find((d) => d.id === load?.driverId);
   const status = doc.reviewStatus ?? 'new';
-  const flagged = (doc.check && (!doc.check.signed || !doc.check.legible)) || doc.fields?.mentionsLoad === false;
+  const flagged = (doc.check && (!doc.check.signed || !doc.check.legible)) || doc.fields?.mentionsLoad === false || !!doc.esign?.flags.some((f) => f !== 'no_gps');
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [st.row, on && st.rowOn, pressed && { opacity: 0.85 }]}>
       {doc.pages[0] ? <PaperThumb page={doc.pages[0]} width={44} /> : null}
@@ -112,8 +113,10 @@ function Row({ doc, on, onPress }: { doc: LoadDocument; on: boolean; onPress: ()
           <Muted>{fmtDayTime(doc.uploadedAt).replace(/^\w+, /, '')}</Muted>
         </HStack>
         <Muted numberOfLines={1}>{load ? `#${load.loadNumber}` : 'No load'} · {driver?.name ?? (load ? 'No driver' : 'Unmatched')}</Muted>
+        {doc.esign ? <Muted numberOfLines={1}>{doc.esign.refused ? 'Refused' : 'Signed'} by {doc.esign.signerName}, {fmtDayTime(doc.esign.signedAt)}</Muted> : null}
         <HStack gap={6} style={{ marginTop: 4, flexWrap: 'wrap' }}>
           {status !== 'new' ? <Pill label={REVIEW[status].label} tone={REVIEW[status].tone} /> : null}
+          <EsignBadge doc={doc} />
           {!doc.loadId ? <Pill label="Pick a load" tone="amber" icon="help" /> : null}
           {doc.matchedBy === 'ocr' ? <Pill label="Matched by text" tone="blue" icon="sparkles" /> : null}
           {flagged ? <Pill label="Check this" tone="red" icon="alert" /> : null}

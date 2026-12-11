@@ -10,6 +10,7 @@ import { integrationInfo as quickbooksInfo } from './qbo';
 import { driverLoad, mileageSettingsOut, mileageStatus } from './mileage-routes';
 import { listTrucks } from './trucks';
 import { snapshotPart } from './settlements';
+import { esignOut } from './esign';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -20,7 +21,7 @@ export async function company(companyId: string) {
 const pagesOut = (pages?: { key?: string; sample?: string; width?: number; height?: number }[]) =>
   (pages ?? []).map((p) => (p.sample || !p.key ? { uri: `sample:${p.sample ?? 'pod'}` } : { uri: fileUrl(p.key), key: p.key, width: p.width, height: p.height }));
 
-export const docOut = (d: any) => ({ ...d, pages: pagesOut(d.pages) });
+export const docOut = (d: any) => ({ ...d, pages: pagesOut(d.pages), esign: d.esign ? esignOut(d.esign) : undefined });
 export const accOut = (a: any) => ({ ...a, receipt: a.receipt ? pagesOut(a.receipt) : undefined });
 
 export async function integrationsFor(companyId: string) {
@@ -75,7 +76,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
                when users."pushDeniedAt" is not null or exists (select 1 from push_devices p where p."userId" = users.id) then 'off'
                else 'never' end as push
           from users where "companyId" = ${companyId} and role = 'driver' order by name`,
-      sql`select id, name, email, mc, "emailBouncedAt" from brokers where "companyId" = ${companyId} order by name`,
+      sql`select id, name, email, mc, "emailBouncedAt", "needsPaperPod" from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),
     ]);
     const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
@@ -108,7 +109,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       : sql`select * from documents where "uploadedById" = ${userId} and "loadId" is null`,
     ids.length ? sql`select * from accessorials where "loadId" in ${sql(ids)}` : [],
     sql`select id, name, phone, truck from users where id = ${userId}`,
-    sql`select id, name from brokers where "companyId" = ${companyId}`,
+    sql`select id, name, "needsPaperPod" from brokers where "companyId" = ${companyId}`,
     settingsOut(companyId),
     ids.length ? sql`select * from paperwork_requests where "loadId" in ${sql(ids)} and "closedAt" is null order by "createdAt" desc` : [],
   ]);
@@ -122,7 +123,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     paperworkRequests: rows(requests as any[]),
     ...(await snapshotPart(companyId, role, userId)),
     // Drivers get the rules (for detention free time) but none of the factoring setup.
-    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations },
+    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations, esignPod: settings.esignPod === true, timeZone: settings.timeZone },
   };
 }
 
