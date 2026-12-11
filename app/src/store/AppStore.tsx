@@ -41,7 +41,7 @@ interface Store {
   exportPackets(loadIds: string[]): Promise<PacketExport>;
   markSubmitted(invoiceIds: string[], reference?: string): Promise<void>;
   markFunded(invoiceId: string, amount?: number): Promise<void>;
-  syncQuickBooks(invoiceId: string): Promise<void>;
+  syncQuickBooks(invoiceId: string, opts?: { usePrefix?: boolean }): Promise<void>;
   requestPaperwork(loadId: string, types: DocType[], note?: string): Promise<void>;
   closePaperworkRequest(id: string): Promise<void>;
   /** Uploads waiting for signal. */
@@ -217,7 +217,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       exportPackets: after((ids: string[]) => getApi().exportPackets(ids)),
       markSubmitted: after(async (ids: string[], ref?: string) => void (await getApi().markSubmitted(ids, ref))),
       markFunded: after(async (id: string, amount?: number) => void (await getApi().markFunded(id, amount))),
-      syncQuickBooks: after(async (id: string) => void (await getApi().syncQuickBooks(id))),
+      syncQuickBooks: after(async (id: string, opts?: { usePrefix?: boolean }) => void (await getApi().syncQuickBooks(id, opts))),
       requestPaperwork: after(async (loadId: string, types: DocType[], note?: string) => void (await getApi().requestPaperwork(loadId, types, note))),
       closePaperworkRequest: after(async (id: string) => void (await getApi().closePaperworkRequest(id))),
       outbox,

@@ -235,6 +235,34 @@ export async function migrate() {
     "closedAt" timestamptz
   );
   create index if not exists paperwork_requests_open on paperwork_requests ("companyId", "closedAt");
+  -- QuickBooks go-live (plan 03): one-time OAuth states, CorePlus call counter, Intuit error log, number clash.
+  create table if not exists qbo_oauth_states (
+    "nonceHash" text primary key,
+    "companyId" text not null,
+    "userId" text not null,
+    "startFresh" boolean not null default false,
+    "expiresAt" timestamptz not null
+  );
+  create table if not exists qbo_calls (
+    "companyId" text not null,
+    day date not null,
+    reads integer not null default 0,
+    writes integer not null default 0,
+    primary key ("companyId", day)
+  );
+  create table if not exists qbo_errors (
+    id serial primary key,
+    "companyId" text not null,
+    at timestamptz not null default now(),
+    status integer,
+    code text,
+    "intuitTid" text,
+    message text,
+    what text
+  );
+  create index if not exists qbo_errors_company on qbo_errors ("companyId", at);
+  alter table invoices add column if not exists "qboErrorCode" text;
+  alter table invoices add column if not exists "qboDocNumber" text;
   `);
 }
 

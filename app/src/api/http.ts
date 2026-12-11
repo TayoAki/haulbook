@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, QuickBooksMapping, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -162,7 +162,7 @@ export function httpApi(token: string): HaulbookApi {
     exportPackets: (loadIds) => call('POST', '/packets/export', { loadIds }),
     markSubmitted: (invoiceIds, reference) => call<Invoice[]>('POST', '/invoices/submitted', { invoiceIds, reference }),
     markFunded: (id, amount) => call<Invoice>('POST', `/invoices/${id}/funded`, { amount }),
-    syncQuickBooks: (id) => call<Invoice>('POST', `/invoices/${id}/quickbooks`),
+    syncQuickBooks: (id, opts) => call<Invoice>('POST', `/invoices/${id}/quickbooks`, opts?.usePrefix ? { usePrefix: true } : {}),
     requestPaperwork: (loadId, types, note) => call('POST', `/loads/${loadId}/paperwork-request`, { types, note }),
     closePaperworkRequest: async (id) => void (await call('POST', `/paperwork-requests/${id}/close`)),
     markPaid: (id, amount, note) => call<Invoice>('POST', `/invoices/${id}/paid`, { amount, note }),
@@ -176,7 +176,10 @@ export function httpApi(token: string): HaulbookApi {
 
     updateSettings: (patch) => call<Settings>('PATCH', '/settings', patch),
     saveFactorFtp: (cfg) => call<Settings>('PUT', '/settings/factor-ftp', cfg),
-    quickBooksConnectUrl: async () => (await call<{ url: string }>('GET', '/integrations/quickbooks/connect')).url,
+    quickBooksConnectUrl: async (opts) => (await call<{ url: string }>('GET', `/integrations/quickbooks/connect${opts?.startFresh ? '?startFresh=1' : ''}`)).url,
+    disconnectQuickBooks: async () => void (await call('POST', '/integrations/quickbooks/disconnect', {})),
+    quickBooksMapping: () => call<QuickBooksMapping>('GET', '/integrations/quickbooks/mapping'),
+    setQuickBooksMapping: (choice) => call<QuickBooksMapping>('PUT', '/integrations/quickbooks/mapping', choice),
     addDriver: (input) => call<Driver>('POST', '/drivers', input),
     updateDriver: (id, patch) => call<Driver>('PATCH', `/drivers/${id}`, patch),
     addBroker: (input) => call<Broker>('POST', '/brokers', input),

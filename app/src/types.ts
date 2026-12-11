@@ -207,8 +207,13 @@ export interface Invoice {
   /** What actually arrived. Less than total = short pay. */
   amountPaid?: number;
   paymentNote?: string;
-  quickbooks: 'not_connected' | 'pending' | 'synced' | 'error' | 'voided' | 'deleted';
+  /** waiting: approved while the QuickBooks connection was broken; syncs on reconnect. */
+  quickbooks: 'not_connected' | 'pending' | 'waiting' | 'synced' | 'error' | 'voided' | 'deleted';
   qboError?: string;
+  /** number_clash: the number is used by another invoice in QuickBooks; sync with a prefix instead. */
+  qboErrorCode?: string;
+  /** The number the invoice has in QuickBooks (e.g. HB-INV-1001). */
+  qboDocNumber?: string;
 }
 
 /** export: download the packets and upload them in the factor's portal (RTS Pro). email / ftp: HaulBook sends them. */
@@ -240,10 +245,21 @@ export interface Settings {
   /** QuickBooks is optional. When connected, approved invoices sync on their own unless this is off. */
   quickbooksAutoSync?: boolean;
   quickbooksAttachPacket?: boolean;
+  /** Put before invoice numbers in QuickBooks (e.g. HB-), when the fleet's own numbers clash. */
+  quickbooksNumberPrefix?: string;
   rules: Record<AccessorialType, AccessorialRule>;
   integrations: {
     quickbooks: boolean;
     quickbooksAvailable?: boolean;
+    quickbooksStatus?: 'connected' | 'needs_reconnect' | 'disconnected' | null;
+    /** The connected QuickBooks company's name. */
+    quickbooksCompany?: string | null;
+    quickbooksError?: string | null;
+    /** Reconnect before this date (QuickBooks' 5-year limit is near). */
+    quickbooksReconnectBy?: string | null;
+    quickbooksComingSoon?: boolean;
+    quickbooksSetupNote?: string | null;
+    quickbooksEnvironment?: string;
     /** DAT: "Open DAT" links out; booking is by hand. In-app search waits on DAT's licensed API. */
     dat: { mode: 'link'; url: string; api: boolean } | boolean;
     quickbooksWebhooks?: boolean;
@@ -265,4 +281,12 @@ export interface Settlement {
   extrasPay: number;
   total: number;
   items: { loadId: string; loadNumber: string; deliveredAt: string; route: string; pay: number; extras: number }[];
+}
+
+/** Lists read from the connected QuickBooks company, and what HaulBook uses for invoice lines. */
+export interface QuickBooksMapping {
+  accounts: { id: string; name: string }[];
+  items: { id: string; name: string }[];
+  incomeAccountId: string | null;
+  itemId: string | null;
 }

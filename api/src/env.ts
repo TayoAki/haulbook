@@ -52,6 +52,16 @@ export const env = {
     webhookVerifier: e('QBO_WEBHOOK_VERIFIER'),
     /** Tests only: point the API at a fake QuickBooks. */
     apiBase: e('QBO_API_BASE'),
+    /** Tests only: point the OAuth token and revoke calls at a fake Intuit. Defaults to QBO_API_BASE when that is set. */
+    oauthBase: e('QBO_OAUTH_BASE') || e('QBO_API_BASE'),
+    /** Secret (32+ characters) that encrypts QuickBooks tokens at rest. Without it, Connect is off. */
+    tokenKey: e('QBO_TOKEN_KEY'),
+    /** Old token keys (comma-separated) still accepted while rows are re-encrypted with the new one on boot. */
+    tokenKeyPrevious: e('QBO_TOKEN_KEY_PREVIOUS'),
+    /** Only companies with the QuickBooks beta flag may connect. Defaults to on in production. */
+    betaOnly: e('QBO_BETA_ONLY', e('QBO_ENVIRONMENT') === 'production' ? 'true' : 'false') === 'true',
+    /** Webhook events for one company are gathered this long before one reconcile runs (and at most once a minute). */
+    webhookDebounceMs: Number(e('QBO_WEBHOOK_DEBOUNCE_MS', '2000')),
   },
   /** Where "Open DAT" goes. Booking happens on DAT; the load is entered here by hand (or from the rate con). */
   datUrl: e('DAT_URL', 'https://one.dat.com/search-loads'),
@@ -77,6 +87,6 @@ export const has = {
   ai: () => !!(env.openrouterKey || env.anthropicKey),
   jev: () => !!env.openrouterKey,
   email: () => !!(env.resendKey && env.emailFrom),
-  qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl),
+  qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl && env.qbo.tokenKey.length >= 32),
   stripe: () => !!env.stripe.secretKey,
 };
