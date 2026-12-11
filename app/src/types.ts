@@ -327,6 +327,8 @@ export interface Settings {
   autoDetentionFromEld?: boolean;
   /** ELD: how close to a stop counts as "at the stop", in miles. */
   eldRadiusMi?: number;
+  /** IFTA (plan 12): fuel purchases and the quarterly worksheet. Off: drivers don't see Fuel. */
+  ifta?: boolean;
   integrations: {
     mileage?: { provider: 'here' | 'fake' | 'off'; configured: boolean };
     /** ELD connections (plan 13): which are connected for this company, which this server can connect. */
@@ -410,3 +412,89 @@ export interface EldLoadView {
 }
 
 export interface EldHours { driverId: string; driveMin: number | null; shiftMin: number | null; cycleMin: number | null; asOf: string; provider: EldProvider }
+
+// ---------------------------------------------------------------- IFTA (plan 12)
+
+export type FuelKind = 'diesel' | 'gasoline' | 'propane' | 'lng' | 'cng' | 'reefer' | 'def' | 'other';
+
+/** What a driver or the office enters for one fill. */
+export interface FuelEntry {
+  purchasedAt?: string;
+  jurisdiction?: string;
+  gallons?: number | null;
+  fuelType?: FuelKind;
+  totalAmount?: number | null;
+  pricePerGallon?: number | null;
+  seller?: string;
+  truckId?: string | null;
+  driverId?: string | null;
+  loadId?: string;
+  paidBy?: 'company' | 'driver';
+  note?: string;
+}
+
+export interface FuelPurchase extends FuelEntry {
+  id: string;
+  purchasedAt: string;
+  status: 'new' | 'confirmed' | 'rejected';
+  source: 'scan' | 'typed' | 'card_csv' | 'card_feed' | 'eld';
+  taxPaid: boolean;
+  cardRef?: string;
+  provider?: string;
+  externalId?: string;
+  sellerAddress?: string;
+  receipt: DocPage[];
+  /** Fields still needed before the office can confirm it. */
+  missing: string[];
+  keepUntil?: string;
+}
+
+/** Fields read from a receipt's text (to confirm, never trusted as is). */
+export interface ReceiptFields { gallons?: number; pricePerGallon?: number; totalAmount?: number; date?: string; time?: string; jurisdiction?: string; fuelType?: FuelKind; seller?: string; unit?: string }
+
+export interface DriverFuel { enabled: boolean; purchases: FuelPurchase[]; trucks: { id: string; unit: string }[]; truckId: string | null }
+
+export interface FuelImportResult {
+  headers: string[];
+  mapping: Record<string, string>;
+  rows: number;
+  added: number;
+  merged: number;
+  duplicates: number;
+  locked?: number;
+  problems: string[];
+  saved: boolean;
+}
+
+export interface IftaGap { level: 'block' | 'warn' | 'info'; text: string; truckId?: string; fuelIds?: string[] }
+export interface IftaLine { jurisdiction: string; name: string; kind: 'base' | 'surcharge' | 'non_ifta'; totalMiles: number; taxableMiles: number; taxableGallons: number; taxPaidGallons: number; netTaxableGallons: number; rate: number | null; tax: number; note?: string }
+export interface IftaFuelType { fuelType: string; totalMiles: number; taxableMiles: number; totalGallons: number; taxPaidGallons: number; mpg: number | null; lines: IftaLine[]; tax: number }
+export interface IftaMilesRow { jurisdiction: string; totalMiles: number; taxableMiles: number | null; source: string; mayChange?: boolean; refs: string[]; note?: string }
+export interface IftaTruck { truckId: string; unit: string; vin: string | null; plate: string | null; fuelType: string; iftaQualified: boolean; counted: boolean; source: 'eld' | 'trip_sheet' | 'none'; rows: IftaMilesRow[]; totalMiles: number; routeEstimate: { loads: number; miles: number } | null; fuelGallons: number }
+export interface IftaQuarter {
+  quarter: string;
+  label: string;
+  from: string;
+  to: string;
+  due: string;
+  status: 'open' | 'locked' | 'filed';
+  lockedAt: string | null;
+  filedAt: string | null;
+  amountPaid: number | null;
+  confirmation: string | null;
+  keepUntil: string | null;
+  disclaimer: string;
+  rates: { source: 'upload' | 'bundled' | 'none'; note: string; uploadedAt: string | null; count: number };
+  trucks: IftaTruck[];
+  fuel: { count: number; confirmed: number; toConfirm: number; noTruck: number; byJurisdiction: { jurisdiction: string; gallons: number; taxPaidGallons: number; amount: number; count: number }[] };
+  worksheet: { fuelTypes: IftaFuelType[]; totalMiles: number; totalGallons: number; tax: number; due: number; credit: number; problems: string[] };
+  zero: boolean;
+  gaps: IftaGap[];
+  blocked: boolean;
+  fromSnapshot: boolean;
+}
+export interface IftaReminder { quarter: string; label: string; due: string; late: boolean; text: string }
+export interface IftaOverview { enabled: boolean; quarters: { quarter: string; label: string; due: string; status: string }[]; reminder: IftaReminder | null }
+export interface IftaTripSheet { id: string; truckId: string; startedOn: string; endedOn: string; startOdometer: number; startJurisdiction: string; crossings: { odometer: number; into: string }[]; endOdometer: number; note?: string; legs: { jurisdiction: string; miles: number }[] }
+export interface IftaTripSheetInput { truckId: string; startedOn: string; endedOn?: string; startOdometer: number; startJurisdiction: string; crossings: { odometer: number; into: string }[]; endOdometer: number; driverId?: string; note?: string }
+export interface IftaRatesPreview { quarter: string; rates: { jurisdiction: string; fuelType: string; rate: number; kind: 'base' | 'surcharge' }[]; problems: string[]; jurisdictions: number; fuels: string[]; surcharges: string[]; saved: boolean }

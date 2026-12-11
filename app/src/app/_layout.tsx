@@ -36,6 +36,8 @@ export default function RootLayout() {
           <Stack.Screen name="rates" options={{ title: 'Extra charge rates' }} />
           <Stack.Screen name="miles" options={{ title: 'Miles and rate per mile' }} />
           <Stack.Screen name="eld" options={{ title: 'ELD' }} />
+          <Stack.Screen name="ifta" options={{ title: 'IFTA fuel tax' }} />
+          <Stack.Screen name="fuel" options={{ title: t('Add fuel'), presentation: 'modal' }} />
           <Stack.Screen name="doc/[id]" options={{ title: 'Document' }} />
           <Stack.Screen name="trip/[id]" options={{ title: t('Load') }} />
           <Stack.Screen name="scan/[loadId]" options={{ title: 'Scan paperwork', presentation: 'fullScreenModal', headerShown: false }} />

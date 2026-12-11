@@ -9,6 +9,7 @@ import { fmtTime, formatMoneyShort, sameDay, shortCity } from '../../lib/format'
 import { useStore } from '../../store/AppStore';
 import { TrucksOnRoad, useEldPositions } from '../../components/eld';
 import { colors } from '../../theme';
+import { IftaReminderBanner } from '../../components/ifta';
 
 export default function Today() {
   const { data, readinessOf, session } = useStore();
@@ -77,6 +78,7 @@ export default function Today() {
         sub={now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
         actions={<><Button small variant="secondary" title="End-of-day summary" icon="mail-unread-outline" onPress={() => router.push('/eod')} /><Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} /></>}
       >
+        <IftaReminderBanner />
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Stat icon="file-tray-full-outline" tone={scans.length ? 'accent' : 'neutral'} value={String(scans.length)} style={{ minWidth: 0 }} label="Scans to review" onPress={() => router.push('/inbox')} />
         <Stat icon="checkmark-done" tone="green" value={ready.length ? `${ready.length} · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}` : '0'} style={{ minWidth: 0 }} label="Ready to invoice" onPress={() => router.push('/billing')} />
@@ -138,6 +140,7 @@ export default function Today() {
         </Pressable>
       </HStack>
 
+      <IftaReminderBanner />
       {(data.plan?.notices ?? []).map((n) => (
         <Banner key={n.kind} tone={n.kind === 'payment' || data.plan?.status === 'expired' ? 'red' : 'amber'} title={n.text} action="See plan" onAction={() => router.push('/plan')} />
       ))}

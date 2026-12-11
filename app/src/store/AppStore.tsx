@@ -5,7 +5,7 @@ import { ApiError, httpApi, type AuthResult } from '../api/http';
 import { loadSession, saveSession, type StoredSession } from '../api/session';
 import { readiness, type Readiness } from '../lib/billing';
 import { enqueue, newKey, noteFailure, readJobs, removeJob, type OutboxJob } from '../lib/outbox';
-import type { Accessorial, Broker, DocPage, DocType, Driver, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
+import type { Accessorial, Broker, DocPage, DocType, Driver, FuelEntry, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
 
 export type Session = StoredSession;
 /** An upload that had no signal: saved on the phone, sent later by the outbox. */
@@ -34,6 +34,8 @@ interface Store {
   uploadScan(type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument | Queued>;
   reviewDocument(id: string, review: DocumentReview): Promise<void>;
   reportAccessorial(r: AccessorialReport): Promise<'sent' | 'queued'>;
+  /** A fuel receipt (IFTA). With no signal it waits in the outbox. */
+  addFuel(entry: FuelEntry, receipt: DocPage[], ocrText?: string): Promise<'sent' | 'queued'>;
   reviewAccessorial(id: string, patch: Partial<Accessorial>): Promise<void>;
   draftInvoice(loadId: string): Promise<void>;
   sendPackets(loadIds: string[], method: SubmitMethod): Promise<void>;
@@ -126,6 +128,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           const api = getApi();
           if (job.kind === 'document') await api.addDocument(job.loadId, job.type, job.pages, 'driver', job.ocrText, job.id);
           else if (job.kind === 'scan') await api.uploadScan(job.type, job.pages, 'driver', job.ocrText, job.id);
+          else if (job.kind === 'fuel') await api.addFuel(job.entry, job.pages, job.ocrText, job.id);
           else await api.reportAccessorial(job.report, job.id);
           removeJob(job.id);
           sent++;
@@ -210,6 +213,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       reviewDocument: after(async (id: string, r: DocumentReview) => void (await getApi().reviewDocument(id, r))),
       reportAccessorial: async (r: AccessorialReport) =>
         isQueued(await orQueue((k) => getApi().reportAccessorial(r, k), (k) => ({ id: k, kind: 'extra', report: r }))) ? 'queued' : 'sent',
+      addFuel: async (entry: FuelEntry, receipt: DocPage[], ocrText?: string) =>
+        isQueued(await orQueue((k) => getApi().addFuel(entry, receipt, ocrText, k), (k) => ({ id: k, kind: 'fuel', entry, pages: receipt, ocrText }))) ? 'queued' : 'sent',
       reviewAccessorial: after(async (id: string, patch: Partial<Accessorial>) => void (await getApi().reviewAccessorial(id, patch))),
       draftInvoice: after(async (loadId: string) => void (await getApi().draftInvoice(loadId))),
       sendPackets: after(async (ids: string[], m: SubmitMethod) => void (await getApi().sendPackets(ids, m))),

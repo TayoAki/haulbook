@@ -217,7 +217,10 @@ export default function Settings() {
         />
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
         <Row label="DAT load board" sub="Find loads on DAT, book them there, then add them here" icon="cloud-download-outline" right={<Button small variant="secondary" title="Open DAT" onPress={() => Linking.openURL(datUrl(s))} />} />
-        <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} last />
+        <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} />
+        <Row label="IFTA fuel tax" sub={s.ifta ? 'Drivers scan fuel receipts. Quarterly worksheet, gaps and audit pack. You file with your base state.' : 'Off. Turn on to collect fuel receipts and build the quarterly worksheet.'} icon="calculator-outline"
+          right={<Toggle value={!!s.ifta} onChange={(v) => updateSettings({ ifta: v })} />} />
+        {s.ifta ? <Row label="IFTA report" sub="Worksheet, fuel inbox, trip sheets, rates" icon="document-text-outline" onPress={() => router.push('/ifta')} last /> : null}
       </Card>
 
       {!wide ? (

@@ -2,12 +2,13 @@
 // Each job carries an idempotency key, so a retry after a timeout can never create a duplicate on the server.
 import { Platform } from 'react-native';
 import type { AccessorialReport } from '../api';
-import type { DocPage, DocType } from '../types';
+import type { DocPage, DocType, FuelEntry } from '../types';
 
 export type OutboxJob =
   | { id: string; kind: 'document'; loadId: string; type: DocType; pages: DocPage[]; ocrText?: string; createdAt: string; tries: number; lastError?: string }
   | { id: string; kind: 'scan'; type: DocType; pages: DocPage[]; ocrText?: string; createdAt: string; tries: number; lastError?: string }
-  | { id: string; kind: 'extra'; report: AccessorialReport; createdAt: string; tries: number; lastError?: string };
+  | { id: string; kind: 'extra'; report: AccessorialReport; createdAt: string; tries: number; lastError?: string }
+  | { id: string; kind: 'fuel'; entry: FuelEntry; pages: DocPage[]; ocrText?: string; createdAt: string; tries: number; lastError?: string };
 
 export const newKey = (): string =>
   globalThis.crypto?.randomUUID?.() ?? `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

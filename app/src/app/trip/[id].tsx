@@ -3,6 +3,7 @@ import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { AccessorialSummary, StatusPill } from '../../components/domain';
 import { Banner, Body, Button, Card, Empty, HStack, Icon, Muted, Progress, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
+import { useLang } from '../../lib/i18n';
 import { fmtDayTime, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
@@ -19,6 +20,7 @@ const openMaps = (q: string) => {
 export default function Trip() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, load: getLoad, updateLoad } = useStore();
+  const { t } = useLang();
   const load = getLoad(id);
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
@@ -102,6 +104,7 @@ export default function Trip() {
         <Card key={a.id}><AccessorialSummary a={a} showMoney={false} /></Card>
       ))}
       <Button title="Report detention, layover, fuel…" icon="add-circle-outline" variant="secondary" onPress={() => router.push(`/report/${load.id}`)} />
+      {data.settings?.ifta ? <Button title={t('Add fuel')} icon="water-outline" variant="secondary" onPress={() => router.push({ pathname: '/fuel', params: { loadId: load.id } })} /> : null}
     </Screen>
   );
 }
