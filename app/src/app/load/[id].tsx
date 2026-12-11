@@ -6,7 +6,7 @@ import { LoadMilesCard } from '../../components/miles';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
-import { fmtDayTime, formatMoney } from '../../lib/format';
+import { bookedFromLabel, fmtDayTime, formatMoney } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 
@@ -60,7 +60,7 @@ export default function LoadDetail() {
       ) : load.driverId && load.status !== 'booked' && load.status !== 'paid' && (r.missingDocs.length || r.blockers.some((b) => b.startsWith('POD'))) ? (
         <Button title="Ask driver for paperwork" icon="chatbubble-ellipses-outline" variant="secondary" onPress={() => router.push(`/request/${load.id}`)} />
       ) : null}
-      {load.source ? <Muted>Booked {load.source === 'dat' ? 'on DAT' : load.source === 'broker' ? 'with the broker directly' : 'elsewhere'}{load.sourceRef ? ` · ref ${load.sourceRef}` : ''}</Muted> : null}
+      {load.source ? <Muted>Booked {bookedFromLabel(load.source)}{load.sourceRef ? ` · ref ${load.sourceRef}` : ''}</Muted> : null}
 
       <Card>
         <Route load={load} />

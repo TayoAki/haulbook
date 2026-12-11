@@ -456,6 +456,28 @@ export async function migrate() {
     at timestamptz not null default now()
   );
   create index if not exists broker_events_broker on broker_events ("brokerId", at);
+  -- Load boards (plan 14): postings the office is calling on, saved by hand. Company-private; unbooked ones
+  -- drop off the list after 5 days. loadId is set when the load is booked from it.
+  create table if not exists saved_postings (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    board text not null,
+    ref text not null,
+    origin text not null,
+    destination text not null,
+    "pickupDate" text,
+    equipment text,
+    "brokerName" text,
+    "brokerMc" text,
+    contact text,
+    "postedRate" numeric(12,2),
+    "savedBy" text,
+    "savedAt" timestamptz not null default now(),
+    "dismissedAt" timestamptz,
+    "loadId" text references loads(id) on delete set null,
+    unique ("companyId", board, ref)
+  );
+  create index if not exists saved_postings_open on saved_postings ("companyId", "savedAt");
   `);
   await migrateTrucksAndMileage();
 }

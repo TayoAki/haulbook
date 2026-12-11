@@ -26,6 +26,7 @@ import { assignByText } from './trucks';
 import * as settle from './settlements';
 import { registerSettlements } from './settlementRoutes';
 import { fmcsaConfigured } from './fmcsa';
+import { BoardError, LOAD_SOURCES, SOURCE_ERROR, checkPosting, cleanBoards, linkPosting, registerBoardRoutes } from './boards';
 
 export const api = new Hono<Env>();
 
@@ -436,8 +437,7 @@ app.get('/snapshot', async (c) => {
 const LOAD_FIELDS = ['source', 'sourceRef', 'loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'coDriverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'coDriverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
 const UNDO_MS = 30 * 60 * 1000;
 const STATUSES = new Set(['booked', 'in_transit', 'delivered', 'invoiced', 'paid']);
-/** Where a load was booked. DAT bookings are made on DAT and entered here by hand. */
-const LOAD_SOURCES = new Set(['dat', 'broker', 'other']);
+// Where a load was booked (LOAD_SOURCES, in boards.ts): a load board, the broker directly, or other.
 
 /** Office edits the driver should hear about (other fields change silently). */
 const DRIVER_FACING = ['pickupAt', 'pickupNumber', 'stops', 'deliveryAt'] as const;
@@ -452,6 +452,10 @@ app.post('/loads', officeOnly, async (c) => {
   if (!isDate(b.pickupAt) || !isDate(b.deliveryAt)) return c.json(bad('Pickup and delivery need real dates and times.'), 422);
   if (Date.parse(b.deliveryAt) < Date.parse(b.pickupAt)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
   const stops = cleanStops(b.stops) ?? [];
+  if (b.source !== undefined && b.source !== null && b.source !== '' && !LOAD_SOURCES.has(b.source)) return c.json(bad(SOURCE_ERROR), 422);
+  // Booked from a saved posting: it must be this company's; it is linked once the load is written.
+  let postingId: string | null = null;
+  try { postingId = await checkPosting(s.companyId, b.postingId); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
   if (!b.allowDuplicate) {
     const [dup] = await sql`select "pickupAt" from loads where "companyId" = ${s.companyId} and lower("loadNumber") = lower(${String(b.loadNumber).trim()}) limit 1`;
     if (dup) return c.json({ error: `Load #${b.loadNumber} is already booked. Book it again only if the broker reused the number.`, duplicate: true }, 409);
@@ -465,7 +469,7 @@ app.post('/loads', officeOnly, async (c) => {
   if (b.driverId && !(await sameCompanyUser(s.companyId, b.driverId))) return c.json(bad('Driver not found'), 422);
   await settle.prefillPay(s.companyId, b);
   const loadId = id('l');
-  const source = LOAD_SOURCES.has(b.source) ? b.source : null;
+  const source = b.source || null;
   // One transaction: booking a rate con that came by email closes its draft, and its pages become the load's rate con.
   const booked = await sql.begin(async (tx) => {
     const draftPages = b.draftId ? await emailIn.bookDraft(tx, s.companyId, String(b.draftId), loadId) : [];
@@ -478,6 +482,8 @@ app.post('/loads', officeOnly, async (c) => {
       const pg = keys.map((key) => (key.startsWith('sample:') ? { key: '', sample: key.slice(7) } : { key }));
       await tx`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "reviewStatus") values (${id('doc')}, ${s.companyId}, ${loadId}, 'rate_con', ${json(pg)}::jsonb, 'office', 'accepted')`;
     }
+    // Booked from a saved posting (plan 14): it leaves the list and remembers its load.
+    if (postingId) await linkPosting(s.companyId, postingId, loadId, tx);
     return true;
   });
   if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
@@ -508,7 +514,7 @@ app.patch('/loads/:id', async (c) => {
     for (const k of LOAD_FIELDS) if (k in b) patch[k] = b[k] === '' && (k === 'driverId' || k === 'brokerId' || k === 'coDriverId') ? null : b[k];
     if ('stops' in b) patch.stops = json(cleanStops(b.stops) ?? []);
     if (patch.status && !STATUSES.has(patch.status as string)) return c.json(bad('Unknown status'), 422);
-    if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad('Booked from must be dat, broker or other'), 422);
+    if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad(SOURCE_ERROR), 422);
     if (patch.driverId && !(await sameCompanyUser(s.companyId, patch.driverId))) return c.json(bad('Driver not found'), 422);
     if (patch.coDriverId && !(await sameCompanyUser(s.companyId, patch.coDriverId))) return c.json(bad('Co-driver not found'), 422);
     if (patch.brokerId) {
@@ -1115,6 +1121,9 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
   Object.assign(next, mileageSettings(b));
+  if ('loadBoards' in b) {
+    try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
+  }
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1272,6 +1281,9 @@ registerSettlements(app, { once, storeUploads });
 
 app.get('/integrations/dat/loads', officeOnly, (c) =>
   c.json({ error: 'In-app DAT search is not available yet. Use Open DAT, then book the load here.', openUrl: env.datUrl }, 501));
+
+// Saved postings ("Save a posting", "Book it") for DAT, Truckstop and 123Loadboard: see boards.ts.
+registerBoardRoutes(app);
 
 // ---- end of day
 

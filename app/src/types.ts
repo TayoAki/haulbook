@@ -190,9 +190,9 @@ export interface Load {
   pickedUpAt?: string;
   deliveredAt?: string;
   invoiceId?: string;
-  /** Where it was booked. DAT loads are booked on DAT and entered here by hand. */
+  /** Where it was booked. Board loads are booked on the board (or by phone) and entered here. */
   source?: LoadSource;
-  /** DAT posting / reference number, or the broker's. */
+  /** Board posting / reference number, or the broker's. */
   sourceRef?: string;
   /** The truck it ran on. Defaults to the driver's truck. */
   truckId?: string;
@@ -269,7 +269,47 @@ export interface MilesGroup {
 }
 export interface MilesReport { from: string; to: string; group: 'truck' | 'driver' | 'broker'; groups: MilesGroup[]; total: Omit<MilesGroup, 'key' | 'label'> }
 
-export type LoadSource = 'dat' | 'broker' | 'other';
+export type LoadBoard = 'dat' | 'truckstop' | '123loadboard';
+export type LoadSource = LoadBoard | 'broker' | 'other';
+
+/** A load board the app links out to ("Open board"). mode 'api' (in-app search) is not available yet. */
+export interface BoardLink { board: LoadBoard; name: string; url: string; mode: 'link' | 'api'; api: boolean }
+
+/** A posting the office is calling on, kept for a few days. Company-private. */
+export interface SavedPosting {
+  id: string;
+  board: LoadBoard;
+  ref: string;
+  origin: string;
+  destination: string;
+  /** YYYY-MM-DD */
+  pickupDate?: string;
+  equipment?: string;
+  brokerName?: string;
+  brokerMc?: string;
+  contact?: string;
+  postedRate?: number;
+  savedBy?: string;
+  savedByName?: string;
+  savedAt: string;
+  loadId?: string;
+}
+export type NewPosting = Pick<SavedPosting, 'board' | 'ref' | 'origin' | 'destination'> & Partial<Pick<SavedPosting, 'pickupDate' | 'equipment' | 'brokerName' | 'brokerMc' | 'contact' | 'postedRate'>>;
+
+/** "Book it": what goes into Book a load. Nothing is saved until the load form is. */
+export interface PostingDraft {
+  postingId: string;
+  source: LoadBoard;
+  sourceRef: string;
+  pickupCity: string;
+  deliveryCity: string;
+  pickupDate?: string;
+  brokerId?: string;
+  brokerName?: string;
+  brokerMc?: string;
+  postedRate?: number;
+  loadId?: string;
+}
 
 /** HaulBook's own plan for this company. Prices and limits come from the server's pricing catalog. */
 export interface PlanAllowance { included: number | null; extraCents?: number | null; overageCents?: number | null }
@@ -419,6 +459,8 @@ export interface Settings {
   billingMode?: 'factor' | 'direct';
   /** Used for the end-of-day report's "today". */
   timeZone?: string;
+  /** Load boards the fleet uses: an "Open" button for each in Book a load. Default DAT only. */
+  loadBoards?: LoadBoard[];
   officeEmails?: string[];
   /** The company's rate con address (rate cons by email). Missing when that's off on the server. */
   inboundEmail?: { address: string; retired: { address: string; retiredAt: string }[]; enabled: boolean; sample: boolean };
@@ -455,6 +497,8 @@ export interface Settings {
     quickbooksEnvironment?: string;
     /** DAT: "Open DAT" links out; booking is by hand. In-app search waits on DAT's licensed API. */
     dat: { mode: 'link'; url: string; api: boolean } | boolean;
+    /** Every load board with its link. */
+    boards?: BoardLink[];
     quickbooksWebhooks?: boolean;
     jev?: boolean;
     factorFtp: boolean;
