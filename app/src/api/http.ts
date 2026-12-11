@@ -189,6 +189,22 @@ export function httpApi(token: string): HaulbookApi {
     planPortal: () => call<{ url: string }>('POST', '/plan/portal', {}),
     updateOfficeUser: (id, patch) => call<OfficeUser>('PATCH', `/users/${id}`, patch),
     settlements: (from, to) => call<{ from: string; to: string; drivers: Settlement[] }>('GET', `/reports/settlements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    setDriverPay: (driverId, pay) => call('PUT', `/drivers/${driverId}/pay`, pay),
+    saveSettlementSettings: (patch) => call('PUT', '/settlements/settings', patch),
+    draftSettlements: (weekStart) => call('POST', '/settlements/draft', { weekStart }),
+    statement: (id) => call('GET', `/settlements/${id}`),
+    editStatement: (id, lines) => call('PUT', `/settlements/${id}/lines`, { lines }),
+    approveStatement: (id) => call('POST', `/settlements/${id}/approve`),
+    voidStatement: (id) => call('POST', `/settlements/${id}/void`),
+    adjustStatement: (id, amount, note) => call('POST', `/settlements/${id}/adjust`, { amount, note }),
+    markStatementsPaid: (ids, paid) => request(token, 'POST', '/settlements/paid', { ids, ...paid }, { 'idempotency-key': newKey() }),
+    exportSettlements: (weekStart) => call('POST', '/settlements/export', { weekStart }),
+    settlementYear: (year) => call('GET', `/settlements/year/${year}`),
+    statementPdf: async (id, lang) => (await call<{ url: string }>('GET', `/settlements/${id}/pdf?lang=${lang}`)).url,
+    driverDeductions: (driverId) => call('GET', `/drivers/${driverId}/deductions`),
+    addDeduction: (driverId, d) => request(token, 'POST', `/drivers/${driverId}/deductions`, d, { 'idempotency-key': newKey() }),
+    removeDeduction: (id) => call('DELETE', `/deductions/${id}`),
+    escrowOut: (driverId, b) => call('POST', `/drivers/${driverId}/escrow`, b),
   };
 }
 

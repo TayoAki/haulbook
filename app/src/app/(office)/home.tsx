@@ -68,6 +68,11 @@ export default function Today() {
     </Card>
   );
 
+  // Owner-operator statements near or past the 15-day lease pay rule.
+  const payWarnings = (data.settlementWarnings ?? []).map((w) => (
+    <Banner key={w.statementId} tone={w.late ? 'red' : 'amber'} icon="cash-outline" title={`Pay ${w.driverName}: ${w.late ? `${w.days} days since paperwork` : `due in ${w.dueIn} days`}`} body="Owner-operators must be paid within 15 days of their delivery paperwork." action="Open" onAction={() => router.push(`/statement/${w.statementId}`)} />
+  ));
+
   if (wide) {
     return (
       <AdminPage
@@ -75,6 +80,7 @@ export default function Today() {
         sub={now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
         actions={<><Button small variant="secondary" title="End-of-day summary" icon="mail-unread-outline" onPress={() => router.push('/eod')} /><Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} /></>}
       >
+        {payWarnings}
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Stat icon="file-tray-full-outline" tone={scans.length ? 'accent' : 'neutral'} value={String(scans.length)} style={{ minWidth: 0 }} label="Scans to review" onPress={() => router.push('/inbox')} />
         <Stat icon="checkmark-done" tone="green" value={ready.length ? `${ready.length} · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}` : '0'} style={{ minWidth: 0 }} label="Ready to invoice" onPress={() => router.push('/billing')} />
@@ -137,6 +143,7 @@ export default function Today() {
       {(data.plan?.notices ?? []).map((n) => (
         <Banner key={n.kind} tone={n.kind === 'payment' || data.plan?.status === 'expired' ? 'red' : 'amber'} title={n.text} action="See plan" onAction={() => router.push('/plan')} />
       ))}
+      {payWarnings}
 
       <View style={st.grid}>
         {scans.length ? <Stat icon="file-tray-full-outline" tone="accent" value={String(scans.length)} label="Scans to review" onPress={() => router.push('/inbox')} /> : null}

@@ -4,33 +4,42 @@ import { useLang, type Lang } from '../../lib/i18n';
 import { ACCESSORIAL_LABELS, driverAmount } from '../../lib/billing';
 import { addDays, formatMoney, startOfWeek } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
+import { PAID_METHOD_LABELS, weekRange } from '../../lib/settlements';
 import { colors } from '../../theme';
+import type { Accessorial, Load } from '../../types';
 
 /** What the driver has earned this week: load pay plus approved extras. */
 export default function Pay() {
   const { data, session, signOut } = useStore();
   const { lang, setLang, t } = useLang();
   const monday = startOfWeek(new Date());
-  const mine = data.loads.filter(
-    (l) => l.driverId === session?.driverId && l.deliveredAt && new Date(l.deliveredAt) >= monday,
-  );
-  const allMine = new Set(data.loads.filter((l) => l.driverId === session?.driverId).map((l) => l.id));
+  const me = session?.driverId;
+  const onIt = (l: Load) => l.driverId === me || l.coDriverId === me;
+  const mine = data.loads.filter((l) => onIt(l) && l.deliveredAt && new Date(l.deliveredAt) >= monday);
+  const allMine = new Set(data.loads.filter(onIt).map((l) => l.id));
+  // Team loads: the co-driver's pay, or driver pay split evenly (same rule as the statement).
+  const team = (l: Load) => !!l.coDriverId && l.coDriverId !== l.driverId;
+  const myPay = (l: Load) => (!team(l) ? l.driverPay ?? 0 : l.coDriverPay == null ? (l.driverPay ?? 0) / 2 : l.coDriverId === me ? l.coDriverPay : l.driverPay ?? 0);
+  const myExtra = (a: Accessorial) => { const l = data.loads.find((x) => x.id === a.loadId); return l && team(l) && a.type !== 'fuel' && a.type !== 'lumper' ? driverAmount(a) / 2 : l && team(l) && l.driverId !== me ? 0 : driverAmount(a); };
+  const statements = data.statements ?? [];
+  const locale = lang === 'es' ? 'es-US' : 'en-US';
   const thisWeek = new Set(mine.map((l) => l.id));
   const approved = data.accessorials.filter((a) => thisWeek.has(a.loadId) && a.status === 'approved' && a.payDriver);
   const pending = data.accessorials.filter((a) => allMine.has(a.loadId) && a.status === 'pending');
-  const loadPay = mine.reduce((s, l) => s + (l.driverPay ?? 0), 0);
-  const extraPay = approved.reduce((s, a) => s + driverAmount(a), 0);
+  const loadPay = mine.reduce((s, l) => s + myPay(l), 0);
+  const extraPay = approved.reduce((s, a) => s + myExtra(a), 0);
 
   return (
     <Screen safeTop>
-      <H1 style={{ marginTop: 4 }}>{formatMoney(loadPay + extraPay)}</H1>
+      <Muted style={{ marginTop: 4 }}>{t('This week so far')}</Muted>
+      <H1>{formatMoney(loadPay + extraPay)}</H1>
       <Muted>{t('Week of')} {monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – {addDays(monday, 6).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Muted>
       <Muted>{t('Load pay')} {formatMoney(loadPay)} · {t('extras')} {formatMoney(extraPay)}</Muted>
 
       <SectionTitle title={`${t('Delivered this week')} · ${mine.length}`} />
       <Card style={{ paddingVertical: 0 }}>
         {mine.length ? mine.map((l, i) => (
-          <Row key={l.id} label={`#${l.loadNumber}`} sub={`${l.pickupCity.split(',')[0]} → ${l.deliveryCity.split(',')[0]}`} value={formatMoney(l.driverPay ?? 0)} onPress={() => router.push(`/trip/${l.id}`)} last={i === mine.length - 1} />
+          <Row key={l.id} label={`#${l.loadNumber}`} sub={`${l.pickupCity.split(',')[0]} → ${l.deliveryCity.split(',')[0]}`} value={formatMoney(myPay(l))} onPress={() => router.push(`/trip/${l.id}`)} last={i === mine.length - 1} />
         )) : <Row label={t('Nothing delivered yet this week')} last />}
       </Card>
 
@@ -43,12 +52,37 @@ export default function Pay() {
               key={a.id}
               label={t(ACCESSORIAL_LABELS[a.type])}
               sub={`#${load?.loadNumber}`}
-              right={a.status === 'pending' ? <Pill label={t('Office reviewing')} tone="amber" /> : <Body style={{ fontWeight: '700', color: colors.green }}>+{formatMoney(driverAmount(a))}</Body>}
+              right={a.status === 'pending' ? <Pill label={t('Office reviewing')} tone="amber" /> : <Body style={{ fontWeight: '700', color: colors.green }}>+{formatMoney(myExtra(a))}</Body>}
               last={i === arr.length - 1}
             />
           );
         }) : <Row label={t('No extras this week')} last />}
       </Card>
+
+      <SectionTitle title={t('Pay statements')} />
+      <Card style={{ paddingVertical: 0 }}>
+        {statements.length ? statements.map((st, i) => (
+          <Row
+            key={st.id}
+            label={weekRange(st, locale)}
+            sub={st.status === 'paid' && st.paidAt ? `${t('Paid on')} ${new Date(st.paidAt).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' })}${st.paidMethod ? `, ${t(PAID_METHOD_LABELS[st.paidMethod])}` : ''}` : `${t('Approved')} · ${t('Not paid yet')}`}
+            value={formatMoney(st.net)}
+            onPress={() => router.push(`/statement/${st.id}`)}
+            last={i === statements.length - 1}
+          />
+        )) : <Row label={t('No statements yet')} sub={t('The office approves a statement each week. It shows up here.')} last />}
+      </Card>
+
+      {data.escrow ? (
+        <>
+          <SectionTitle title={`${t('Escrow balance')} · ${formatMoney(data.escrow.balance)}`} />
+          <Card style={{ paddingVertical: 0 }}>
+            {data.escrow.entries.map((e, i, arr) => (
+              <Row key={e.id} label={`${t(e.kind === 'deposit' ? 'Deposit' : e.kind === 'return' ? 'Returned' : 'Withdrawal')} · ${formatMoney(e.amount)}`} sub={`${new Date(e.createdAt).toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' })}${e.note ? ` · ${e.note}` : ''}`} last={i === arr.length - 1} />
+            ))}
+          </Card>
+        </>
+      ) : null}
 
       <SectionTitle title={`${t('Language')} · Idioma`} />
       <Segmented<Lang> value={lang} onChange={setLang} options={[{ value: 'en', label: 'English' }, { value: 'es', label: 'Español' }]} />

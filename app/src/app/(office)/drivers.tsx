@@ -7,6 +7,7 @@ import { StatusPill } from '../../components/domain';
 import { Table } from '../../components/Table';
 import { AdminPage, Banner, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { addDays, formatMoney, shortCity, startOfWeek } from '../../lib/format';
+import { basisLabel } from '../../lib/settlements';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { Driver, Settlement } from '../../types';
@@ -41,7 +42,10 @@ export default function Drivers() {
           <Row key={d.driverId} label={d.name} sub={`${d.loads} ${d.loads === 1 ? 'load' : 'loads'} · line ${formatMoney(d.linePay)} · extras ${formatMoney(d.extrasPay)}`} value={formatMoney(d.total)} last={i === pay.length - 1} />
         )) : <Row label="No deliveries this week" last />}
       </Card>
-      <Muted>Load pay plus approved extras the driver is paid for (detention, fuel and lumper reimbursements…), by delivery date.</Muted>
+      <Muted>Load pay plus approved extras the driver is paid for (detention, fuel and lumper reimbursements…), by delivery date. Team loads are split between both drivers.</Muted>
+      {data.settings?.settlements?.enabled !== false ? (
+        <Button small title="Pay statements" icon="receipt-outline" onPress={() => router.push('/settlements')} style={{ alignSelf: 'flex-start' }} />
+      ) : null}
     </>
   );
 
@@ -94,6 +98,7 @@ export default function Drivers() {
         <Button small variant="secondary" title="Cancel" onPress={() => setPinFor(null)} />
         <Button small title="Save PIN" disabled={newPin.length < 4} onPress={async () => { await updateDriver(pinFor, { pin: newPin }); setPinFor(null); setNewPin(''); }} />
       </HStack>
+      <Button small variant="secondary" icon="cash-outline" title="Pay setup and deductions" onPress={() => { const d = pinFor; setPinFor(null); router.push(`/driver-pay/${d}`); }} style={{ alignSelf: 'flex-start' }} />
     </Card>
   ) : null;
 
@@ -108,7 +113,7 @@ export default function Drivers() {
             <Row key={d.id} label={d.name} sub={`${d.truck} · ${fmtPhone(d.phone)}`} icon="person-outline" right={d.active === false ? <Pill label="Off" /> : undefined} onPress={() => setPinFor(d.id)} last={i === data.drivers.length - 1} />
           ))}
         </Card>
-        <Muted>Tap a driver to set a new PIN.</Muted>
+        <Muted>Tap a driver to set a new PIN or their pay.</Muted>
         {payCard}
       </Screen>
     );
@@ -129,6 +134,7 @@ export default function Drivers() {
           { key: 'now', title: 'Current / next load', flex: 1.8, render: (d) => { const l = current(d); return l ? <View><HStack gap={6}><Body style={{ fontWeight: '600' }}>#{l.loadNumber}</Body><StatusPill status={l.status} /></HStack><Muted>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Muted></View> : <Muted>Nothing assigned</Muted>; } },
           { key: 'paper', title: 'Missing PODs', width: 120, align: 'right', render: (d) => { const n = missing(d); return n ? <Pill label={String(n)} tone="red" /> : <Muted>—</Muted>; } },
           { key: 'active', title: 'Can sign in', width: 110, render: (d) => <Toggle value={d.active !== false} onChange={(v) => updateDriver(d.id, { active: v })} /> },
+          { key: 'pay', title: 'Pay', width: 150, render: (d) => <Button small variant="ghost" title={d.payBasis ? basisLabel(d.payBasis) : 'Set pay'} onPress={() => router.push(`/driver-pay/${d.id}`)} /> },
           { key: 'pin', title: '', width: 110, align: 'right', render: (d) => <Button small variant="secondary" title="New PIN" onPress={() => setPinFor(d.id)} /> },
         ]}
       />

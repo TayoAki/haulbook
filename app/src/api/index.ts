@@ -19,8 +19,19 @@ import type {
   PlanInfo,
   PlanView,
   Role,
+  Deduction,
+  DeductionKind,
+  Escrow,
+  PaidMethod,
+  PayBasis,
+  PayType,
   Settlement,
+  SettlementSettings,
+  SettlementWarning,
+  SettlementWeek,
   Settings,
+  Statement,
+  StatementLine,
   SubmitMethod,
 } from '../types';
 
@@ -35,6 +46,11 @@ export interface Snapshot {
   paperworkRequests?: PaperworkRequest[];
   /** Office only. */
   plan?: PlanView;
+  /** Driver only: their approved and paid pay statements, and escrow if they have any. */
+  statements?: Statement[];
+  escrow?: Escrow;
+  /** Office only: owner-operator statements close to (or past) the 15-day pay deadline. */
+  settlementWarnings?: SettlementWarning[];
 }
 
 export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
@@ -115,7 +131,29 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
+  // ---- driver settlements (statements). Live server only.
+  setDriverPay(driverId: string, pay: { payType?: PayType | null; payBasis?: PayBasis | null }): Promise<Driver>;
+  saveSettlementSettings(patch: Partial<SettlementSettings>): Promise<SettlementSettings>;
+  /** Draft (or re-draft) the week's statements. weekStart = YYYY-MM-DD, the first day of the pay week. */
+  draftSettlements(weekStart?: string): Promise<SettlementWeek>;
+  statement(id: string): Promise<Statement>;
+  editStatement(id: string, lines: StatementLine[]): Promise<Statement>;
+  approveStatement(id: string): Promise<Statement>;
+  voidStatement(id: string): Promise<Statement>;
+  adjustStatement(id: string, amount: number, note: string): Promise<Deduction>;
+  markStatementsPaid(ids: string[], paid: { paidAt?: string; method: PaidMethod; reference?: string }): Promise<Statement[]>;
+  exportSettlements(weekStart: string): Promise<{ count: number; totals: { gross: number; reimbursements: number; deductions: number; net: number }; csvUrl: string; pdfUrl: string }>;
+  settlementYear(year: number): Promise<{ year: number; csvUrl: string; rows: { driverName: string; payType?: PayType; statements: number; gross: number; net: number }[] }>;
+  statementPdf(id: string, lang: 'en' | 'es'): Promise<string>;
+  driverDeductions(driverId: string): Promise<{ deductions: Deduction[]; escrow: Escrow }>;
+  addDeduction(driverId: string, d: { kind: DeductionKind; amount?: number; note?: string; recurring?: { perWeek: number; target?: number } }): Promise<Deduction>;
+  removeDeduction(id: string): Promise<Deduction>;
+  escrowOut(driverId: string, b: { kind: 'return' | 'withdrawal'; amount?: number; note?: string }): Promise<Escrow>;
 }
+
+const liveOnly = async (): Promise<never> => {
+  throw new Error('Driver statements need the live server. This is the offline demo.');
+};
 
 // ---------------------------------------------------------------------------
 // Offline mock
@@ -449,6 +487,23 @@ export const mockApi: HaulbookApi = {
     }
     return { from, to, drivers };
   },
+
+  setDriverPay: liveOnly,
+  saveSettlementSettings: liveOnly,
+  draftSettlements: liveOnly,
+  statement: liveOnly,
+  editStatement: liveOnly,
+  approveStatement: liveOnly,
+  voidStatement: liveOnly,
+  adjustStatement: liveOnly,
+  markStatementsPaid: liveOnly,
+  exportSettlements: liveOnly,
+  settlementYear: liveOnly,
+  statementPdf: liveOnly,
+  driverDeductions: liveOnly,
+  addDeduction: liveOnly,
+  removeDeduction: liveOnly,
+  escrowOut: liveOnly,
 };
 
 export function resetOfflineDemo() {

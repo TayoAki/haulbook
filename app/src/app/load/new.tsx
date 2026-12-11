@@ -22,6 +22,7 @@ export default function NewLoad() {
   const { data, createLoad, session } = useStore();
   const [stops, setStops] = useState<LoadStop[]>([]);
   const [coDriverId, setCoDriverId] = useState('');
+  const [coDriverPay, setCoDriverPay] = useState('');
   const [dup, setDup] = useState<string | null>(null);
   const [f, setF] = useState({
     loadNumber: '', pickupNumber: '', brokerId: data.brokers[0]?.id ?? '', driverId: '' as string,
@@ -105,6 +106,7 @@ export default function NewLoad() {
       driverPay: num(f.driverPay), miles: num(f.miles), commodity: f.commodity || undefined,
       weightLbs: num(f.weightLbs), notes: f.notes || undefined,
       coDriverId: f.driverId && coDriverId && coDriverId !== f.driverId ? coDriverId : undefined,
+      coDriverPay: f.driverId && coDriverId && coDriverId !== f.driverId ? num(coDriverPay) : undefined,
       stops: stops.length ? stops.map((x) => ({ ...x, city: x.city.trim() })) : undefined,
       allowDuplicate: allowDuplicate || undefined,
       source: bookedFrom,
@@ -229,7 +231,7 @@ export default function NewLoad() {
       <SectionTitle title="Money" />
       <HStack gap={10} style={{ alignItems: 'flex-start' }}>
         <Field style={{ flex: 1 }} label="Agreed rate" prefix="$" value={f.rate} onChangeText={set('rate')} keyboardType="decimal-pad" placeholder="3,500" flagged={flags.has('rate')} hint={tried && errors.rate ? 'Required' : 'Carries to the invoice'} />
-        <Field style={{ flex: 1 }} label="Driver pay" prefix="$" value={f.driverPay} onChangeText={set('driverPay')} keyboardType="decimal-pad" placeholder="Optional" hint="Hidden from customer" />
+        <Field style={{ flex: 1 }} label="Driver pay" prefix="$" value={f.driverPay} onChangeText={set('driverPay')} keyboardType="decimal-pad" placeholder="Optional" hint="Empty: the driver's default pay. Hidden from customer" />
       </HStack>
 
       <SectionTitle title="Driver" />
@@ -247,6 +249,7 @@ export default function NewLoad() {
         <>
           <Label style={{ marginTop: 4 }}>Team co-driver (optional)</Label>
           <Chips value={coDriverId} onChange={setCoDriverId} options={[{ value: '', label: 'None' }, ...data.drivers.filter((d) => d.id !== f.driverId).map((d) => ({ value: d.id, label: d.name }))]} />
+          {coDriverId ? <Field label="Co-driver pay" prefix="$" value={coDriverPay} onChangeText={setCoDriverPay} keyboardType="decimal-pad" placeholder="Optional" hint="Empty: the co-driver's default pay, or driver pay split evenly" /> : null}
         </>
       ) : null}
 
