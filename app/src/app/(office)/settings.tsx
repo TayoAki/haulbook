@@ -107,7 +107,16 @@ export default function Settings() {
       <SectionTitle title="Invoicing" />
       <Card style={{ paddingVertical: 0 }}>
         <Row label="Extra charge rates" sub="Detention, layover, stops, fuel, early/late — and who pays" icon="pricetags-outline" onPress={() => router.push('/rates')} />
-        <Row label="Review before sending" sub="Tick each packet before it goes to the factor" icon="eye-outline" right={<Toggle value={s.requireApproval} onChange={(v) => updateSettings({ requireApproval: v })} />} last />
+        <Row label="Review before sending" sub="Tick each packet before it goes to the factor" icon="eye-outline" right={<Toggle value={s.requireApproval} onChange={(v) => updateSettings({ requireApproval: v })} />} />
+        <Row
+          label="Share days-to-pay with other fleets"
+          sub={s.shareDaysToPay?.on
+            ? `On since ${new Date(s.shareDaysToPay.at).toLocaleDateString()}. Only totals leave HaulBook: never your name, amounts or invoices. You see other fleets' figures for your brokers.`
+            : 'Off. Turn on to see how fast brokers paid other fleets. Only totals are shared, never your name, amounts or invoices.'}
+          icon="people-outline"
+          right={<Toggle value={!!s.shareDaysToPay?.on} onChange={(v) => run('share', async () => { await getApi().setShareDaysToPay(v); await refresh(); }, v ? 'Sharing is on.' : 'Sharing is off. Your history leaves the network figure now.')} />}
+          last
+        />
       </Card>
 
       <SectionTitle title="How you get paid" />

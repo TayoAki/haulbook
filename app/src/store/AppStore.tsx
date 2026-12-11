@@ -52,8 +52,8 @@ interface Store {
   saveFactorFtp(cfg: FtpSettings): Promise<void>;
   addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<void>;
-  addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string }): Promise<void>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }): Promise<void>;
   resendInvoice(invoiceId: string): Promise<void>;
   // Rate cons by email
   dismissRateConDraft(id: string): Promise<void>;
@@ -235,8 +235,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       saveFactorFtp: after(async (cfg: FtpSettings) => void (await getApi().saveFactorFtp(cfg))),
       addDriver: after((input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }) => getApi().addDriver(input)),
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
-      addBroker: after((input: { name: string; email?: string; mc?: string }) => getApi().addBroker(input)),
-      updateBroker: after(async (id: string, patch: { name?: string; email?: string; mc?: string }) => void (await getApi().updateBroker(id, patch))),
+      addBroker: after((input: { name: string; email?: string; mc?: string; termsDays?: number }) => getApi().addBroker(input)),
+      updateBroker: after(async (id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }) => void (await getApi().updateBroker(id, patch))),
       resendInvoice: after(async (id: string) => void (await getApi().resendInvoice(id))),
       dismissRateConDraft: after((id: string) => getApi().dismissRateConDraft(id)),
       attachRateConDraft: after((id: string, loadId?: string) => getApi().attachRateConDraft(id, loadId)),

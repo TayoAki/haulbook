@@ -13,7 +13,13 @@ import type {
   Driver,
   EmailStatus,
   EmailVerification,
+  BrokerStatement,
+  CollectionsLogItem,
+  CollectionsView,
+  DaysToPay,
   Invoice,
+  Reminder,
+  ReminderQueue,
   Load,
   LoadDocument,
   OfficeUser,
@@ -116,14 +122,14 @@ export interface HaulbookApi {
   /** Stripe's billing portal: card, invoices, cancel. */
   planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
-  addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
   /** Older loads than the snapshot carries (it has the latest 500). */
   loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
   officeUsers(): Promise<OfficeUser[]>;
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
   /** Email a sent invoice again, to the broker's billing email as it is now. */
   resendInvoice(invoiceId: string): Promise<Invoice>;
   // Rate cons by email
@@ -135,6 +141,23 @@ export interface HaulbookApi {
   rotateInboundAddress(): Promise<void>;
   dismissEmailVerification(id: string): Promise<void>;
   emailStatus(): Promise<EmailStatus>;
+  // Collections (plan 09)
+  /** Unpaid invoices by broker with aging buckets. asOf: a calendar day (YYYY-MM-DD), default today. */
+  collections(asOf?: string): Promise<CollectionsView>;
+  /** Today's reminder queue. Nothing is emailed until sendReminders. */
+  reminders(): Promise<ReminderQueue>;
+  sendReminders(ids: string[]): Promise<{ results: { id: string; status: string; error?: string }[] }>;
+  skipReminders(ids: string[]): Promise<void>;
+  editReminder(id: string, patch: { subject?: string | null; message?: string | null }): Promise<Reminder>;
+  setReminderSettings(patch: { auto?: boolean; schedule?: number[] }): Promise<{ auto: boolean; schedule: number[] }>;
+  collectionsLog(brokerId?: string): Promise<CollectionsLogItem[]>;
+  /** Build a broker statement PDF (open invoices and aging). */
+  buildStatement(brokerId: string): Promise<BrokerStatement>;
+  /** Email a statement that was built to the broker's billing address. */
+  emailStatement(statementId: string): Promise<{ id: string; emailedTo: string[] }>;
+  /** Own (and, when shared, network) days-to-pay for every broker. */
+  daysToPay(): Promise<Record<string, DaysToPay>>;
+  setShareDaysToPay(on: boolean): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -431,7 +454,7 @@ export const mockApi: HaulbookApi = {
 
   async addBroker(input) {
     await wait();
-    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '' };
+    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '', termsDays: input.termsDays ?? 30 };
     db.brokers.push(b);
     return clone(b);
   },
@@ -516,6 +539,20 @@ export const mockApi: HaulbookApi = {
     db.emailVerifications = (db.emailVerifications ?? []).filter((v) => v.id !== id);
   },
   emailStatus: () => liveOnly(),
+  // Collections need the live server (aging and reminders are worked out there).
+  collections: () => liveOnly(),
+  reminders: () => liveOnly(),
+  sendReminders: () => liveOnly(),
+  skipReminders: () => liveOnly(),
+  editReminder: () => liveOnly(),
+  setReminderSettings: () => liveOnly(),
+  collectionsLog: async () => [],
+  buildStatement: () => liveOnly(),
+  emailStatement: () => liveOnly(),
+  async daysToPay() {
+    return {};
+  },
+  setShareDaysToPay: () => liveOnly(),
 };
 
 export function resetOfflineDemo() {

@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { datUrl, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad, type RateConExtraction } from '../../api';
@@ -9,7 +9,8 @@ import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import { ApiError } from '../../api/http';
-import type { DocPage, LoadSource, LoadStop } from '../../types';
+import type { DaysToPay, DocPage, LoadSource, LoadStop } from '../../types';
+import { daysToPayLines } from '../../lib/collections';
 
 const at = (days: number, h: number) => {
   const d = new Date();
@@ -26,6 +27,9 @@ export default function NewLoad() {
   const [stops, setStops] = useState<LoadStop[]>([]);
   const [coDriverId, setCoDriverId] = useState('');
   const [dup, setDup] = useState<string | null>(null);
+  // How long the picked broker took to pay, and its FMCSA authority when known.
+  const [dtp, setDtp] = useState<Record<string, DaysToPay>>({});
+  useEffect(() => { getApi().daysToPay().then(setDtp).catch(() => setDtp({})); }, []);
   const [f, setF] = useState({
     loadNumber: '', pickupNumber: '', brokerId: data.brokers[0]?.id ?? '', driverId: '' as string,
     pickupCity: '', pickupAt: at(1, 8), deliveryCity: '', deliveryAt: at(2, 10),
@@ -227,6 +231,7 @@ export default function NewLoad() {
       </HStack>
       <Label style={{ marginTop: 4 }}>Broker</Label>
       <Chips value={f.brokerId} onChange={set('brokerId')} options={data.brokers.map((b) => ({ value: b.id, label: b.name }))} />
+      <BrokerFacts broker={data.brokers.find((b) => b.id === f.brokerId)} dtp={dtp[f.brokerId]} />
 
       <SectionTitle title="Pickup" />
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />
@@ -292,3 +297,16 @@ export default function NewLoad() {
 const st = StyleSheet.create({
   ai: { gap: 8, borderColor: colors.accentSoft, borderWidth: 1, backgroundColor: '#FFF8F3', borderRadius: radius.lg },
 });
+
+function BrokerFacts({ broker, dtp }: { broker?: { termsDays?: number; fmcsa?: { legalName: string; brokerAuthority: string } }; dtp?: DaysToPay }) {
+  if (!broker) return null;
+  const lines = daysToPayLines(dtp);
+  const a = broker.fmcsa;
+  return (
+    <View style={{ gap: 2 }}>
+      {lines.length ? lines.map((l) => <Muted key={l}>{l}</Muted>) : <Muted>{broker.termsDays ?? 30}-day terms. Not enough paid invoices yet to show how fast they pay.</Muted>}
+      {a?.brokerAuthority === 'inactive' ? <Muted style={{ color: colors.red, fontWeight: '700' }}>FMCSA: {a.legalName}, broker authority is not active.</Muted> : null}
+      {a?.brokerAuthority === 'active' ? <Muted>FMCSA: {a.legalName}, authority active.</Muted> : null}
+    </View>
+  );
+}

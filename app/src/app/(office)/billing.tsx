@@ -1,16 +1,18 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { Collections } from '../../components/Collections';
 import { LoadCard } from '../../components/domain';
 import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import type { Invoice } from '../../types';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
+import { dueText } from '../../lib/collections';
 import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 
-type Tab = 'ready' | 'missing' | 'sent';
+type Tab = 'ready' | 'missing' | 'sent' | 'collections';
 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
@@ -68,8 +70,11 @@ export default function Billing() {
           { value: 'ready', label: 'Ready', count: ready.length },
           { value: 'missing', label: 'Needs work', count: notReady.length },
           { value: 'sent', label: 'Invoiced', count: sent.length },
+          { value: 'collections', label: 'Collections' },
         ]}
       />
+
+      {tab === 'collections' ? <Collections /> : null}
 
       {tab === 'ready' ? (
         ready.length ? (
@@ -137,6 +142,7 @@ export default function Billing() {
                     <Body style={{ fontWeight: '800' }}>{formatMoney(inv.total)}</Body>
                   </HStack>
                   <Muted>{invoiceTimeline(inv)}</Muted>
+                  {dueText(inv) ? <Muted style={{ color: dueText(inv).endsWith('late') ? colors.red : colors.ink2, fontWeight: '600' }}>{dueText(inv)}</Muted> : null}
                   <HStack gap={6} style={{ marginTop: 8, flexWrap: 'wrap' }}>
                     <Pill {...statusPill(inv)} />
                     {inv.emailStatus ? <Pill {...emailPill(inv.emailStatus.status)} /> : null}

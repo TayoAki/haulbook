@@ -1,21 +1,29 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getApi } from '../../api';
 import { Text, View } from 'react-native';
 import { Table } from '../../components/Table';
 import { AdminPage, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, useWide } from '../../components/ui';
+import { daysToPayLines } from '../../lib/collections';
 import { formatMoney } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
-import type { Broker } from '../../types';
+import type { Broker, DaysToPay } from '../../types';
 
 /** Brokers (your customers): who gets billed, plus what's open with each. */
 export default function Brokers() {
   const { data, addBroker, updateBroker } = useStore();
   const [editId, setEditId] = useState<string | null>(null);
-  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc }); setAdding(true); };
+  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30) }); setAdding(true); };
   const bounced = data.brokers.filter((b) => b.emailBouncedAt);
   const wide = useWide();
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ name: '', email: '', mc: '' });
+  const blank = { name: '', email: '', mc: '', terms: '30' };
+  const [f, setF] = useState(blank);
+  // Days-to-pay from this company's own history (and other fleets', when shared). Live server only.
+  const [dtp, setDtp] = useState<Record<string, DaysToPay>>({});
+  useEffect(() => { getApi().daysToPay().then(setDtp).catch(() => setDtp({})); }, [data.invoices.length]);
+  const authority = (b: Broker) => (b.fmcsa ? (b.fmcsa.brokerAuthority === 'active' ? `FMCSA: ${b.fmcsa.legalName}, authority active` : b.fmcsa.brokerAuthority === 'inactive' ? `FMCSA: ${b.fmcsa.legalName}, authority NOT active` : '') : '');
+  const termsOk = /^\d{1,3}$/.test(f.terms.trim()) && Number(f.terms) <= 180;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -29,10 +37,11 @@ export default function Brokers() {
     setBusy(true);
     setErr(null);
     try {
-      if (editId) await updateBroker(editId, f);
-      else await addBroker(f);
+      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms) };
+      if (editId) await updateBroker(editId, input);
+      else await addBroker(input);
       setEditId(null);
-      setF({ name: '', email: '', mc: '' });
+      setF(blank);
       setAdding(false);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not add broker');
@@ -48,11 +57,12 @@ export default function Brokers() {
         <Field style={wide ? { flex: 2 } : undefined} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
         <Field style={wide ? { flex: 2 } : undefined} label="Billing email" value={f.email} onChangeText={(v) => setF({ ...f, email: v })} autoCapitalize="none" keyboardType="email-address" />
         <Field style={wide ? { flex: 1 } : undefined} label="MC number" value={f.mc} onChangeText={(v) => setF({ ...f, mc: v })} />
+        <Field style={wide ? { flex: 1 } : undefined} label="Pays within" suffix="days" value={f.terms} onChangeText={(v) => setF({ ...f, terms: v })} keyboardType="number-pad" hint={wide ? undefined : 'Payment terms. Invoices are late after this.'} />
       </View>
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
       <HStack gap={8}>
-        <Button small variant="secondary" title="Cancel" onPress={() => { setAdding(false); setEditId(null); setF({ name: '', email: '', mc: '' }); }} />
-        <Button small title={editId ? 'Save' : 'Add broker'} loading={busy} disabled={!f.name} onPress={save} />
+        <Button small variant="secondary" title="Cancel" onPress={() => { setAdding(false); setEditId(null); setF(blank); }} />
+        <Button small title={editId ? 'Save' : 'Add broker'} loading={busy} disabled={!f.name || !termsOk} onPress={save} />
       </HStack>
     </Card>
   ) : null;
@@ -64,12 +74,12 @@ export default function Brokers() {
   if (!wide) {
     return (
       <Screen>
-        <Button title="Add a broker" icon="add" variant="secondary" onPress={() => { setEditId(null); setF({ name: '', email: '', mc: '' }); setAdding(true); }} />
+        <Button title="Add a broker" icon="add" variant="secondary" onPress={() => { setEditId(null); setF(blank); setAdding(true); }} />
         {form}
         {bouncedNote}
         <Card style={{ paddingVertical: 0 }}>
           {data.brokers.map((b, i) => (
-            <Row key={b.id} label={b.name} sub={[b.mc, b.email, b.emailBouncedAt ? 'Billing email bounced' : ''].filter(Boolean).join(' · ')} icon="business-outline" onPress={() => edit(b)} last={i === data.brokers.length - 1} />
+            <Row key={b.id} label={b.name} sub={[b.mc, b.email, `${b.termsDays ?? 30}-day terms`, ...daysToPayLines(dtp[b.id]), authority(b), b.emailBouncedAt ? 'Billing email bounced' : ''].filter(Boolean).join(' · ')} icon="business-outline" onPress={() => edit(b)} last={i === data.brokers.length - 1} />
           ))}
         </Card>
       </Screen>
@@ -86,7 +96,9 @@ export default function Brokers() {
         empty={<Empty icon="business-outline" title="No brokers yet" />}
         columns={[
           { key: 'name', title: 'Broker', flex: 2, render: (b) => <Body style={{ fontWeight: '700' }}>{b.name}</Body> },
-          { key: 'mc', title: 'MC', flex: 1, render: (b) => b.mc || '—' },
+          { key: 'mc', title: 'MC', flex: 1, render: (b) => (b.fmcsa?.brokerAuthority === 'inactive' ? <HStack gap={6}><Body>{b.mc}</Body><Pill label="Authority not active" tone="red" /></HStack> : b.fmcsa?.brokerAuthority === 'active' ? <HStack gap={6}><Body>{b.mc}</Body><Pill label="Active" tone="green" /></HStack> : b.mc || '—') },
+          { key: 'terms', title: 'Terms', width: 80, align: 'right', render: (b) => `${b.termsDays ?? 30} days` },
+          { key: 'dtp', title: 'Days to pay', flex: 1.5, render: (b) => { const l = daysToPayLines(dtp[b.id]); return l.length ? <View>{l.map((x) => <Muted key={x}>{x}</Muted>)}</View> : '—'; } },
           { key: 'email', title: 'Billing email', flex: 2, render: (b) => (b.emailBouncedAt ? <HStack gap={6}><Body numberOfLines={1} style={{ flexShrink: 1 }}>{b.email || '—'}</Body><Pill label="Billing email bounced" tone="red" /></HStack> : b.email || '—') },
           { key: 'edit', title: '', width: 70, align: 'right', render: (b) => <Button small variant="secondary" title="Edit" onPress={() => edit(b)} /> },
           { key: 'loads', title: 'Loads', width: 90, align: 'right', render: (b) => String(stats(b).loads) },

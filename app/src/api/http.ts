@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, BrokerStatement, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Reminder, ReminderQueue, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -197,6 +197,17 @@ export function httpApi(token: string): HaulbookApi {
     rotateInboundAddress: async () => void (await call('POST', '/settings/inbound-address/rotate', {})),
     dismissEmailVerification: async (id) => void (await call('POST', `/inbound-emails/${id}/dismiss`)),
     emailStatus: () => call<EmailStatus>('GET', '/email/status'),
+    collections: (asOf) => call<CollectionsView>('GET', `/collections${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ''}`),
+    reminders: () => call<ReminderQueue>('GET', '/collections/reminders'),
+    sendReminders: (ids) => call('POST', '/collections/reminders/send', { ids }),
+    skipReminders: async (ids) => void (await call('POST', '/collections/reminders/skip', { ids })),
+    editReminder: (id, patch) => call<Reminder>('PATCH', `/collections/reminders/${id}`, patch),
+    setReminderSettings: (patch) => call('PUT', '/collections/settings', patch),
+    collectionsLog: (brokerId) => call<CollectionsLogItem[]>('GET', `/collections/log${brokerId ? `?brokerId=${encodeURIComponent(brokerId)}` : ''}`),
+    buildStatement: (brokerId) => call<BrokerStatement>('POST', '/collections/statements', { brokerId }),
+    emailStatement: (id) => call('POST', `/collections/statements/${id}/email`, {}),
+    daysToPay: () => call<Record<string, DaysToPay>>('GET', '/collections/days-to-pay'),
+    setShareDaysToPay: async (on) => void (await call('PUT', '/settings/share-days-to-pay', { on })),
   };
 }
 
