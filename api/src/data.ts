@@ -4,6 +4,8 @@ import { planFor } from './plans';
 import { env, has } from './env';
 import { fileUrl, storageKind } from './storage';
 import { defaultSettings } from './billing';
+import { driverLoad, mileageSettingsOut, mileageStatus } from './mileage-routes';
+import { listTrucks } from './trucks';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -46,7 +48,8 @@ export async function settingsOut(companyId: string) {
     ...c.settings,
     // Charge types added later (lumper, TONU) get their defaults on older companies.
     rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
-    integrations: await integrationsFor(companyId),
+    ...(await mileageSettingsOut(companyId, c.settings)),
+    integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus() },
   };
 }
 
@@ -65,6 +68,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     ]);
     const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
     const plan = await planFor(companyId);
+    const trucks = await listTrucks(companyId);
     return {
       loads: rows(loads),
       documents: rows(documents).map(docOut),
@@ -75,10 +79,11 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       settings,
       paperworkRequests: rows(requests),
       plan,
+      trucks,
     };
   }
   const loads = rows<any>(await sql`select * from loads where "companyId" = ${companyId} and ("driverId" = ${userId} or "coDriverId" = ${userId}) order by "pickupAt" desc limit 200`)
-    .map(({ rate, invoiceId, ...l }) => l);
+    .map((l) => driverLoad(l));
   const ids = loads.map((l) => l.id);
   const [documents, accessorials, me, brokers, settings, requests] = await Promise.all([
     ids.length
