@@ -127,7 +127,7 @@ export default function Settings() {
       <SectionTitle title="Documents and templates" />
       <Card style={{ paddingVertical: 0 }}>
         <Row label="Templates" sub="Your own invoice, driver statement and packet cover (Word files, HaulBook Docs)" icon="color-palette-outline" onPress={() => router.push('/templates')} />
-        <Row label="Company documents" sub="Letters, agreements, carrier packet and forms" icon="folder-open-outline" onPress={() => router.push('/documents')} last={!wide} />
+        <Row label="Company documents" sub="Letters, agreements, carrier packet and forms" icon="folder-open-outline" onPress={() => router.push(wide ? '/documents' : '/company-documents')} last={!wide} />
         {wide ? <Row label="HaulBook Docs and HaulBook PDF" sub="Open a file from this computer in the editors" icon="create-outline" right={<HStack gap={6}><Button small variant="ghost" title="Docs" onPress={() => router.push('/editor/docs')} /><Button small variant="ghost" title="PDF" onPress={() => router.push('/editor/pdf')} /></HStack>} last /> : null}
       </Card>
 
@@ -318,7 +318,7 @@ export default function Settings() {
           <Card style={{ paddingVertical: 0 }}>
             <Row label="Drivers" sub={`${data.drivers.length} drivers`} icon="people-outline" onPress={() => router.push('/drivers')} />
             <Row label="Brokers" sub={`${data.brokers.length} brokers`} icon="business-outline" onPress={() => router.push('/brokers')} />
-            <Row label="Documents" sub="Letters, agreements, carrier packet" icon="folder-open-outline" onPress={() => router.push('/documents')} last />
+            <Row label="Documents" sub="Letters, agreements, carrier packet" icon="folder-open-outline" onPress={() => router.push('/company-documents')} last />
           </Card>
         </>
       ) : null}

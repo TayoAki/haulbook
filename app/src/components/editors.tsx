@@ -1,7 +1,7 @@
 // Office: a load's documents in HaulBook PDF. Edit one (saved as a new version, the original kept), see and restore
 // versions, combine several into one new document, or edit a copy of the invoice packet. E-signed PODs are locked.
-import { useState } from 'react';
-import { Linking, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Linking, StyleSheet, View } from 'react-native';
 import { getApi } from '../api';
 import { DOC_LABELS } from '../lib/billing';
 import { editorsApi, type DocVersions } from '../lib/editors';
@@ -10,10 +10,27 @@ import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import type { Load, LoadDocument } from '../types';
 import { EditorModal, type EditorFrameProps } from './EditorFrame';
-import { Banner, Button, Card, Checkbox, Chips, Field, HStack, Muted, Pill, Row, SectionTitle } from './ui';
+import { Banner, Body, Button, Card, Checkbox, Chips, Field, HStack, Icon, Muted, Pill, Row, SectionTitle, useWide, type IconName } from './ui';
 
 const SOURCE: Record<string, string> = { original: 'Original', edit: 'Edited', combine: 'Combined', packet: 'Edited packet', restore: 'Restored', upload: 'Uploaded' };
 type SaveType = 'other' | 'bol' | 'lumper' | 'scale';
+
+/** A list row with actions on the right (not a button itself, so its buttons stay separate controls). */
+export function ItemRow({ icon, label, sub, right, last }: { icon?: IconName; label: string; sub?: string; right?: ReactNode; last?: boolean }) {
+  const wide = useWide();
+  return (
+    <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch', gap: 10, paddingVertical: 12, borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: wide ? 1 : undefined }}>
+        {icon ? <Icon name={icon} size={18} color={colors.ink2} /> : null}
+        <View style={{ flex: 1 }}>
+          <Body>{label}</Body>
+          {sub ? <Muted style={{ marginTop: 2 }}>{sub}</Muted> : null}
+        </View>
+      </View>
+      {right ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: wide ? 'flex-end' : 'flex-start' }}>{right}</View> : null}
+    </View>
+  );
+}
 
 export const docName = (d: LoadDocument) => d.title || DOC_LABELS[d.type] || d.type;
 export const lockReason = (d: LoadDocument) =>
@@ -108,7 +125,7 @@ export function LoadEditorsCard({ load }: { load: Load }) {
             const v = versions[d.id];
             return (
               <View key={d.id}>
-                <Row
+                <ItemRow
                   icon={picking ? undefined : d.esign ? 'lock-closed-outline' : 'document-outline'}
                   label={docName(d)}
                   sub={`${d.version && d.version > 1 ? `Version ${d.version} · edited ${fmtDayTime(d.editedAt ?? d.uploadedAt)}` : `Added ${fmtDayTime(d.uploadedAt)}`}${locked ? ' · e-signed, locked' : ''}`}
@@ -116,11 +133,11 @@ export function LoadEditorsCard({ load }: { load: Load }) {
                   right={picking ? (
                     <Checkbox label={`Pick ${docName(d)}`} checked={picked.includes(d.id)} onPress={() => setPicked((p) => (p.includes(d.id) ? p.filter((x) => x !== d.id) : [...p, d.id]))} />
                   ) : (
-                    <HStack gap={6}>
+                    <>
                       {locked ? <Pill label="Locked" icon="lock-closed-outline" /> : null}
                       <Button small variant={locked ? 'ghost' : 'secondary'} icon="create-outline" title="Edit in HaulBook PDF" onPress={() => edit(d)} />
                       <Button small variant="ghost" title={open === d.id ? 'Hide versions' : 'Versions'} onPress={() => { const next = open === d.id ? null : d.id; setOpen(next); if (next) loadVersions(d.id); }} />
-                    </HStack>
+                    </>
                   )}
                 />
                 {open === d.id ? (

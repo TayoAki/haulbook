@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { EditorModal, isExportOf, type EditorFrameProps } from '../../components/EditorFrame';
+import { ItemRow } from '../../components/editors';
 import { AdminPage, Banner, Body, Button, Card, Chips, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, useWide } from '../../components/ui';
 import { KIND_LABELS, canEditHere, download, editorsApi, pickFile, type CompanyDoc, type Starter } from '../../lib/editors';
 import { fmtDayTime } from '../../lib/format';
@@ -156,22 +157,19 @@ export default function Documents() {
         <Card style={{ paddingVertical: 0 }}>
           {list.map((d, i) => (
             <View key={d.id}>
-              <Row
+              <ItemRow
                 icon={d.format === 'pdf' ? 'document-attach-outline' : 'document-text-outline'}
                 label={d.name}
                 sub={`${KIND_LABELS[d.kind] ?? d.kind} · ${d.format === 'pdf' ? 'PDF' : 'Word'} · v${d.currentVersion} · ${d.updatedByName ?? ''} ${fmtDayTime(d.updatedAt)}${d.size ? ` · ${size(d.size)}` : ''}`}
                 last={i === list.length - 1 && open !== d.id}
-                right={wide ? (
-                  <HStack gap={6}>
-                    <Button small variant="secondary" icon="create-outline" title={d.format === 'pdf' ? 'Open in HaulBook PDF' : 'Open in HaulBook Docs'} onPress={() => openInEditor(d)} />
-                    <Button small variant="ghost" title={open === d.id ? 'Hide' : 'More'} onPress={() => showVersions(d.id)} />
-                  </HStack>
-                ) : <Button small variant="ghost" title={open === d.id ? 'Hide' : 'More'} onPress={() => showVersions(d.id)} />}
+                right={<>
+                  <Button small variant="secondary" icon="create-outline" title={d.format === 'pdf' ? 'Open in HaulBook PDF' : 'Open in HaulBook Docs'} onPress={() => openInEditor(d)} />
+                  <Button small variant="ghost" title={open === d.id ? 'Hide' : 'More'} onPress={() => showVersions(d.id)} />
+                </>}
               />
               {open === d.id ? (
                 <View style={{ paddingLeft: wide ? 28 : 0, paddingBottom: 12, gap: 8 }}>
                   <HStack style={{ flexWrap: 'wrap' }}>
-                    {!wide ? <Button small variant="secondary" icon="create-outline" title="Open" onPress={() => openInEditor(d)} /> : null}
                     {Platform.OS === 'web' ? <Button small variant="ghost" icon="download-outline" title="Download" loading={busy === `dl-${d.id}`} onPress={() => downloadDoc(d)} /> : null}
                     <Button small variant="ghost" icon="pencil-outline" title="Rename" onPress={() => setRenaming({ id: d.id, name: d.name, kind: d.kind as Kind })} />
                     <Button small variant="ghost" icon="trash-outline" title="Delete" onPress={() => {

@@ -76,7 +76,7 @@ with sync_playwright() as p:
     pg.get_by_text('Edit in HaulBook PDF').first.scroll_into_view_if_needed()
     pg.screenshot(path=f'{OUT}/load-documents.png', full_page=False)
     # The BOL row is the first document row (uploaded first).
-    pg.get_by_role('button', name='Edit in HaulBook PDF').first.click()
+    pg.get_by_text('Edit in HaulBook PDF', exact=True).first.click()
     t0 = time.time()
     while time.time() - t0 < 240:
         types = [m['type'] for m in pg.evaluate('window.__bridge')]
@@ -105,9 +105,9 @@ with sync_playwright() as p:
     result['versions'] = [(x['version'], x['source'], x['createdByName']) for x in v['versions']]
     log('versions:', result['versions'])
     # Close the editor, open Versions in the list.
-    pg.get_by_role('button', name='Close HaulBook PDF').click()
+    pg.get_by_text('Close', exact=True).click()
     time.sleep(1)
-    pg.get_by_role('button', name='Versions').first.click()
+    pg.get_by_text('Versions', exact=True).first.click()
     pg.get_by_text('Edited by Dana Ruiz').first.wait_for(timeout=20000)
     pg.get_by_text('Fix and combine PDFs').scroll_into_view_if_needed()
     pg.screenshot(path=f'{OUT}/load-documents-versions.png')
@@ -118,7 +118,7 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{OUT}/documents-desktop.png')
     pg.goto(f'{WEB}/templates')
     pg.get_by_text('Driver pay statement').wait_for(timeout=30000)
-    pg.get_by_role('button', name='Fields (').first.click()
+    pg.get_by_text('Fields (').first.click()
     time.sleep(0.5)
     pg.screenshot(path=f'{OUT}/templates-desktop.png', full_page=True)
     ctx.close()
@@ -127,13 +127,16 @@ with sync_playwright() as p:
     ph = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
     ph.add_init_script(f"localStorage.setItem('haulbook.session', {json.dumps(json.dumps(session))})")
     pp = ph.new_page()
-    pp.goto(f'{WEB}/documents')
-    pp.get_by_text('Detention letter to Bluewater').wait_for(timeout=30000)
+    # Phones reach Documents from Settings (it isn't a bottom tab).
+    pp.goto(f'{WEB}/settings')
+    pp.get_by_text('Company documents', exact=True).click()
+    try:
+        pp.get_by_text('Detention letter to Bluewater').wait_for(timeout=30000)
+    except Exception:
+        pp.screenshot(path=f'{OUT}/documents-phone-debug.png'); raise
     time.sleep(1)
     pp.screenshot(path=f'{OUT}/documents-phone.png')
-    pp.get_by_role('button', name='More').first.click()
-    time.sleep(0.5)
-    pp.get_by_role('button', name='Open').first.click()
+    pp.get_by_text('Open in HaulBook Docs', exact=True).first.click()
     pp.get_by_text('Open on a computer to edit').wait_for(timeout=10000)
     result['phoneEditorLoaded'] = pp.evaluate("!!document.querySelector('iframe')")
     pp.screenshot(path=f'{OUT}/documents-phone-open.png')
