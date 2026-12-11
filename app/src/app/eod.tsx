@@ -19,6 +19,17 @@ export default function EndOfDay() {
       <Muted>Sent to the office at 6:00 PM</Muted>
       <H2>{today.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</H2>
 
+      {data.brokerProblems?.length ? (
+        <>
+          <SectionTitle title={`Broker problems · ${data.brokerProblems.length}`} />
+          <Card style={{ paddingVertical: 0 }}>
+            {data.brokerProblems.map((p, i) => (
+              <Row key={p.brokerId} label={p.line} icon="shield-outline" onPress={() => router.push(`/broker/${p.brokerId}`)} last={i === data.brokerProblems!.length - 1} />
+            ))}
+          </Card>
+        </>
+      ) : null}
+
       <SectionTitle title={`Delivered today · ${delivered.length}`} />
       <Card style={{ paddingVertical: 0 }}>
         {delivered.length ? delivered.map((l, i) => (

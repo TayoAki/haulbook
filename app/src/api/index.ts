@@ -8,12 +8,16 @@ import { uid } from '../lib/format';
 import type {
   Accessorial,
   Broker,
+  BrokerEvent,
+  BrokerProblem,
+  CreditStatus,
   DocPage,
   DocType,
   Driver,
   Invoice,
   Load,
   LoadDocument,
+  FmcsaCheck,
   OfficeUser,
   PaperworkRequest,
   PlanInfo,
@@ -35,6 +39,14 @@ export interface Snapshot {
   paperworkRequests?: PaperworkRequest[];
   /** Office only. */
   plan?: PlanView;
+  /** Office only: brokers that lost FMCSA authority with loads still open. */
+  brokerProblems?: BrokerProblem[];
+}
+
+export interface BrokerDetail {
+  broker: Broker;
+  events: BrokerEvent[];
+  links: { factor?: string; factorName?: string; highway: string };
 }
 
 export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
@@ -54,6 +66,8 @@ export interface RateConExtraction {
   stops?: { city: string; type: 'pickup' | 'delivery' }[];
   /** "rules" = read from the PDF's own text (no AI), "sample" = demo, otherwise the AI model that read it. */
   source?: string;
+  /** FMCSA check of the MC on the rate con, and a hint when its email domain differs from the broker's saved one. */
+  brokerCheck?: { fmcsa?: FmcsaCheck; emailMismatch?: { rateCon: string; saved: string } };
 }
 
 export interface DocumentReview {
@@ -109,6 +123,12 @@ export interface HaulbookApi {
   planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
   addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
+  /** Broker with its FMCSA and credit history, and the credit-check links. */
+  brokerDetail(id: string): Promise<BrokerDetail>;
+  /** "Check now" with FMCSA (live server only). */
+  checkBrokerFmcsa(id: string): Promise<{ check: FmcsaCheck | null; broker: Broker }>;
+  /** Record the factor's credit answer. */
+  recordBrokerCredit(id: string, input: { status: CreditStatus; source?: string; note?: string }): Promise<Broker>;
   /** Older loads than the snapshot carries (it has the latest 500). */
   loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
   officeUsers(): Promise<OfficeUser[]>;
@@ -116,6 +136,9 @@ export interface HaulbookApi {
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
 }
+
+/** Offline demo: credit history kept in memory. */
+const offlineBrokerEvents: (BrokerEvent & { brokerId: string })[] = [];
 
 // ---------------------------------------------------------------------------
 // Offline mock
@@ -391,8 +414,28 @@ export const mockApi: HaulbookApi = {
 
   async addBroker(input) {
     await wait();
-    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '' };
+    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '', creditStatus: 'unknown', creditNudge: 'unknown' };
     db.brokers.push(b);
+    return clone(b);
+  },
+
+  async brokerDetail(id) {
+    await wait();
+    const b = must(db.brokers.find((x) => x.id === id), 'Broker');
+    return { broker: clone(b), events: clone(offlineBrokerEvents.filter((e) => e.brokerId === id)), links: { factorName: db.settings.factorName, highway: 'https://highway.com/highway-for-carriers' } };
+  },
+
+  async checkBrokerFmcsa() {
+    throw new Error('FMCSA checks need the live server. This is the offline demo.');
+  },
+
+  async recordBrokerCredit(id, input) {
+    await wait();
+    const b = must(db.brokers.find((x) => x.id === id), 'Broker');
+    const prev = b.creditStatus;
+    Object.assign(b, { creditStatus: input.status, creditSource: input.source || db.settings.factorName, creditNote: input.note || undefined, creditCheckedAt: new Date().toISOString(), creditBy: 'You' });
+    b.creditNudge = input.status === 'approved' ? undefined : input.status;
+    offlineBrokerEvents.unshift({ id: uid('be'), brokerId: id, kind: 'credit', status: input.status, prevStatus: prev, detail: { source: b.creditSource, note: b.creditNote }, by: 'You', at: b.creditCheckedAt! });
     return clone(b);
   },
 

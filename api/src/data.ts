@@ -4,6 +4,8 @@ import { planFor } from './plans';
 import { env, has } from './env';
 import { fileUrl, storageKind } from './storage';
 import { defaultSettings } from './billing';
+import { brokerChecks, brokerOut, brokerProblems, problemLine } from './brokers';
+import { fmcsaConfigured } from './fmcsa';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -32,6 +34,8 @@ export async function integrationsFor(companyId: string) {
     dat: { mode: 'link' as const, url: env.datUrl, api: false },
     quickbooksWebhooks: !!env.qbo.webhookVerifier,
     storage: storageKind(),
+    /** FMCSA broker checks (plan 15). Off: no FMCSA pill and no weekly recheck. */
+    fmcsa: fmcsaConfigured(),
   };
 }
 
@@ -46,6 +50,7 @@ export async function settingsOut(companyId: string) {
     ...c.settings,
     // Charge types added later (lumper, TONU) get their defaults on older companies.
     rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
+    brokerChecks: brokerChecks({ ...d, ...c.settings }),
     integrations: await integrationsFor(companyId),
   };
 }
@@ -60,18 +65,20 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       sql`select a.* from accessorials a join loads l on l.id = a."loadId" where a."companyId" = ${companyId} and l."pickupAt" > now() - interval '120 days'`,
       sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
       sql`select id, name, phone, truck, active from users where "companyId" = ${companyId} and role = 'driver' order by name`,
-      sql`select id, name, email, mc from brokers where "companyId" = ${companyId} order by name`,
+      sql`select * from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),
     ]);
     const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
     const plan = await planFor(companyId);
+    const problems = await brokerProblems(companyId);
     return {
       loads: rows(loads),
       documents: rows(documents).map(docOut),
       accessorials: rows(accessorials).map(accOut),
       invoices: rows(invoices),
       drivers: rows(drivers),
-      brokers: rows(brokers),
+      brokers: brokers.map((b: any) => brokerOut(b, settings)),
+      brokerProblems: problems.map((p) => ({ ...p, line: problemLine(p, settings?.timeZone) })),
       settings,
       paperworkRequests: rows(requests),
       plan,

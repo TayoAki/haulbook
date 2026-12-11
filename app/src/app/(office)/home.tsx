@@ -30,6 +30,16 @@ export default function Today() {
   const wide = useWide();
   const scans = data.documents.filter((d) => d.uploadedBy === 'driver' && (d.reviewStatus ?? 'new') === 'new').sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
 
+  const brokerProblems = (data.brokerProblems ?? []).map((p) => (
+    <Card key={p.brokerId} onPress={() => router.push(`/broker/${p.brokerId}`)} style={{ backgroundColor: colors.redSoft, borderColor: colors.redSoft }}>
+      <HStack>
+        <Icon name="shield-outline" size={18} color={colors.red} />
+        <Body style={{ flex: 1, color: colors.red, fontWeight: '700' }}>{p.line}</Body>
+        <Icon name="chevron-forward" size={16} color={colors.red} />
+      </HStack>
+    </Card>
+  ));
+
   const extrasList = pending.length ? (
     pending.map((a) => {
       const load = data.loads.find((l) => l.id === a.loadId);
@@ -82,6 +92,8 @@ export default function Today() {
           <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} style={{ minWidth: 0 }} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
           <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} style={{ minWidth: 0 }} label="On the road" onPress={() => router.push('/schedule')} />
         </View>
+        {brokerProblems.length ? <SectionTitle title="Broker problems" /> : null}
+        {brokerProblems}
         {unassigned.length ? (
           <Card onPress={() => router.push(`/load/${unassigned[0].id}`)} style={{ backgroundColor: colors.redSoft, borderColor: colors.redSoft }}>
             <HStack>
@@ -145,6 +157,9 @@ export default function Today() {
         <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
         <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} label="On the road" onPress={() => router.push('/schedule')} />
       </View>
+
+      {brokerProblems.length ? <SectionTitle title="Broker problems" /> : null}
+      {brokerProblems}
 
       {unassigned.length ? (
         <Card onPress={() => router.push(`/load/${unassigned[0].id}`)} style={{ backgroundColor: colors.redSoft, borderColor: colors.redSoft }}>

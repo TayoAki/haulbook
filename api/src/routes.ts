@@ -16,6 +16,8 @@ import * as plans from './plans';
 import * as stripe from './stripe';
 import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
+import { brokerOut, brokerProblems, brokerRoutes, brokersJob, checkCompanyBroker, cleanBrokerChecks, problemLine, rateConBrokerCheck } from './brokers';
+import { fmcsaConfigured } from './fmcsa';
 
 export const api = new Hono<Env>();
 
@@ -131,7 +133,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, fmcsa: fmcsaConfigured() }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -266,6 +268,7 @@ api.post('/cron/:job', async (c) => {
       if (c.req.param('job') === 'eod') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eod_reports')) ? 'not on plan' : await sendEod(cid);
       else if (c.req.param('job') === 'plans') out[cid] = await plansJob(cid);
       else if (c.req.param('job') === 'quickbooks-payments') out[cid] = await syncPayments(cid);
+      else if (c.req.param('job') === 'brokers') out[cid] = await brokersJob(cid);
     } catch (e) {
       out[cid] = String(e);
     }
@@ -689,7 +692,10 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
   const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
   const mc = norm(r.brokerMc);
   const broker = brokers.find((b) => (mc && norm(b.mc) === mc) || (r.brokerName && norm(b.name) === norm(r.brokerName)));
+  // FMCSA status for the MC on the rate con, and an email-domain hint (plan 15). Warnings only, never a block.
+  const brokerCheck = await rateConBrokerCheck(s.companyId, r, broker?.id);
   return c.json({
+    brokerCheck,
     fields: {
       loadNumber: r.loadNumber, pickupNumber: r.pickupNumber, brokerId: broker?.id, brokerName: r.brokerName, brokerEmail: r.brokerEmail, brokerMc: r.brokerMc,
       pickupCity: r.pickupCity, pickupAt: localToIso(r.pickupAt) || undefined, deliveryCity: r.deliveryCity, deliveryAt: localToIso(r.deliveryAt) || undefined,
@@ -1097,6 +1103,11 @@ app.patch('/settings', officeOnly, async (c) => {
   const co = await company(s.companyId);
   const next = { ...co.settings };
   for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket']) if (k in b) next[k] = b[k];
+  if ('brokerChecks' in b) {
+    const bc = cleanBrokerChecks(b.brokerChecks);
+    if (typeof bc === 'string') return c.json(bad(bc), 422);
+    next.brokerChecks = { ...(co.settings.brokerChecks ?? {}), ...bc };
+  }
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
@@ -1153,10 +1164,13 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
 app.post('/brokers', officeOnly, async (c) => {
   const s = c.get('session');
   const b = await c.req.json<{ name: string; email?: string; mc?: string }>();
-  if (!b.name?.trim()) return c.json(bad('Broker name is required.'), 422);
+  // With FMCSA on, an MC alone is enough: the legal name comes from FMCSA.
+  if (!b.name?.trim() && !(b.mc?.trim() && fmcsaConfigured())) return c.json(bad('Broker name is required.'), 422);
   const bid = id('b');
-  await sql`insert into brokers (id, "companyId", name, email, mc) values (${bid}, ${s.companyId}, ${b.name.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''})`;
-  return c.json({ id: bid, name: b.name.trim(), email: b.email ?? '', mc: b.mc ?? '' }, 201);
+  await sql`insert into brokers (id, "companyId", name, email, mc) values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''})`;
+  const check = b.mc?.trim() ? await checkCompanyBroker(s.companyId, bid, { fillName: !b.name?.trim() }) : null;
+  const [saved] = await sql`select * from brokers where id = ${bid}`;
+  return c.json({ ...brokerOut(saved, (await company(s.companyId)).settings), fmcsa: check ?? undefined }, 201);
 });
 
 app.patch('/brokers/:id', officeOnly, async (c) => {
@@ -1164,11 +1178,18 @@ app.patch('/brokers/:id', officeOnly, async (c) => {
   const b = await c.req.json<{ name?: string; email?: string; mc?: string }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
-  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc`;
+  if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
+  const [before] = await sql`select mc from brokers where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!r) return c.json(bad('Not found'), 404);
-  return c.json(row(r));
+  // A new MC: check it with FMCSA and fill the legal name and DOT number.
+  const check = b.mc !== undefined && b.mc.trim() && b.mc !== before?.mc ? await checkCompanyBroker(s.companyId, r.id) : null;
+  const [saved] = await sql`select * from brokers where id = ${r.id}`;
+  return c.json({ ...brokerOut(saved, (await company(s.companyId)).settings), fmcsa: check ?? undefined });
 });
 
+
+brokerRoutes(app);
 
 // ---- load history (the snapshot only carries the latest 500)
 
@@ -1312,6 +1333,7 @@ async function eodData(companyId: string) {
     missingPaperwork: rows<any>(missing).filter((m) => !m.types?.includes('pod') || !m.types?.includes('rate_con')).map((m) => ({ id: m.id, loadNumber: m.loadNumber, missing: ['rate_con', 'pod'].filter((t) => !m.types?.includes(t)) })),
     invoicesSent: rows<any>(sentToday),
     tomorrowPickups: rows<any>(tomorrow),
+    brokerProblems: (await brokerProblems(companyId)).map((p) => ({ ...p, line: problemLine(p, tz) })),
   };
 }
 
@@ -1330,7 +1352,8 @@ async function sendEod(companyId: string) {
   <h3>Delivered today (${d.delivered.length})</h3>${li(d.delivered.map((l) => `#${l.loadNumber} ${l.deliveryCity} · ${l.driverName ?? ''}`), 'None')}
   <h3>Missing paperwork (${d.missingPaperwork.length})</h3>${li(d.missingPaperwork.map((m) => `#${m.loadNumber}: missing ${m.missing.join(', ').replace('rate_con', 'rate confirmation').replace('pod', 'POD')}`), 'All paperwork in')}
   <h3>Invoices sent today (${d.invoicesSent.length})</h3>${li(d.invoicesSent.map((i) => `${i.number} $${Number(i.total).toFixed(2)}`), 'None')}
-  <h3>Tomorrow's pickups (${d.tomorrowPickups.length})</h3>${li(d.tomorrowPickups.map((l) => `#${l.loadNumber} ${l.pickupCity} · ${l.driverName ?? 'No driver'}`), 'None')}`;
+  <h3>Tomorrow's pickups (${d.tomorrowPickups.length})</h3>${li(d.tomorrowPickups.map((l) => `#${l.loadNumber} ${l.pickupCity} · ${l.driverName ?? 'No driver'}`), 'None')}${
+    d.brokerProblems.length ? `\n  <h3 style="color:#b42318">Broker problems (${d.brokerProblems.length})</h3>${li(d.brokerProblems.map((p) => p.line), '')}` : ''}`;
   await sendEmail(to, `End of day: ${d.delivered.length} delivered, ${d.missingPaperwork.length} missing paperwork`, html);
   return { sent: to.length };
 }
