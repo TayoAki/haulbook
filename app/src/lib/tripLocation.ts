@@ -11,6 +11,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Linking, Platform } from 'react-native';
 import { tripLocationApi } from '../api/http';
+import { trackApi } from '../api/track';
 import { loadSession } from '../api/session';
 import { t } from './i18n';
 import { newKey } from './outbox';
@@ -77,7 +78,16 @@ const deps: core.TripDeps = {
     async active() {
       const tk = await token();
       if (!tk) return { on: false, reason: null, loads: [] };
-      return tripLocationApi.active(tk);
+      // Track plan: the on-duty switch rides along (an older server without it just means no on-duty sharing).
+      const [trip, duty] = await Promise.all([
+        tripLocationApi.active(tk),
+        trackApi.duty(tk).catch((e) => { if (e?.status === 404) return null; throw e; }),
+      ]);
+      return { ...trip, duty: duty?.available ? { on: duty.onDuty, company: duty.company } : null };
+    },
+    async dutyUpload(body, batchId) {
+      const tk = await token();
+      return tk ? trackApi.dutyUpload(tk, body, batchId) : 'retry';
     },
     async upload(loadId, body, batchId) {
       const tk = await token();
@@ -90,7 +100,9 @@ const deps: core.TripDeps = {
   },
   now: () => new Date(),
   newKey,
-  notice: (n, mode) => ({ title: `HaulBook · #${n}`, body: mode === 'share' ? `${t('Sharing location with the broker for')} #${n}` : t('Recording arrival and departure times at your stops.') }),
+  notice: (n, mode) => mode === 'duty'
+    ? { title: `HaulBook · ${t('On duty')}`, body: `${t('Sharing location with')} ${n}` }
+    : { title: `HaulBook · #${n}`, body: mode === 'share' ? `${t('Sharing location with the broker for')} #${n}` : t('Recording arrival and departure times at your stops.') },
 };
 
 // ---- the background task (top level)

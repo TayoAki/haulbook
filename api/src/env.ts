@@ -102,6 +102,8 @@ export const env = {
     hereKey: e('HERE_API_KEY'),
     /** Tests point these at a fake HERE. */
     hereGeocodeUrl: e('HERE_GEOCODE_URL', 'https://geocode.search.hereapi.com/v1').replace(/\/$/, ''),
+    /** Track plan: nearest city on the truck card. Defaults to HERE_GEOCODE_URL when that is a local fake, else HERE's host. */
+    hereRevgeocodeUrl: e('HERE_REVGEOCODE_URL', /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(e('HERE_GEOCODE_URL')) ? e('HERE_GEOCODE_URL') : 'https://revgeocode.search.hereapi.com/v1').replace(/\/$/, ''),
     hereRouterUrl: e('HERE_ROUTER_URL', 'https://router.hereapi.com/v8').replace(/\/$/, ''),
     /** Saving a load waits this long for miles, then saves without them. */
     timeoutMs: Number(e('MILEAGE_TIMEOUT_MS', '4000')),
@@ -127,6 +129,9 @@ export const env = {
     /** Tests point this at a fake Mapbox. */
     apiBase: e('MAPBOX_API_BASE', 'https://api.mapbox.com').replace(/\/$/, ''),
     style: e('MAPBOX_STYLE', 'mapbox/streets-v12'),
+    /** Track plan: public (pk.) token for Mapbox GL JS on the web map. URL-restricted to the app's domains in production.
+     *  Unset = the map screen shows the static map picture and the list. */
+    publicToken: e('MAPBOX_PUBLIC_TOKEN'),
   },
   /** Public tracking page: most requests an hour per link and per IP (page and map picture both count). */
   trackingRatePerHour: Number(e('TRACKING_RATE_PER_HOUR', '60')),

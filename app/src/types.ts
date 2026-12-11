@@ -536,8 +536,10 @@ export interface PlanView {
   currentPeriodEnd?: string | null;
   cancelAtPeriodEnd?: boolean;
   subscribed: boolean;
-  limits: { officeSeats: PlanAllowance; drivers: PlanAllowance; loadsPerMonth: PlanAllowance };
-  usage: { officeSeats: number; drivers: number; loadsPerMonth: number };
+  limits: { officeSeats: PlanAllowance; drivers: PlanAllowance; loadsPerMonth: PlanAllowance; /** Track: billed per truck. */ trucks?: PlanAllowance };
+  usage: { officeSeats: number; drivers: number; loadsPerMonth: number; trucks?: number };
+  /** "tracking" = Track plan: the office is Map, Trucks, Drivers and Settings. */
+  officeScope?: 'full' | 'tracking';
   features: string[];
   price: { perMonthCents: number; perIntervalCents: number };
   enforce: boolean;
@@ -553,6 +555,10 @@ export interface PlanChoice {
   officeSeats: PlanAllowance;
   drivers: PlanAllowance;
   loadsPerMonth: PlanAllowance;
+  /** Track: price per truck (included 0). */
+  trucks?: PlanAllowance;
+  annualTruckCents?: number;
+  officeScope?: 'full' | 'tracking';
   features: string[];
 }
 export interface PlanInfo {
@@ -720,6 +726,8 @@ export interface Settings {
   deadheadHours?: number;
   /** Plan 07: "GPS arrival times" for the company (off by default), and the visit rules. */
   gpsArrival?: boolean;
+  /** Track plan: drivers' phones share location while on duty, no load needed. */
+  shareOnDuty?: boolean;
   gps?: GpsSettings;
   /** Plan 08: "Broker tracking links" (off by default). map / email: set up on the server. */
   trackingLinks?: boolean;

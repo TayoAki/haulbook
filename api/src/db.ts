@@ -537,6 +537,7 @@ export async function migrate() {
   await migrateTracking();
   await migrateIfta();
   await migrateFuelCards();
+  await migrateTrackPlan();
 }
 
 /**
@@ -1265,6 +1266,66 @@ async function migrateFuelCards() {
       and not exists (select 1 from doc_events e where e."documentId" = d.id and e.kind = d."reviewStatus");
   update accessorials a set "decidedAt" = greatest(a."reportedAt", (select min(i."createdAt") from invoices i where i."loadId" = a."loadId"))
     where a.status <> 'pending' and a."decidedAt" is null and exists (select 1 from invoices i where i."loadId" = a."loadId");
+  `);
+}
+
+/**
+ * Track plan: drivers' on-duty switch and the phone points sent while on duty (no load needed), thinned to one per
+ * driver per minute and purged after the company's GPS retention days; per-truck tracking links (like plan 08's, with
+ * an expiry the office picks).
+ */
+async function migrateTrackPlan() {
+  await sql.unsafe(`
+  alter table users add column if not exists "onDutyAt" timestamptz;
+  create table if not exists duty_events (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "userId" text not null references users(id) on delete cascade,
+    kind text not null check (kind in ('on', 'off')),
+    reason text,
+    at timestamptz not null default now()
+  );
+  create index if not exists duty_events_user on duty_events ("userId", at);
+  create table if not exists duty_locations (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "userId" text not null references users(id) on delete cascade,
+    "truckId" text references trucks(id) on delete set null,
+    at timestamptz not null,
+    slot bigint not null,
+    lat double precision not null,
+    lng double precision not null,
+    "accuracyM" double precision,
+    "speedMps" double precision,
+    heading double precision,
+    "receivedAt" timestamptz not null default now()
+  );
+  create unique index if not exists duty_locations_slot on duty_locations ("userId", slot);
+  create index if not exists duty_locations_truck on duty_locations ("truckId", at);
+  create index if not exists duty_locations_purge on duty_locations (at);
+  create table if not exists truck_links (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "truckId" text not null references trucks(id) on delete cascade,
+    "tokenHash" text not null unique,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    "expiresAt" timestamptz not null,
+    "revokedAt" timestamptz,
+    "revokedBy" text,
+    note text not null default '',
+    views integer not null default 0,
+    "lastViewedAt" timestamptz
+  );
+  create index if not exists truck_links_truck on truck_links ("truckId", "createdAt");
+  -- Nearest city for a ~10 km square (HERE reverse geocode), kept 30 days so a truck card costs a lookup at most once per square.
+  create table if not exists near_cities (
+    grid text primary key,
+    name text,
+    lat double precision,
+    lng double precision,
+    "fetchedAt" timestamptz not null default now()
+  );
   `);
 }
 

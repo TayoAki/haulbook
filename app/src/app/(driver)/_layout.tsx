@@ -1,5 +1,7 @@
 import { Redirect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
+import { View } from 'react-native';
+import { DutyNotice } from '../../components/duty';
 import { Icon, type IconName } from '../../components/ui';
 import { useLang } from '../../lib/i18n';
 import { useStore } from '../../store/AppStore';
@@ -17,6 +19,9 @@ export default function DriverTabs() {
     (l) => (l.driverId === session.driverId || l.coDriverId === session.driverId) && l.status === 'delivered' && readinessOf(l).missingDocs.includes('pod'),
   ).length;
   return (
+    <View style={{ flex: 1 }}>
+    {/* Track plan: "Sharing location with <company>" on every screen while on duty. */}
+    <DutyNotice />
     <Tabs
       screenOptions={{
         headerShown: false,
@@ -29,5 +34,6 @@ export default function DriverTabs() {
       <Tabs.Screen name="trips" options={{ title: t('My loads'), tabBarIcon: tab('bus-outline'), tabBarBadge: needsPaper || undefined }} />
       <Tabs.Screen name="pay" options={{ title: t('Pay'), tabBarIcon: tab('wallet-outline') }} />
     </Tabs>
+    </View>
   );
 }

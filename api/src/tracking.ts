@@ -312,7 +312,7 @@ main{max-width:640px;margin:0 auto;padding:20px 16px 40px}h1{font-size:22px;marg
 .tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:#FEF3C7;color:#92400E;margin-left:6px}</style></head>
 <body><main>${body}<p class=muted style="margin-top:28px">Shared by the carrier through HaulBook. The link stops working after delivery.</p></main></body></html>`;
 
-const HEADERS = {
+export const HEADERS = {
   'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY',
   'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
 };
@@ -357,7 +357,7 @@ export function overLimit(keys: string[], now = Date.now()) {
   return over;
 }
 /** The client address the proxy saw (the last X-Forwarded-For entry is the one Railway's edge added). */
-const clientIp = (c: any) => String(c.req.header('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean).pop() || 'direct';
+export const clientIp = (c: any) => String(c.req.header('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean).pop() || 'direct';
 
 async function byToken(token: string) {
   if (!/^[A-Za-z0-9_-]{30,60}$/.test(token)) return null;

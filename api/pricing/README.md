@@ -2,7 +2,7 @@
 
 *December 11, 2026 · built into the app as an editable pricing catalog*
 
-**Decision:** four plans: **Solo $39**, **Fleet $99**, **Pro $299**, **Enterprise from $799**. Pay yearly and get two months free. Every plan clears the **90% gross margin** target even at its full load allowance, with card payments.
+**Decision:** four plans: **Solo $39**, **Fleet $99**, **Pro $299**, **Enterprise from $799**, plus **Track at $9 per truck** for tracking only (below). Pay yearly and get two months free. Every plan clears the **90% gross margin** target even at its full load allowance, with card payments.
 
 What decides HaulBook's margin is Stripe's fees and support time, not servers. Serving one load (AI reading, mileage, email, storage, downloads) costs about **2 cents**. So the rules that protect margin are:
 1. Encourage bank (ACH) payments and yearly billing.
@@ -37,6 +37,38 @@ What decides HaulBook's margin is Stripe's fees and support time, not servers. S
 | "Factoring submission" | **"Factor-ready packets (export, email or FTP)"** | No factor offers an automatic submission API. |
 | Unlimited loads | **$0.40 per extra load, billed on the next invoice; booking never stops** | Protects margin without stopping a fleet mid-week. |
 | No trial set | **14-day trial on Fleet, no card** | Shows the factoring workflow, the main reason to pay. |
+
+## Track plan: $9 per truck (catalog 2026-12-11.8)
+
+**For fleets that only want to see their trucks.** $9 per active truck a month, or $90 a year (the same two-months-free rule). Billed per truck in service (Stripe quantity = active trucks, synced like extra drivers; a paying company confirms each added truck). 2 office seats, unlimited drivers, the live truck map (`truck_tracking`) and DAT/Truckstop links. No loads, billing or settlements: those screens are hidden and their API answers 402 "upgrade". 14-day trial, picked at sign-up ("Track my trucks"). Upgrading to Fleet keeps every truck, driver, position and link. Fleet, Pro and Enterprise get the truck map too.
+
+Positions come from the ELD when it's connected and the truck is matched (Track can connect an ELD for positions only; detention drafts and IFTA from the ELD stay on Pro), otherwise from the driver's phone while on duty.
+
+### Cost to serve a tracked truck (per month, list prices after free tiers)
+
+| Item | Cost | Assumption |
+|---|---|---|
+| Phone points | $0.0004 | At most 1 a minute while on duty (11 h × 22 days ≈ 14,500 rows, ~200 bytes each), kept 30 days, Postgres volume $0.15/GB-month |
+| ELD positions | $0.0008 | 1 per 5 minutes, kept 90 days (plan 13) |
+| Uploads and map requests | ~$0.009 | Batches every 3 minutes on duty; inside the hosting share |
+| Nearest city (HERE reverse geocode) | $0.025 | $0.83 per 1,000, only when a truck card or tracking page opens, one lookup per ~10 km square, cached 30 days; budget 30 a truck. Recorded per call (`here_revgeocode`) |
+| Stripe (card) | $0.37 | 4.1% of $9 (Billing 0.7% + Tax 0.5% + card 2.9%) |
+| **Per truck** | **≈ $0.40 → 95.5% margin** | |
+
+Per fleet, whatever its size: hosting $0.75 (as above), map $0.40 (Mapbox GL web map loads at $5 per 1,000 after 50,000 free a month, budget 60 a fleet; Static Images at $1 per 1,000 for native and the fallback, cached 2 minutes, budget 100; recorded per picture as `mapbox_image`), and Stripe's $0.30 per invoice. In the catalog's cost model: `perTrackedTruckCents: 1`, `mapPerFleetCents: 40`.
+
+| Fleet | Revenue | Cost, card monthly | Margin, card | Margin, ACH monthly |
+|---|---|---|---|---|
+| 1 truck | $9 | $1.85 | 79.4% | 84.8% |
+| 2 trucks | $18 | $2.26 | 87.5% | 91.2% |
+| 3 trucks | $27 | $2.66 | **90.1%** | 92.8% |
+| 5 trucks | $45 | $3.47 | **92.3%** | 94.0% |
+| 10 trucks | $90 | $5.49 | **93.9%** | 95.0% |
+| 25 trucks | $225 | $11.55 | **94.9%** | 95.5% |
+
+**Each truck clears 90% on its own (95.5%).** The fixed per-fleet costs mean a 1–2 truck fleet paying by card monthly lands under 90%; they show in the margin report. If that matters, the fix is a minimum (for example "from $18 a month") in the catalog, not a higher truck price; owner-operators also have Solo at $39. Watch the map loads: the office leaving the map open all day is one GL load per page visit, not per refresh (the screen refreshes data every 60 seconds, the picture every 10 minutes).
+
+**Mapbox public token:** `MAPBOX_PUBLIC_TOKEN` (pk.…) is sent to the browser for the live web map. In production restrict it in the Mapbox account to the app's URLs (the web app's domain, and nothing else) and to the styles scope. Without it the map screen shows the static map picture (server token, `MAPBOX_SERVER_TOKEN`) and the list; without either, a plain drawn map with the trucks to scale.
 
 ## The market (December 2026)
 

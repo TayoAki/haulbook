@@ -51,6 +51,7 @@ import * as driverEmail from './driver-email';
 import * as detentionNotices from './detention-notices';
 import { priceDetention, ruleForLoad } from './detention-terms';
 import * as pagecheck from './pagecheck';
+import * as truckMap from './truck-map';
 
 export const api = new Hono<Env>();
 
@@ -85,6 +86,8 @@ api.onError((err, c) => {
   if (ie) return c.json(ie.body, ie.status);
   const fe = factorErrorOf(err);
   if (fe) return c.json(fe.body, fe.status);
+  const tm = truckMap.trackErrorOf(err);
+  if (tm) return c.json(tm.body, tm.status);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -185,13 +188,14 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...driverEmail.status(), ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, truckMap: { webMap: !!env.mapbox.publicToken, picture: has.mapbox() }, ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...driverEmail.status(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
 api.post('/auth/setup', async (c) => {
-  const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean }>();
+  // use: "track" = Track plan trial (tracking only), anything else = the full office on the catalog's trial plan.
+  const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full' }>();
   if (!env.openSignup && (!env.setupKey || b.setupKey !== env.setupKey)) return c.json(bad('Setup key is wrong.'), 403);
   if (!b.companyName?.trim() || !b.email?.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
   const email = b.email.trim().toLowerCase();
@@ -201,7 +205,8 @@ api.post('/auth/setup', async (c) => {
   const userId = id('u');
   await sql`insert into companies (id, name, "mcNumber", settings) values (${companyId}, ${b.companyName.trim()}, ${b.mcNumber ?? ''}, ${json(defaultSettings())}::jsonb)`;
   await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${userId}, ${companyId}, 'office', ${b.name?.trim() || 'Office'}, ${email}, ${await hashSecret(b.password)})`;
-  await plans.startTrial(companyId);
+  await plans.startTrial(companyId, b.use === 'track' ? 'track' : undefined);
+  await truckMap.afterSignup(companyId, b.use);
   const sample = b.sampleData ? await seedSample(companyId) : undefined;
   return c.json({ token: await issueToken({ userId, companyId, role: 'office' }), user: { id: userId, name: b.name, role: 'office' }, sample });
 });
@@ -299,6 +304,8 @@ qboSync.registerPublic(api);
 registerTelematicsPublic(api);
 // Plan 08: the office's signed map picture URL.
 tracking.registerTrackingPublic(api);
+// Track plan: the office truck map picture (signed URL).
+truckMap.registerTruckMapPublic(api);
 // Plan 16: live fuel card feed webhooks (AtoB, Standard Webhooks signature).
 registerFuelCardsPublic(api);
 
@@ -312,7 +319,8 @@ api.post('/cron/:job', async (c) => {
   // Plan 07: "free time ends in 30 minutes" (every 5 minutes) and deleting old raw GPS points (daily).
   // Per-broker detention terms: the same run raises the "Notify broker" office alert (GPS and ELD arrivals).
   if (c.req.param('job') === 'free-time-alerts') return c.json({ ...(await gps.freeTimeAlerts()), notices: await detentionNotices.job() });
-  if (c.req.param('job') === 'location-purge') return c.json(await gps.purgeLocation());
+  // Track plan: on-duty phone points follow the same retention days.
+  if (c.req.param('job') === 'location-purge') return c.json({ ...(await gps.purgeLocation()), duty: await truckMap.purgeDuty() });
   const companies = await sql`select id from companies`;
   const out: Record<string, unknown> = {};
   for (const { id: cid } of companies) {
@@ -326,7 +334,7 @@ api.post('/cron/:job', async (c) => {
       // One FMCSA job: with plan 15's FMCSA set up, "fmcsa" runs the same recheck as "brokers" (shared cache, both views updated).
       else if (c.req.param('job') === 'fmcsa') out[cid] = fmcsaConfigured() ? await brokersJob(cid) : await collections.authorityJob(cid);
       else if (c.req.param('job') === 'fuel-cards') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'fuel_cards')) ? 'not on plan' : await feedsJob(cid);
-      else if (c.req.param('job') === 'telematics') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eld')) ? 'not on plan' : await telematicsSync(cid);
+      else if (c.req.param('job') === 'telematics') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eld')) && !(await plans.allows(cid, 'truck_tracking')) ? 'not on plan' : await telematicsSync(cid);
     } catch (e) {
       out[cid] = String(e);
     }
@@ -430,6 +438,8 @@ app.use('*', async (c, next) => {
     return c.json({ error: 'Your HaulBook trial or plan has ended. Choose a plan in Settings → Plan to keep working. Your data is safe.', upgrade: true }, 402);
   await next();
 });
+// Track plan: tracking-only office (402 upgrade elsewhere) and trucks as billed quantity.
+truckMap.registerTrackGuards(app);
 
 // ---- your HaulBook plan
 app.get('/plan', officeOnly, async (c) => {
@@ -439,7 +449,7 @@ app.get('/plan', officeOnly, async (c) => {
   return c.json({
     plan: view,
     billing: { enabled: has.stripe(), enforce: env.billingEnforce },
-    choices: catalog.plans.filter((p) => p.public).map((p) => ({ ...p, annualCents: p.annualCents ?? p.monthlyCents * catalog.annualMonthsCharged })),
+    choices: catalog.plans.filter((p) => p.public).map((p) => ({ ...p, annualCents: p.annualCents ?? p.monthlyCents * catalog.annualMonthsCharged, ...(p.trucks?.extraCents ? { annualTruckCents: p.trucks.extraCents * catalog.annualMonthsCharged } : {}) })),
     features: catalog.features,
     trialDays: catalog.trial.days,
   });
@@ -1342,6 +1352,7 @@ app.patch('/settings', officeOnly, async (c) => {
     try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
   }
   Object.assign(next, await tracking.trackingSettings(s.companyId, b));
+  Object.assign(next, await truckMap.trackSettings(s.companyId, b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1590,5 +1601,6 @@ registerEditors(app, { loadFor });
 registerDispatch(app);
 registerFactorImport(app);
 registerBillingLag(app);
+truckMap.registerTruckMap(app);
 
 api.route('/', app);

@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.7",
+  "version": "2026-12-11.8",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },
@@ -9,7 +9,9 @@
     "hostingPerFleetCents": 75,
     "stripePercent": 4.1,
     "stripeFixedCents": 30,
-    "targetMarginPercent": 90
+    "targetMarginPercent": 90,
+    "perTrackedTruckCents": 1,
+    "mapPerFleetCents": 40
   },
   "features": {
     "scan_packets": { "label": "Driver scanning and invoice packets", "status": "live" },
@@ -20,6 +22,7 @@
     "paperwork_requests": { "label": "Ask drivers for missing paperwork", "status": "live" },
     "eod_reports": { "label": "End-of-day reports", "status": "live" },
     "load_board_links": { "label": "DAT and Truckstop links, save a posting", "status": "live" },
+    "truck_tracking": { "label": "Live truck map (ELD or driver phone)", "status": "live" },
     "settlements": { "label": "Driver settlements", "status": "live" },
     "mileage": { "label": "Truck miles and rate per mile", "status": "live" },
     "gps_detention": { "label": "Automatic detention capture", "status": "live" },
@@ -30,6 +33,19 @@
     "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" }
   },
   "plans": [
+    {
+      "key": "track",
+      "name": "Track",
+      "tagline": "Just track your trucks",
+      "public": true,
+      "officeScope": "tracking",
+      "monthlyCents": 0,
+      "officeSeats": { "included": 2, "extraCents": null },
+      "drivers": { "included": null, "extraCents": null },
+      "loadsPerMonth": { "included": 0, "overageCents": null },
+      "trucks": { "included": 0, "extraCents": 900 },
+      "features": ["truck_tracking", "load_board_links"]
+    },
     {
       "key": "solo",
       "name": "Solo",
@@ -50,7 +66,7 @@
       "officeSeats": { "included": 2, "extraCents": 1500 },
       "drivers": { "included": 3, "extraCents": 1200 },
       "loadsPerMonth": { "included": 200, "overageCents": 40 },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "truck_tracking", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage"]
     },
     {
       "key": "pro",
@@ -61,7 +77,7 @@
       "officeSeats": { "included": 5, "extraCents": 1500 },
       "drivers": { "included": 10, "extraCents": 1000 },
       "loadsPerMonth": { "included": 600, "overageCents": 40 },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "truck_tracking", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support"]
     },
     {
       "key": "enterprise",
@@ -73,7 +89,7 @@
       "officeSeats": { "included": null, "extraCents": null },
       "drivers": { "included": null, "extraCents": null },
       "loadsPerMonth": { "included": null, "overageCents": null },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support", "custom_integrations"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "truck_tracking", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support", "custom_integrations"]
     }
   ]
 }

@@ -16,6 +16,8 @@ const BOARDS: LoadBoard[] = ['dat', 'truckstop', '123loadboard'];
 import { GpsSettingsCard } from '../../components/gps';
 import { TrackingSettingsCard } from '../../components/tracking';
 import { esignBolOn } from '../../lib/esignCore';
+import { isTrackOffice } from '../../api/track';
+import { TrackOfficeSettings } from '../../components/trackSettings';
 
 const ZONES = [
   { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
@@ -64,6 +66,8 @@ export default function Settings() {
     }
   }, [s?.companyName, s?.mcNumber, s?.factorEmail, s?.brokerChecks?.recheckDays, s?.brokerChecks?.factorCreditUrl]);
   if (!s) return null;
+  // Track plan: tracking-only settings.
+  if (isTrackOffice(data.plan)) return <TrackOfficeSettings />;
   const live = session?.mode === 'live';
 
   async function run(key: string, fn: () => Promise<unknown>, ok: string) {

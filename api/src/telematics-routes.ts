@@ -5,7 +5,7 @@ import type { Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
 import { sql } from './db';
 import { escapeHtml } from './outbound';
-import { requireFeature } from './plans';
+import { requireAnyFeature, requireFeature } from './plans';
 import { OAuthError } from './oauth';
 import {
   EldError, LABEL, activePositions, applyMatches, connectGeotab, connectUrl, disconnect, finishConnect, hoursLeft,
@@ -40,9 +40,11 @@ export function registerTelematicsPublic(api: Hono<Env>) {
 }
 
 export function registerTelematics(app: Hono<Env>) {
-  const office = async (c: any) => {
+  // tracking = true: connecting and matching (positions for the Track plan's truck map), allowed with truck_tracking too.
+  const office = async (c: any, tracking = false) => {
     const cid = c.get('session').companyId as string;
-    await requireFeature(cid, 'eld');
+    if (tracking) await requireAnyFeature(cid, ['eld', 'truck_tracking']);
+    else await requireFeature(cid, 'eld');
     return cid;
   };
   const settingsOf = async (cid: string) => {
@@ -52,42 +54,42 @@ export function registerTelematics(app: Hono<Env>) {
 
   /** Settings → Integrations → ELD: providers, connection state, vendor vehicles and drivers with suggested matches. */
   app.get('/eld', officeOnly, async (c) => {
-    const cid = await office(c);
+    const cid = await office(c, true);
     return c.json(await overview(cid, await settingsOf(cid)));
   });
 
   app.get('/eld/connect/:provider', officeOnly, async (c) => {
-    const cid = await office(c);
+    const cid = await office(c, true);
     return c.json({ url: connectUrl(cid, provider(c.req.param('provider'))) });
   });
 
   app.post('/eld/geotab', officeOnly, async (c) => {
-    const cid = await office(c);
+    const cid = await office(c, true);
     await connectGeotab(cid, await c.req.json<any>());
     return c.json(await overview(cid, await settingsOf(cid)));
   });
 
   app.post('/eld/disconnect/:provider', officeOnly, async (c) => {
-    const cid = await office(c);
+    const cid = await office(c, true);
     const b = await c.req.json<any>().catch(() => ({}));
     await disconnect(cid, provider(c.req.param('provider')), !!b?.deleteData);
     return c.json(await overview(cid, await settingsOf(cid)));
   });
 
   app.post('/eld/match', officeOnly, async (c) => {
-    const cid = await office(c);
+    const cid = await office(c, true);
     await applyMatches(cid, await c.req.json<any>());
     return c.json(await overview(cid, await settingsOf(cid)));
   });
 
   /** "Sync now": lists, positions and IFTA, whatever the schedule says. */
   app.post('/eld/sync', officeOnly, async (c) => {
-    const cid = await office(c);
+    const cid = await office(c, true);
     return c.json(await sync(cid, { full: true }));
   });
 
   /** Today: last seen position of the truck on each active load. */
-  app.get('/eld/positions', officeOnly, async (c) => c.json({ positions: await activePositions(await office(c)) }));
+  app.get('/eld/positions', officeOnly, async (c) => c.json({ positions: await activePositions(await office(c, true)) }));
 
   app.get('/loads/:id/eld', officeOnly, async (c) => c.json(await loadView(await office(c), c.req.param('id')!)));
 

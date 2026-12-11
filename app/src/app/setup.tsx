@@ -1,17 +1,25 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
-import { Platform, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { apiBase, auth } from '../api/http';
-import { Banner, Body, Button, Card, Field, Muted, Screen, SectionTitle, Toggle } from '../components/ui';
+import { Banner, Body, Button, Card, Field, H1, HStack, Icon, Muted, Screen, SectionTitle, Toggle, type IconName } from '../components/ui';
 import { useStore } from '../store/AppStore';
-import { colors } from '../theme';
+import { colors, radius } from '../theme';
+
+type Use = 'track' | 'full';
+const USES: { value: Use; icon: IconName; title: string; body: string; price: string }[] = [
+  { value: 'track', icon: 'map-outline', title: 'Track my trucks', body: 'See every truck on a map, from your ELD or your drivers’ phones. Share a truck’s location with a link.', price: '$9 per truck a month · 14-day free trial' },
+  { value: 'full', icon: 'receipt-outline', title: 'Run loads and billing', body: 'Book loads, dispatch, driver paperwork, invoices and factoring, driver pay. The truck map is included.', price: 'Fleet plan, $99 a month · 14-day free trial' },
+];
 
 /** First-run: create the carrier and the first office login. Needs the server's SETUP_KEY. */
 export default function Setup() {
   const { signInLive } = useStore();
   const [f, setF] = useState({ setupKey: '', companyName: '', mcNumber: '', name: '', email: '', password: '' });
   const [sample, setSample] = useState(false);
+  // "What do you want HaulBook for?": the Track plan or the full office. Upgrading later keeps everything.
+  const [use, setUse] = useState<Use | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [drivers, setDrivers] = useState<{ name: string; phone: string; pin: string }[] | null>(null);
@@ -24,10 +32,10 @@ export default function Setup() {
     setBusy(true);
     setErr(null);
     try {
-      const r = await auth.setup({ ...f, setupKey: f.setupKey || undefined, sampleData: sample });
+      const r = await auth.setup({ ...f, setupKey: f.setupKey || undefined, sampleData: use === 'full' && sample, use: use ?? 'full' });
       await signInLive(r);
       if (r.sample?.drivers?.length) setDrivers(r.sample.drivers);
-      else router.replace('/home');
+      else router.replace(use === 'track' ? '/trucks?add=1' : '/home');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Setup failed');
     } finally {
@@ -60,6 +68,31 @@ export default function Setup() {
     );
   }
 
+  if (!use) {
+    return (
+      <Screen>
+        <H1>What do you want HaulBook for?</H1>
+        <Muted>You can switch later. Your trucks and drivers come with you.</Muted>
+        {USES.map((u) => (
+          <Pressable key={u.value} accessibilityRole="button" accessibilityLabel={u.title} onPress={() => setUse(u.value)}
+            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: hovered ? colors.accent : colors.line, padding: 18, gap: 8 }, pressed && { opacity: 0.85 }]}>
+            <HStack gap={12}>
+              <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name={u.icon} size={24} color={colors.accent} />
+              </View>
+              <Text style={{ fontSize: 19, fontWeight: '800', color: colors.ink, flex: 1 }}>{u.title}</Text>
+              <Icon name="chevron-forward" size={20} color={colors.ink3} />
+            </HStack>
+            <Body>{u.body}</Body>
+            <Muted>{u.price}</Muted>
+          </Pressable>
+        ))}
+        <Button title="Back to sign in" variant="ghost" onPress={() => router.back()} />
+      </Screen>
+    );
+  }
+
+  const chosen = USES.find((u) => u.value === use)!;
   return (
     <Screen footer={<Button title="Create company" loading={busy} onPress={submit} disabled={(!open && !f.setupKey) || !f.companyName || !f.email || f.password.length < 8} />}>
       {open ? (
@@ -70,6 +103,14 @@ export default function Setup() {
           <Field label="Setup key" value={f.setupKey} onChangeText={set('setupKey')} autoCapitalize="none" secureTextEntry />
         </>
       )}
+      <HStack gap={10} style={{ backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: 12 }}>
+        <Icon name={chosen.icon} size={20} color={colors.accent} />
+        <View style={{ flex: 1 }}>
+          <Body style={{ fontWeight: '700' }}>{chosen.title}</Body>
+          <Muted>{chosen.price}</Muted>
+        </View>
+        <Button small variant="ghost" title="Change" onPress={() => setUse(null)} />
+      </HStack>
       <SectionTitle title="Company" />
       <Field label="Company name" value={f.companyName} onChangeText={set('companyName')} placeholder="Reed Transport LLC" />
       <Field label="MC number" value={f.mcNumber} onChangeText={set('mcNumber')} placeholder="MC 1048837" />
@@ -77,10 +118,12 @@ export default function Setup() {
       <Field label="Your name" value={f.name} onChangeText={set('name')} />
       <Field label="Email" value={f.email} onChangeText={set('email')} autoCapitalize="none" keyboardType="email-address" />
       <Field label="Password" value={f.password} onChangeText={set('password')} secureTextEntry hint="At least 8 characters" />
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-        <Body>Add sample loads and drivers</Body>
-        <Toggle value={sample} onChange={setSample} />
-      </View>
+      {use === 'full' ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
+          <Body>Add sample loads and drivers</Body>
+          <Toggle value={sample} onChange={setSample} />
+        </View>
+      ) : null}
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
     </Screen>
   );

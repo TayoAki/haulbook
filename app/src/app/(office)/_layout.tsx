@@ -1,10 +1,14 @@
-import { Redirect } from 'expo-router';
+import { Redirect, usePathname } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { useWindowDimensions } from 'react-native';
+import { isTrackOffice } from '../../api/track';
 import { Sidebar, type NavItem } from '../../components/Sidebar';
 import { Icon, type IconName } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { WIDE, colors } from '../../theme';
+
+/** Track plan: full-office screens that redirect to the map. */
+const TRACK_HIDDEN = new Set(['/home', '/inbox', '/schedule', '/dispatch', '/billing', '/brokers', '/documents']);
 
 const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
 
@@ -16,22 +20,34 @@ const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={i
 export default function OfficeLayout() {
   const { ready: loaded, session, data, readinessOf } = useStore();
   const { width } = useWindowDimensions();
+  const path = usePathname();
   // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
   if (!loaded) return null;
   if (session?.role !== 'office') return <Redirect href="/" />;
   const wide = width >= WIDE;
+  // Track plan: a tracking-only office (Map, Trucks, Drivers, Settings). The rest is hidden until they upgrade.
+  const track = isTrackOffice(data.plan);
+  if (track && TRACK_HIDDEN.has(path)) return <Redirect href="/map" />;
+  const mapOn = track || !!data.plan?.features?.includes('truck_tracking');
 
   const toReview = data.accessorials.filter((a) => a.status === 'pending').length;
   const inbox = data.documents.filter((d) => d.uploadedBy === 'driver' && (d.reviewStatus ?? 'new') === 'new').length;
   const ready = data.loads.filter((l) => l.status === 'delivered' && readinessOf(l).ready).length;
 
-  const items: NavItem[] = [
+  const items: NavItem[] = track ? [
+    { name: 'map', label: 'Map', icon: 'map-outline', section: 'Fleet' },
+    { name: 'trucks', label: 'Trucks', icon: 'bus-outline', section: 'Fleet' },
+    { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Fleet' },
+    { name: 'settings', label: 'Settings', icon: 'settings-outline', section: 'Company' },
+  ] : [
     { name: 'home', label: 'Today', icon: 'today-outline', badge: toReview, section: 'Work' },
     { name: 'inbox', label: 'Document inbox', icon: 'file-tray-full-outline', badge: inbox, section: 'Work' },
     { name: 'schedule', label: 'Loads', icon: 'calendar-outline', section: 'Work' },
     { name: 'dispatch', label: 'Dispatch', icon: 'grid-outline', section: 'Work' },
+    ...(mapOn ? [{ name: 'map', label: 'Map', icon: 'map-outline' as const, section: 'Work' }] : []),
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
+    { name: 'trucks', label: 'Trucks', icon: 'bus-outline', section: 'Company' },
     { name: 'brokers', label: 'Brokers', icon: 'business-outline', section: 'Company' },
     { name: 'documents', label: 'Documents', icon: 'folder-open-outline', section: 'Company' },
     { name: 'settings', label: 'Settings', icon: 'settings-outline', section: 'Company' },
@@ -41,7 +57,7 @@ export default function OfficeLayout() {
 
   return (
     <Tabs
-      tabBar={wide ? (props) => <Sidebar {...props} items={items} /> : undefined}
+      tabBar={wide ? (props) => <Sidebar {...props} items={items} cta={track ? { label: 'Add a truck', href: '/trucks?add=1' } : undefined} /> : undefined}
       screenOptions={{
         headerShown: false,
         tabBarPosition: wide ? 'left' : 'bottom',
@@ -52,17 +68,20 @@ export default function OfficeLayout() {
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >
-      <Tabs.Screen name="home" options={{ title: 'Today', tabBarIcon: tab('today-outline'), tabBarBadge: toReview || undefined }} />
-      <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tab('file-tray-full-outline'), tabBarBadge: inbox || undefined }} />
-      <Tabs.Screen name="schedule" options={{ title: 'Loads', tabBarIcon: tab('calendar-outline') }} />
-      <Tabs.Screen name="billing" options={{ title: 'Billing', tabBarIcon: tab('receipt-outline'), tabBarBadge: ready || undefined }} />
+      {/* Track plan: Map and Trucks are its first tabs; the full office's screens are hidden (href null). */}
+      <Tabs.Screen name="map" options={{ title: 'Map', tabBarIcon: tab('map-outline'), ...(track ? {} : { tabBarButton: wide && mapOn ? undefined : () => null }) }} />
+      <Tabs.Screen name="trucks" options={{ title: 'Trucks', tabBarIcon: tab('bus-outline'), ...(track ? {} : { tabBarButton: wide ? undefined : () => null }) }} />
+      <Tabs.Screen name="home" options={{ title: 'Today', tabBarIcon: tab('today-outline'), tabBarBadge: toReview || undefined, ...(track ? { href: null } : {}) }} />
+      <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tab('file-tray-full-outline'), tabBarBadge: inbox || undefined, ...(track ? { href: null } : {}) }} />
+      <Tabs.Screen name="schedule" options={{ title: 'Loads', tabBarIcon: tab('calendar-outline'), ...(track ? { href: null } : {}) }} />
+      <Tabs.Screen name="billing" options={{ title: 'Billing', tabBarIcon: tab('receipt-outline'), tabBarBadge: ready || undefined, ...(track ? { href: null } : {}) }} />
+      <Tabs.Screen name="drivers" options={{ title: 'Drivers', tabBarIcon: tab('people-outline'), ...(track ? {} : { tabBarButton: wide ? undefined : () => null }) }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: tab('settings-outline') }} />
       {/* Reached from Settings on phones (no tab button there), from the sidebar on wide screens. A null href would make
           the route unreachable on phones, so only the button is hidden. */}
-      <Tabs.Screen name="drivers" options={{ title: 'Drivers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('people-outline') }} />
-      <Tabs.Screen name="brokers" options={{ title: 'Brokers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('business-outline') }} />
-      <Tabs.Screen name="dispatch" options={{ title: 'Dispatch', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('grid-outline') }} />
-      <Tabs.Screen name="documents" options={{ title: 'Documents', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('folder-open-outline') }} />
+      <Tabs.Screen name="brokers" options={track ? { title: 'Brokers', href: null } : { title: 'Brokers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('business-outline') }} />
+      <Tabs.Screen name="dispatch" options={track ? { title: 'Dispatch', href: null } : { title: 'Dispatch', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('grid-outline') }} />
+      <Tabs.Screen name="documents" options={track ? { title: 'Documents', href: null } : { title: 'Documents', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('folder-open-outline') }} />
     </Tabs>
   );
 }

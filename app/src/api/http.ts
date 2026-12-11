@@ -25,7 +25,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+export async function request<T>(token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   let res: Response;
   try {
@@ -101,7 +101,8 @@ export const auth = {
   forgotPassword: (email: string) => request<{ ok: boolean }>(null, 'POST', '/auth/password/forgot', { email }),
   demo: (as: 'office' | 'd1' | 'd2' | 'd3') => request<AuthResult>(null, 'POST', '/auth/demo', { as }),
   resetDemo: () => request<{ ok: boolean }>(null, 'POST', '/auth/demo/reset'),
-  setup: (b: { setupKey?: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean }) =>
+  /** use: "track" = the Track plan (tracking only); otherwise the full office's trial. */
+  setup: (b: { setupKey?: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full' }) =>
     request<AuthResult>(null, 'POST', '/auth/setup', b),
   health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean; signup?: boolean; push?: boolean; minAppVersion?: string | null; storeUrls?: { ios: string | null; android: string | null } }>(null, 'GET', '/health'),
 };
