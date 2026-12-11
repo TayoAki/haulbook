@@ -245,6 +245,27 @@ async function deliveredLoads(companyId: string, tz: string, fromDay: string, to
       and (l."driverId" is not null or l."coDriverId" is not null)
     order by l."deliveredAt"`) as any[];
 }
+/**
+ * Plan 12 (IFTA): fuel the driver paid for and the office confirmed, paid back as a reimbursement line (not pay).
+ * Keyed by the purchase, so it lands on one live statement only; purchases from a skipped week go on the next draft.
+ */
+async function fuelLines(companyId: string, tz: string, fromDay: string, toDay: string) {
+  const list = (await sql`select f.id, f."driverId", f."totalAmount", f.gallons, f.jurisdiction, (f."purchasedAt" at time zone ${tz})::date::text as day
+    from fuel_purchases f where f."companyId" = ${companyId} and f."paidBy" = 'driver' and f.status = 'confirmed' and f."driverId" is not null
+      and (f."purchasedAt" at time zone ${tz})::date >= ${fromDay}::date and (f."purchasedAt" at time zone ${tz})::date < ${toDay}::date
+    order by f."purchasedAt"`) as any[];
+  const out = new Map<string, Line[]>();
+  for (const f of list) {
+    const amount = r2(Number(f.totalAmount ?? 0));
+    if (!(amount > 0)) continue;
+    const gal = f.gallons != null ? `${Number(f.gallons)} gal` : '';
+    const line: Line = { key: `fuel:${f.id}`, kind: 'reimbursement', label: 'Fuel paid by driver', detail: [shortDay(f.day), f.jurisdiction, gal].filter(Boolean).join(' · '), amount, date: f.day };
+    if (!out.has(f.driverId)) out.set(f.driverId, []);
+    out.get(f.driverId)!.push(line);
+  }
+  return out;
+}
+
 async function approvedExtras(loadIds: string[]) {
   return loadIds.length ? ((await sql`select * from accessorials where "loadId" in ${sql(loadIds)} and status = 'approved' and "payDriver" order by "reportedAt"`) as any[]) : [];
 }
@@ -269,7 +290,18 @@ export async function weekReport(companyId: string, from: string, to: string) {
     // Plan 11: miles per driver, so per-mile pay can be checked. A team load counts its miles for both drivers.
     const loadedMiles = items.reduce((t, i) => t + (i.miles ?? 0), 0), emptyMiles = items.reduce((t, i) => t + (i.emptyMiles ?? 0), 0);
     const linePay = r2(items.reduce((t, i) => t + i.pay, 0)), extrasPay = r2(items.reduce((t, i) => t + i.extras, 0));
-    drivers.push({ driverId, name: people.get(driverId)?.name ?? 'Driver', loads: items.length, linePay, extrasPay, total: r2(linePay + extrasPay), loadedMiles, emptyMiles, items });
+    drivers.push({ driverId, name: people.get(driverId)?.name ?? 'Driver', loads: items.length, linePay, extrasPay, total: r2(linePay + extrasPay), loadedMiles, emptyMiles, items, fuelBack: 0, reimbursements: [] as any[] });
+  }
+  // Plan 12: driver-paid fuel the office confirmed is paid back. Its own field: a reimbursement, never part of pay `total`.
+  const fuel = (await sql`select f.id, f."driverId", f."purchasedAt", f."totalAmount", f.gallons, f.jurisdiction from fuel_purchases f
+    where f."companyId" = ${companyId} and f."paidBy" = 'driver' and f.status = 'confirmed' and f."purchasedAt" >= ${from} and f."purchasedAt" < ${to} order by f."purchasedAt"`) as any[];
+  for (const f of fuel) {
+    if (!f.driverId) continue;
+    let d: any = drivers.find((x) => x.driverId === f.driverId);
+    if (!d) drivers.push((d = { driverId: f.driverId, name: people.get(f.driverId)?.name ?? 'Driver', loads: 0, linePay: 0, extrasPay: 0, total: 0, loadedMiles: 0, emptyMiles: 0, items: [], fuelBack: 0, reimbursements: [] }));
+    const amount = r2(Number(f.totalAmount ?? 0));
+    d.fuelBack = r2(d.fuelBack + amount);
+    d.reimbursements.push({ fuelId: f.id, purchasedAt: new Date(f.purchasedAt).toISOString(), amount, gallons: f.gallons != null ? Number(f.gallons) : null, jurisdiction: f.jurisdiction ?? null, label: 'Fuel paid by driver' });
   }
   return { from, to, drivers };
 }
@@ -358,6 +390,7 @@ export async function draftWeek(companyId: string, weekStart: string) {
     const ready = st.podRequired ? loads.filter((l) => l.podAt) : loads;
     if (st.podRequired) for (const l of loads.filter((x) => !x.podAt)) for (const d of [l.driverId, l.coDriverId].filter(Boolean)) waiting.push({ driverId: d, loadId: l.id, loadNumber: l.loadNumber, reason: 'No POD yet' });
     const lines = payLines(ready, await approvedExtras(ready.map((l) => l.id)), people);
+    for (const [driverId, fl] of await fuelLines(companyId, c.tz, since, end)) lines.set(driverId, [...(lines.get(driverId) ?? []), ...fl]);
 
     // Lines already on a live statement (other than this week's drafts, which are rebuilt).
     const existing = (await tx`select ${STATEMENT_COLS} from settlements s join users u on u.id = s."driverId" where s."companyId" = ${companyId} and s."periodStart" = ${weekStart}::date and s.status <> 'void'`).map(statementOut) as Statement[];

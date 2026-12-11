@@ -1,7 +1,9 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { TripLocation } from '../../lib/tripLocation';
-import { Body, Card, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Segmented } from '../../components/ui';
+import { getApi } from '../../api';
+import type { FuelPurchase } from '../../types';
+import { Body, Button, Card, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Segmented } from '../../components/ui';
 import { useLang, type Lang } from '../../lib/i18n';
 import { ACCESSORIAL_LABELS, driverAmount } from '../../lib/billing';
 import { addDays, formatMoney, startOfWeek } from '../../lib/format';
@@ -30,6 +32,13 @@ export default function Pay() {
   const pending = data.accessorials.filter((a) => allMine.has(a.loadId) && a.status === 'pending');
   const loadPay = mine.reduce((s, l) => s + myPay(l), 0);
   const extraPay = approved.reduce((s, a) => s + myExtra(a), 0);
+  // IFTA (plan 12): fuel the driver paid for, waiting for the office or to be paid back.
+  const fuelOn = !!data.settings?.ifta;
+  const [fuel, setFuel] = useState<FuelPurchase[]>([]);
+  useEffect(() => {
+    if (!fuelOn) return;
+    getApi().driverFuel().then((f) => setFuel(f.purchases.filter((p) => p.paidBy === 'driver' && Date.now() - Date.parse(p.purchasedAt) < 31 * 864e5))).catch(() => setFuel([]));
+  }, [fuelOn, data]);
 
   return (
     <Screen safeTop>
@@ -87,6 +96,20 @@ export default function Pay() {
       ) : null}
 
       <LocationRow />
+
+      {fuelOn ? (
+        <>
+          <SectionTitle title={t('Fuel to pay back')} />
+          <Card style={{ paddingVertical: 0 }}>
+            {fuel.length ? fuel.map((f, i) => (
+              <Row key={f.id} label={`${f.purchasedAt.slice(5, 10)} · ${f.jurisdiction ?? ''} · ${f.gallons ?? '?'} gal`}
+                right={f.status === 'new' ? <Pill label={t('Office reviewing')} tone="amber" /> : f.status === 'rejected' ? <Pill label={t('Not accepted')} tone="neutral" /> : <Body style={{ fontWeight: '700', color: colors.green }}>+{formatMoney(f.totalAmount ?? 0)}</Body>}
+                last={i === fuel.length - 1} />
+            )) : <Row label={t('No fuel this month')} last />}
+          </Card>
+          <Button variant="secondary" icon="water-outline" title={t('Add fuel')} onPress={() => router.push('/fuel')} />
+        </>
+      ) : null}
 
       <SectionTitle title={`${t('Language')} · Idioma`} />
       <Segmented<Lang> value={lang} onChange={setLang} options={[{ value: 'en', label: 'English' }, { value: 'es', label: 'Español' }]} />

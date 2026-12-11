@@ -298,7 +298,10 @@ export default function Settings() {
             />
           );
         })}
-        <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} last />
+        <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} />
+        <Row label="IFTA fuel tax" sub={s.ifta ? 'Drivers scan fuel receipts. Quarterly worksheet, gaps and audit pack. You file with your base state.' : 'Off. Turn on to collect fuel receipts and build the quarterly worksheet.'} icon="calculator-outline"
+          right={<Toggle value={!!s.ifta} onChange={(v) => updateSettings({ ifta: v })} />} />
+        {s.ifta ? <Row label="IFTA report" sub="Worksheet, fuel inbox, trip sheets, rates" icon="document-text-outline" onPress={() => router.push('/ifta')} last /> : null}
       </Card>
 
       {!wide ? (

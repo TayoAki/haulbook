@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import type { HaulbookApi, Snapshot } from './index';
@@ -258,6 +258,34 @@ export function httpApi(token: string): HaulbookApi {
     eldPositions: async () => (await call<{ positions: (EldPosition & { loadId: string; loadNumber: string; truckId: string; unit: string })[] }>('GET', '/eld/positions')).positions,
     loadEld: (loadId) => call<EldLoadView>('GET', `/loads/${loadId}/eld`),
     eldHours: (driverIds) => call<{ hours: EldHours[]; error: string | null }>('GET', `/eld/hours?driverIds=${driverIds.map(encodeURIComponent).join(',')}`),
+
+    driverFuel: () => call<DriverFuel>('GET', '/fuel'),
+    addFuel(entry, receipt, ocrText, key) {
+      return upload<FuelPurchase>(token, '/fuel', async () => {
+        const fd = new FormData();
+        fd.append('data', JSON.stringify(entry));
+        if (ocrText) fd.append('ocrText', ocrText);
+        if (receipt.length) await appendPages(fd, receipt);
+        return fd;
+      }, key);
+    },
+    readReceipt: (ocrText) => call<ReceiptFields>('POST', '/fuel/read', { ocrText }),
+    fuelList: async (quarter, status) => (await call<{ purchases: FuelPurchase[] }>('GET', `/fuel?${new URLSearchParams({ ...(quarter ? { quarter } : {}), ...(status ? { status } : {}) })}`)).purchases,
+    reviewFuel: (id, patch) => call<FuelPurchase>('PATCH', `/fuel/${id}`, patch),
+    deleteFuel: async (id) => void (await call('DELETE', `/fuel/${id}`)),
+    importFuelCsv: (input) => call<FuelImportResult>('POST', '/fuel/import', input),
+    iftaOverview: () => call<IftaOverview>('GET', '/ifta'),
+    iftaQuarter: (q) => call<IftaQuarter>('GET', `/ifta/${q}`),
+    iftaTripSheets: async (q) => (await call<{ tripSheets: IftaTripSheet[] }>('GET', `/ifta/${q}/trip-sheets`)).tripSheets,
+    addTripSheet: async (input) => void (await call('POST', '/ifta/trip-sheets', input)),
+    deleteTripSheet: async (id) => void (await call('DELETE', `/ifta/trip-sheets/${id}`)),
+    addIftaAdjustment: async (q, input) => void (await call('POST', `/ifta/${q}/adjustments`, input)),
+    deleteIftaAdjustment: async (id) => void (await call('DELETE', `/ifta/adjustments/${id}`)),
+    uploadIftaRates: (q, csv, save, note) => call<IftaRatesPreview>('POST', `/ifta/${q}/rates`, { csv, save, note }),
+    lockIfta: (q) => call<IftaQuarter>('POST', `/ifta/${q}/lock`, {}),
+    unlockIfta: (q) => call<IftaQuarter>('POST', `/ifta/${q}/unlock`, {}),
+    markIftaFiled: (q, input) => call<IftaQuarter>('POST', `/ifta/${q}/filed`, input),
+    iftaDownload: (q, kind) => call<{ url: string }>('GET', `/ifta/${q}/${kind}`),
   };
 }
 

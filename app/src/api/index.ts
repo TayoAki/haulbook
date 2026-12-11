@@ -62,6 +62,16 @@ import type { NewTrackingLink, WhereIsTruck,
   Truck,
   Facility,
   LoadStops,
+  DriverFuel,
+  FuelEntry,
+  FuelImportResult,
+  FuelPurchase,
+  IftaOverview,
+  IftaQuarter,
+  IftaRatesPreview,
+  IftaTripSheet,
+  IftaTripSheetInput,
+  ReceiptFields,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
 import { rpm } from '../lib/rpm';
@@ -295,6 +305,30 @@ export interface HaulbookApi {
   loadEld(loadId: string): Promise<EldLoadView>;
   /** Hours left for matched drivers. error: hours are hidden, assigning still works. */
   eldHours(driverIds: string[]): Promise<{ hours: EldHours[]; error: string | null }>;
+
+  // IFTA (plan 12). Fuel purchases and the quarterly worksheet. HaulBook prepares it; the carrier files it.
+  /** Driver: own fuel purchases, trucks to pick from, and whether Fuel is on. */
+  driverFuel(): Promise<DriverFuel>;
+  /** A receipt scan or typed fill. Retries with the same key return the first purchase. */
+  addFuel(entry: FuelEntry, receipt: DocPage[], ocrText?: string, idempotencyKey?: string): Promise<FuelPurchase>;
+  /** Fields read from a receipt's text, for the driver to confirm. */
+  readReceipt(ocrText: string): Promise<ReceiptFields>;
+  fuelList(quarter?: string, status?: 'new' | 'confirmed' | 'rejected'): Promise<FuelPurchase[]>;
+  reviewFuel(id: string, patch: Partial<FuelEntry> & { status?: 'new' | 'confirmed' | 'rejected'; taxPaid?: boolean }): Promise<FuelPurchase>;
+  deleteFuel(id: string): Promise<void>;
+  importFuelCsv(input: { csv: string; provider?: string; preview?: boolean; mapping?: Record<string, string> }): Promise<FuelImportResult>;
+  iftaOverview(): Promise<IftaOverview>;
+  iftaQuarter(quarter: string): Promise<IftaQuarter>;
+  iftaTripSheets(quarter: string): Promise<IftaTripSheet[]>;
+  addTripSheet(input: IftaTripSheetInput): Promise<void>;
+  deleteTripSheet(id: string): Promise<void>;
+  addIftaAdjustment(quarter: string, input: { truckId: string; jurisdiction: string; miles: number; note: string }): Promise<void>;
+  deleteIftaAdjustment(id: string): Promise<void>;
+  uploadIftaRates(quarter: string, csv: string, save: boolean, note?: string): Promise<IftaRatesPreview>;
+  lockIfta(quarter: string): Promise<IftaQuarter>;
+  unlockIfta(quarter: string): Promise<IftaQuarter>;
+  markIftaFiled(quarter: string, input: { filedAt?: string; amountPaid?: number; confirmation?: string }): Promise<IftaQuarter>;
+  iftaDownload(quarter: string, kind: 'csv' | 'pdf' | 'pack'): Promise<{ url: string }>;
 }
 
 const statementsLiveOnly = async (): Promise<never> => {
@@ -839,6 +873,27 @@ export const mockApi: HaulbookApi = {
   async eldPositions() { return []; },
   async loadEld() { return { connected: false, truck: null, position: null, stops: [], note: null }; },
   async eldHours() { return { hours: [], error: null }; },
+
+  // Offline demo: no IFTA. Fuel is off for drivers; the office page says it needs the live server.
+  async driverFuel() { return { enabled: false, purchases: [], trucks: [], truckId: null }; },
+  async addFuel() { throw new Error('Fuel purchases need the live server.'); },
+  async readReceipt() { return {}; },
+  async fuelList() { throw new Error('The IFTA report needs the live server.'); },
+  async reviewFuel() { throw new Error('The IFTA report needs the live server.'); },
+  async deleteFuel() { throw new Error('The IFTA report needs the live server.'); },
+  async importFuelCsv() { throw new Error('Fuel card import needs the live server.'); },
+  async iftaOverview() { return { enabled: false, quarters: [], reminder: null }; },
+  async iftaQuarter() { throw new Error('The IFTA report needs the live server.'); },
+  async iftaTripSheets() { return []; },
+  async addTripSheet() { throw new Error('The IFTA report needs the live server.'); },
+  async deleteTripSheet() { throw new Error('The IFTA report needs the live server.'); },
+  async addIftaAdjustment() { throw new Error('The IFTA report needs the live server.'); },
+  async deleteIftaAdjustment() { throw new Error('The IFTA report needs the live server.'); },
+  async uploadIftaRates() { throw new Error('The IFTA report needs the live server.'); },
+  async lockIfta() { throw new Error('The IFTA report needs the live server.'); },
+  async unlockIfta() { throw new Error('The IFTA report needs the live server.'); },
+  async markIftaFiled() { throw new Error('The IFTA report needs the live server.'); },
+  async iftaDownload() { throw new Error('Downloads need the live server.'); },
 };
 
 export function resetOfflineDemo() {

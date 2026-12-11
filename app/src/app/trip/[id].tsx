@@ -8,6 +8,7 @@ import { t } from '../../lib/i18n';
 import { TripLocation } from '../../lib/tripLocation';
 import type { Level } from '../../lib/tripLocationCore';
 import { DOC_LABELS } from '../../lib/billing';
+import { useLang } from '../../lib/i18n';
 import { fmtDayTime, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { getApi } from '../../api';
@@ -21,6 +22,7 @@ const STEPS = ['Assigned', 'Picked up', 'Delivered', 'Paperwork'];
 export default function Trip() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, load: getLoad, updateLoad } = useStore();
+  const { t } = useLang();
   const load = getLoad(id);
   const { stops: gps, reload } = useLoadStops(load?.id);
   const [level, setLevel] = useState<Level | null>(null);
@@ -203,6 +205,7 @@ export default function Trip() {
         <Card key={a.id}><AccessorialSummary a={a} showMoney={false} /></Card>
       ))}
       <Button title="Report detention, layover, fuel…" icon="add-circle-outline" variant="secondary" onPress={() => router.push(`/report/${load.id}`)} />
+      {data.settings?.ifta ? <Button title={t('Add fuel')} icon="water-outline" variant="secondary" onPress={() => router.push({ pathname: '/fuel', params: { loadId: load.id } })} /> : null}
     </Screen>
   );
 }

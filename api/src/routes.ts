@@ -35,6 +35,8 @@ import * as esign from './esign';
 import * as gps from './gps';
 import { linkLoadFacilities } from './facilities';
 import * as tracking from './tracking';
+import { iftaError, iftaSettings, registerIfta } from './ifta-routes';
+import { iftaReminder, iftaStatus } from './ifta';
 
 export const api = new Hono<Env>();
 
@@ -63,6 +65,8 @@ api.onError((err, c) => {
   if (ms) return c.json(bad((err as Error).message), ms);
   const ts = telematicsErrorStatus(err);
   if (ts) return c.json(bad((err as Error).message), ts);
+  const ie = iftaError(err);
+  if (ie) return c.json(ie.body, ie.status);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -163,7 +167,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', tracking: { map: has.mapbox() }, ifta: iftaStatus(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -1213,7 +1217,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
-  Object.assign(next, mileageSettings(b), eldSettings(b));
+  Object.assign(next, mileageSettings(b), eldSettings(b), iftaSettings(b));
   Object.assign(next, await gps.gpsSettings(s.companyId, b));
   if ('loadBoards' in b) {
     try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
@@ -1410,6 +1414,7 @@ async function eodData(companyId: string) {
     invoicesSent: rows<any>(sentToday),
     tomorrowPickups: rows<any>(tomorrow),
     brokerProblems: (await brokerProblems(companyId)).map((p) => ({ ...p, line: problemLine(p, tz) })),
+    ifta: await iftaReminder(companyId),
   };
 }
 
@@ -1432,6 +1437,7 @@ async function sendEod(companyId: string) {
   const d = await eodData(companyId);
   const li = (items: string[], empty: string) => (items.length ? `<ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>` : `<p style="color:#888">${empty}</p>`);
   const html = `<h2>${escapeHtml(co.name)}: end of day</h2>
+  ${d.ifta ? `<p style="color:#b45309"><b>${escapeHtml(d.ifta.text)}</b></p>` : ''}
   <h3>Delivered today (${d.delivered.length})</h3>${li(d.delivered.map((l) => `#${l.loadNumber} ${l.deliveryCity} · ${l.driverName ?? ''}`), 'None')}
   <h3>Missing paperwork (${d.missingPaperwork.length})</h3>${li(d.missingPaperwork.map((m) => `#${m.loadNumber}: missing ${m.missing.join(', ').replace('rate_con', 'rate confirmation').replace('pod', 'POD')}`), 'All paperwork in')}
   <h3>Invoices sent today (${d.invoicesSent.length})</h3>${li(d.invoicesSent.map((i) => `${i.number} $${Number(i.total).toFixed(2)}`), 'None')}
@@ -1450,5 +1456,6 @@ collections.routes(app);
 registerTelematics(app);
 gps.registerGps(app, { once });
 tracking.registerTracking(app);
+registerIfta(app);
 
 api.route('/', app);
