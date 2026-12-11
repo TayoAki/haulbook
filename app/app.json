@@ -42,7 +42,8 @@
         {
           "cameraPermission": "HaulBook uses the camera to scan bills of lading, proof of delivery and receipts."
         }
-      ]
+      ],
+      "expo-localization"
     ],
     "scheme": "haulbook"
   }

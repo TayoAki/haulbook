@@ -35,3 +35,23 @@ export async function officeOnly(c: Context<Env>, next: Next) {
   if (c.get('session').role !== 'office') return c.json({ error: 'Office access only' }, 403);
   await next();
 }
+
+// ---- login throttling: 5 wrong tries in 15 minutes locks that phone or email for 15 minutes.
+const WINDOW = 15 * 60 * 1000;
+const MAX_FAILS = 5;
+const fails = new Map<string, { n: number; first: number; until: number }>();
+export function lockedFor(key: string) {
+  const f = fails.get(key);
+  if (!f) return 0;
+  if (f.until > Date.now()) return Math.ceil((f.until - Date.now()) / 60000);
+  if (Date.now() - f.first > WINDOW) fails.delete(key);
+  return 0;
+}
+export function noteFail(key: string) {
+  const now = Date.now();
+  const f = fails.get(key);
+  if (!f || now - f.first > WINDOW) { fails.set(key, { n: 1, first: now, until: 0 }); return; }
+  f.n++;
+  if (f.n >= MAX_FAILS) f.until = now + WINDOW;
+}
+export const noteOk = (key: string) => { fails.delete(key); };

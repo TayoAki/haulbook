@@ -15,7 +15,11 @@ export async function capturePage(source: 'camera' | 'library'): Promise<DocPage
       return null;
     }
   }
-  const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7, allowsEditing: false };
+  // Compatible: iPhone library photos come back as JPEG, not HEIC (HEIC can't go into the invoice PDF).
+  const opts: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ['images'], quality: 0.7, allowsEditing: false,
+    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+  };
   try {
     const res = source === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
     if (res.canceled || !res.assets?.length) return null;

@@ -4,6 +4,7 @@ import { addDays, fmtTime, formatMoney, relativeDay, sameDay, shortCity, startOf
 import { useStore } from '../store/AppStore';
 import { colors, radius, type Tone } from '../theme';
 import type { Accessorial, AccessorialType, InvoiceLine, Load, LoadDocument, LoadStatus } from '../types';
+import { t } from '../lib/i18n';
 import { Body, HStack, Icon, Muted, Pill, type IconName } from './ui';
 
 export const STATUS: Record<LoadStatus, { label: string; tone: Tone }> = {
@@ -20,10 +21,12 @@ export const ACCESSORIAL_ICONS: Record<AccessorialType, IconName> = {
   extra_stop: 'git-branch-outline',
   fuel: 'water-outline',
   early_late: 'alarm-outline',
+  lumper: 'people-outline',
+  tonu: 'close-circle-outline',
 };
 
 export const StatusPill = ({ status }: { status: LoadStatus }) => (
-  <Pill label={STATUS[status].label} tone={STATUS[status].tone} />
+  <Pill label={t(STATUS[status].label)} tone={STATUS[status].tone} />
 );
 
 /** Two-stop route: pickup dot, line, delivery pin. */
@@ -57,7 +60,7 @@ export function LoadCard({ load, onPress, showBlockers = true }: { load: Load; o
   const r = readinessOf(load);
   const showR = showBlockers && load.status === 'delivered';
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.card, pressed && { opacity: 0.85 }]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [st.card, pressed && { opacity: 0.85 }]}>
       <HStack style={{ justifyContent: 'space-between' }}>
         <HStack gap={6}>
           <Text style={st.loadNo}>#{load.loadNumber}</Text>
@@ -113,7 +116,7 @@ export function WeekStrip({
         const count = loads.filter((l) => sameDay(l.pickupAt, d) || sameDay(l.deliveryAt, d)).length;
         const isToday = sameDay(d, today);
         return (
-          <Pressable key={d.toISOString()} onPress={() => onSelect(d)} style={[st.day, on && st.dayOn]}>
+          <Pressable accessibilityRole="button" key={d.toISOString()} onPress={() => onSelect(d)} style={[st.day, on && st.dayOn]}>
             <Text style={[st.dow, on && { color: '#fff' }]}>
               {d.toLocaleDateString('en-US', { weekday: 'narrow' })}
             </Text>
@@ -140,7 +143,7 @@ export function DocChecklist({ load, docs, onOpen }: { load: Load; docs: LoadDoc
       {rows.map(({ type, doc }, i) => {
         const warn = doc?.check && (!doc.check.legible || !doc.check.signed);
         return (
-          <Pressable
+          <Pressable accessibilityRole="button"
             key={doc?.id ?? type}
             disabled={!doc}
             onPress={() => doc && onOpen?.(doc)}
@@ -224,10 +227,21 @@ export function InvoiceLines({ lines }: { lines: InvoiceLine[] }) {
 export function Stat({ value, label, tone = 'neutral', icon, onPress, style }: { value: string; label: string; tone?: Tone; icon: IconName; onPress?: () => void; style?: object }) {
   const fg = tone === 'neutral' ? colors.ink : tone === 'green' ? colors.green : tone === 'amber' ? colors.amber : tone === 'red' ? colors.red : tone === 'blue' ? colors.blue : colors.accent;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.stat, style, pressed && { opacity: 0.85 }]}>
-      <Icon name={icon} size={18} color={fg} />
-      <Text style={[st.statValue, { color: fg }]}>{value}</Text>
-      <Muted>{label}</Muted>
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={`${value} ${label}`}
+      style={({ pressed }) => [st.stat, style, pressed && { opacity: 0.85 }]}
+    >
+      <View style={[st.statIcon, { backgroundColor: value === '0' ? colors.surfaceAlt : `${fg}1A` }]}>
+        <Icon name={icon} size={18} color={value === '0' ? colors.ink3 : fg} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[st.statValue, { color: value === '0' ? colors.ink3 : colors.ink }]}>{value}</Text>
+        <Muted numberOfLines={2}>{label}</Muted>
+      </View>
+      {onPress ? <Icon name="chevron-forward" size={16} color={colors.ink3} /> : null}
     </Pressable>
   );
 }
@@ -252,6 +266,22 @@ const st = StyleSheet.create({
   docIcon: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   accIcon: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   line: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  stat: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.lg, padding: 14, gap: 4, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, minWidth: '45%' },
-  statValue: { fontSize: 26, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] },
+  stat: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surface, borderRadius: radius.lg, paddingVertical: 10, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, minWidth: '45%' },
+  statIcon: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  statValue: { fontSize: 18, fontWeight: '800', lineHeight: 22, fontVariant: ['tabular-nums'] },
 });
+
+/** Extra stops between the first pickup and the final delivery. */
+export function StopsList({ load }: { load: Load }) {
+  if (!load.stops?.length) return null;
+  return (
+    <View style={{ gap: 4 }}>
+      {load.stops.map((x, i) => (
+        <HStack key={i} gap={8}>
+          <Icon name={x.type === 'pickup' ? 'arrow-up-circle-outline' : 'arrow-down-circle-outline'} size={16} color={colors.ink2} />
+          <Body>{x.type === 'pickup' ? 'Extra pickup' : 'Extra drop'} · {x.city}</Body>
+        </HStack>
+      ))}
+    </View>
+  );
+}

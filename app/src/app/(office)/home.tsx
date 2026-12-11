@@ -51,7 +51,7 @@ export default function Today() {
         moves.map((m, i) => {
           const driver = data.drivers.find((d) => d.id === m.l.driverId);
           return (
-            <Pressable key={`${m.l.id}-${m.kind}`} onPress={() => router.push(`/load/${m.l.id}`)} style={[st.move, i < moves.length - 1 && st.line]}>
+            <Pressable accessibilityRole="button" key={`${m.l.id}-${m.kind}`} onPress={() => router.push(`/load/${m.l.id}`)} style={[st.move, i < moves.length - 1 && st.line]}>
               <Text style={st.time}>{fmtTime(m.at)}</Text>
               <View style={[st.kind, { backgroundColor: m.kind === 'Pickup' ? colors.ink : colors.accent }]} />
               <View style={{ flex: 1 }}>
@@ -77,9 +77,9 @@ export default function Today() {
       >
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Stat icon="file-tray-full-outline" tone={scans.length ? 'accent' : 'neutral'} value={String(scans.length)} style={{ minWidth: 0 }} label="Scans to review" onPress={() => router.push('/inbox')} />
-        <Stat icon="checkmark-done" tone="green" value={String(ready.length)} style={{ minWidth: 0 }} label={`Ready to invoice · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}`} onPress={() => router.push('/billing')} />
+        <Stat icon="checkmark-done" tone="green" value={ready.length ? `${ready.length} · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}` : '0'} style={{ minWidth: 0 }} label="Ready to invoice" onPress={() => router.push('/billing')} />
           <Stat icon="document-outline" tone={missing.length ? 'red' : 'neutral'} value={String(missing.length)} style={{ minWidth: 0 }} label="Missing paperwork" onPress={() => router.push({ pathname: '/billing', params: { tab: 'missing' } })} />
-          <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} style={{ minWidth: 0 }} label="Extras to review" />
+          <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} style={{ minWidth: 0 }} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
           <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} style={{ minWidth: 0 }} label="On the road" onPress={() => router.push('/schedule')} />
         </View>
         {unassigned.length ? (
@@ -99,7 +99,7 @@ export default function Today() {
                 const l = data.loads.find((x) => x.id === d.loadId);
                 const drv = data.drivers.find((x) => x.id === l?.driverId);
                 return (
-                  <Pressable key={d.id} onPress={() => router.push('/inbox')} style={[st.move, i < Math.min(scans.length, 5) - 1 && st.line]}>
+                  <Pressable accessibilityRole="button" key={d.id} onPress={() => router.push('/inbox')} style={[st.move, i < Math.min(scans.length, 5) - 1 && st.line]}>
                     <PaperThumb page={d.pages[0]} width={34} />
                     <View style={{ flex: 1 }}>
                       <Body style={{ fontWeight: '700' }}>{DOC_LABELS[d.type]}</Body>
@@ -126,19 +126,19 @@ export default function Today() {
     <Screen safeTop>
       <HStack style={{ justifyContent: 'space-between', marginTop: 4 }}>
         <View>
-          <Muted>{now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</Muted>
           <H1>Today</H1>
+          <Muted>{now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</Muted>
         </View>
-        <Pressable onPress={() => router.push('/load/new')} style={st.fab} accessibilityLabel="Book a load">
+        <Pressable accessibilityRole="button" onPress={() => router.push('/load/new')} style={st.fab} accessibilityLabel="Book a load">
           <Icon name="add" size={26} color="#fff" />
         </Pressable>
       </HStack>
 
       <View style={st.grid}>
         {scans.length ? <Stat icon="file-tray-full-outline" tone="accent" value={String(scans.length)} label="Scans to review" onPress={() => router.push('/inbox')} /> : null}
-        <Stat icon="checkmark-done" tone="green" value={String(ready.length)} label={`Ready to invoice · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}`} onPress={() => router.push('/billing')} />
+        <Stat icon="checkmark-done" tone="green" value={ready.length ? `${ready.length} · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}` : '0'} label="Ready to invoice" onPress={() => router.push('/billing')} />
         <Stat icon="document-outline" tone={missing.length ? 'red' : 'neutral'} value={String(missing.length)} label="Missing paperwork" onPress={() => router.push({ pathname: '/billing', params: { tab: 'missing' } })} />
-        <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} label="Extras to review" />
+        <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
         <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} label="On the road" onPress={() => router.push('/schedule')} />
       </View>
 

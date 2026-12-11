@@ -11,6 +11,8 @@ export const env = {
   setupKey: e('SETUP_KEY'),
   /** One-tap demo logins into a sample company. Turn off for a real launch. */
   demoMode: e('DEMO_MODE') === 'true',
+  /** Let new carriers create their own company without the setup key. */
+  openSignup: e('OPEN_SIGNUP') === 'true',
 
   // Object storage (Railway bucket / any S3). Without it, files are kept in Postgres.
   s3: {
@@ -21,7 +23,19 @@ export const env = {
     secretAccessKey: e('S3_SECRET_ACCESS_KEY'),
   },
 
-  // AI document reading (Claude API)
+  // AI document reading through OpenRouter (preferred): one key, any model, automatic fallbacks.
+  openrouterKey: e('OPENROUTER_API_KEY'),
+  /** Cheap vision model that reads most rate cons (and checks PODs Jev isn't sure about). */
+  aiModelFast: e('AI_MODEL_FAST', 'google/gemini-3.5-flash-lite'),
+  /** Stronger model for a second try when the cheap answer doesn't hold together. */
+  aiModelStrong: e('AI_MODEL_STRONG', 'anthropic/claude-sonnet-5.5'),
+  /** Comma-separated models OpenRouter falls back to if the fast model is down. */
+  aiFallbackModels: e('AI_FALLBACK_MODELS', 'anthropic/claude-haiku-5.5').split(',').map((s) => s.trim()).filter(Boolean),
+  /** TypeSafe's decision model, for POD checks and sorting scans. */
+  jevModel: e('JEV_MODEL', 'jev-latest'),
+  /** Jev answers at or beyond this probability (or 1 minus it) are trusted; in between, a vision model decides. */
+  jevThreshold: Number(e('JEV_THRESHOLD', '0.85')),
+  // Legacy: direct Claude API, used only when OPENROUTER_API_KEY isn't set.
   anthropicKey: e('ANTHROPIC_API_KEY'),
   aiModel: e('AI_MODEL', 'claude-sonnet-5-5'),
 
@@ -34,14 +48,21 @@ export const env = {
     clientId: e('QBO_CLIENT_ID'),
     clientSecret: e('QBO_CLIENT_SECRET'),
     environment: e('QBO_ENVIRONMENT', 'sandbox') as 'sandbox' | 'production',
+    /** Verifier token from the Intuit developer portal (Webhooks). Without it, webhooks are refused and the cron poll reconciles instead. */
+    webhookVerifier: e('QBO_WEBHOOK_VERIFIER'),
+    /** Tests only: point the API at a fake QuickBooks. */
+    apiBase: e('QBO_API_BASE'),
   },
+  /** Where "Open DAT" goes. Booking happens on DAT; the load is entered here by hand (or from the rate con). */
+  datUrl: e('DAT_URL', 'https://one.dat.com/search-loads'),
 
   cronSecret: e('CRON_SECRET'),
 };
 
 export const has = {
   s3: () => !!(env.s3.endpoint && env.s3.bucket && env.s3.accessKeyId && env.s3.secretAccessKey),
-  ai: () => !!env.anthropicKey,
+  ai: () => !!(env.openrouterKey || env.anthropicKey),
+  jev: () => !!env.openrouterKey,
   email: () => !!(env.resendKey && env.emailFrom),
   qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl),
 };

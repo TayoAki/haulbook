@@ -1,9 +1,9 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { AccessorialSummary, DocChecklist, Route, StatusPill } from '../../components/domain';
+import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle } from '../../components/ui';
-import { buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
+import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
 import { fmtDayTime, formatMoney } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
@@ -14,15 +14,17 @@ const stepIndex = { booked: 0, in_transit: 1, delivered: 2, invoiced: 3, paid: 3
 
 export default function LoadDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data, load: getLoad, readinessOf, updateLoad, addDocument } = useStore();
+  const { data, load: getLoad, readinessOf, updateLoad, addDocument , session } = useStore();
   const [uploading, setUploading] = useState(false);
   const load = getLoad(id);
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
   const broker = data.brokers.find((b) => b.id === load.brokerId);
   const driver = data.drivers.find((d) => d.id === load.driverId);
+  const coDriver = data.drivers.find((d) => d.id === load.coDriverId);
   const extras = data.accessorials.filter((a) => a.loadId === load.id);
   const r = readinessOf(load);
+  const asked = (data.paperworkRequests ?? []).find((x) => x.loadId === load.id);
   const lines = buildInvoiceLines(load, data.accessorials);
   const driverExtras = extras.filter((a) => a.status === 'approved').reduce((s, a) => s + driverAmount(a), 0);
   const hasRateCon = data.documents.some((d) => d.loadId === load.id && d.type === 'rate_con');
@@ -52,8 +54,16 @@ export default function LoadDetail() {
         )
       ) : null}
 
+      {asked ? (
+        <Banner tone="blue" icon="time-outline" title={`Asked the driver for ${asked.types.map((t) => DOC_LABELS[t] ?? t).join(', ').toLowerCase()}`} body={`${asked.note ? `"${asked.note}" · ` : ''}${fmtDayTime(asked.createdAt)}. Closes by itself when they scan it.`} action="Ask again" onAction={() => router.push(`/request/${load.id}`)} />
+      ) : load.driverId && load.status !== 'booked' && load.status !== 'paid' && (r.missingDocs.length || r.blockers.some((b) => b.startsWith('POD'))) ? (
+        <Button title="Ask driver for paperwork" icon="chatbubble-ellipses-outline" variant="secondary" onPress={() => router.push(`/request/${load.id}`)} />
+      ) : null}
+      {load.source ? <Muted>Booked {load.source === 'dat' ? 'on DAT' : load.source === 'broker' ? 'with the broker directly' : 'elsewhere'}{load.sourceRef ? ` · ref ${load.sourceRef}` : ''}</Muted> : null}
+
       <Card>
         <Route load={load} />
+        <StopsList load={load} />
       </Card>
 
       <Card style={{ paddingVertical: 0 }}>
@@ -68,7 +78,12 @@ export default function LoadDetail() {
       <SectionTitle title="Driver" />
       {driver ? (
         <Card style={{ paddingVertical: 0 }}>
-          <Row label={driver.name} sub={`${driver.truck} · ${driver.phone}`} icon="person-outline" last />
+          <Row label={driver.name} sub={`${driver.truck} · ${driver.phone}`} icon="person-outline" last={!coDriver} />
+          {coDriver ? <Row label={coDriver.name} sub="Team co-driver" icon="people-outline" last /> : null}
+        </Card>
+      ) : load.driverId && load.driverId === session?.userId ? (
+        <Card style={{ paddingVertical: 0 }}>
+          <Row label="You" sub={"You're driving this load. Update it and add paperwork from this page."} icon="person-outline" last />
         </Card>
       ) : (
         <Card style={{ gap: 10 }}>

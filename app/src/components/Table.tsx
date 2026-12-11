@@ -28,7 +28,7 @@ export function Table<T>({ columns, rows, keyOf, onPress, empty }: { columns: Co
           </View>
           {rows.length
             ? rows.map((r, i) => (
-                <Pressable
+                <Pressable accessibilityRole="button"
                   key={keyOf(r)}
                   disabled={!onPress}
                   onPress={() => onPress?.(r)}

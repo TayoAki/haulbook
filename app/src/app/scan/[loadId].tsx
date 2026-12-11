@@ -6,7 +6,8 @@ import { Button, Icon, PaperThumb } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { capture, quickRefs, readText, sampleText, scanCapabilities, scanWithNativeScanner, textMentions } from '../../lib/scanner';
 import { samplePage } from '../../lib/capture';
-import { useStore } from '../../store/AppStore';
+import { useLang } from '../../lib/i18n';
+import { isQueued, useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import type { DocPage, DocType, LoadDocument } from '../../types';
 
@@ -26,6 +27,8 @@ export default function Scan() {
   const anyLoad = loadId === 'any';
   const load = anyLoad ? undefined : getLoad(loadId);
   const caps = scanCapabilities();
+  const { t } = useLang();
+  const [queued, setQueued] = useState(false);
   const [type, setType] = useState<DocType>(initial ?? 'pod');
   const [pages, setPages] = useState<DocPage[]>([]);
   const [text, setText] = useState('');
@@ -83,7 +86,8 @@ export default function Scan() {
     setErr(null);
     try {
       const doc = anyLoad ? await uploadScan(type, pages, text) : await addDocument(loadId, type, pages, text);
-      setResult(doc);
+      if (isQueued(doc)) setQueued(true);
+      else setResult(doc);
       setPhase('sent');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Upload failed. Try again when you have signal.');
@@ -95,16 +99,16 @@ export default function Scan() {
     const matched = result?.loadId ? getLoad(result.loadId) : undefined;
     return (
       <SafeAreaView style={[st.dark, { alignItems: 'center', justifyContent: 'center', padding: 24 }]}>
-        <View style={st.okCircle}><Icon name="checkmark" size={40} color="#fff" /></View>
-        <Text style={st.bigWhite}>{DOC_LABELS[type]} sent</Text>
-        <Text style={st.dim}>
+        <View style={[st.okCircle, queued && { backgroundColor: colors.amber }]}><Icon name={queued ? 'cloud-upload-outline' : 'checkmark'} size={40} color="#fff" /></View>
+        <Text style={st.bigWhite}>{queued ? t('Saved on this phone') : `${t(DOC_LABELS[type])} ${t('sent')}`}</Text>
+        {queued ? <Text style={st.dim}>{t("No signal right now. It sends by itself when you're back in coverage.")}</Text> : <Text style={st.dim}>
           {pages.length} {pages.length === 1 ? 'page' : 'pages'}
           {matched ? ` filed on load #${matched.loadNumber}${anyLoad ? ' (matched from the text on the page)' : ''}.` : ' sent to the office. They will file it on the right load.'}
-        </Text>
-        <Text style={[st.dim, { marginTop: 8 }]}>The office reviews it and lets you know if a page needs a rescan.</Text>
+        </Text>}
+        <Text style={[st.dim, { marginTop: 8 }]}>{t('The office reviews it and lets you know if a page needs a rescan.')}</Text>
         <View style={{ width: '100%', gap: 10, marginTop: 32 }}>
-          <Button title="Done" onPress={() => router.back()} />
-          {matched ? <Button title="Report an extra charge" variant="secondary" onPress={() => router.replace(`/report/${matched.id}`)} /> : null}
+          <Button title={t('Done')} onPress={() => router.back()} />
+          {matched || (queued && load) ? <Button title={t('Report an extra charge')} variant="secondary" onPress={() => router.replace(`/report/${(matched ?? load)!.id}`)} /> : null}
         </View>
       </SafeAreaView>
     );
@@ -118,15 +122,15 @@ export default function Scan() {
   return (
     <SafeAreaView style={st.dark}>
       <View style={st.top}>
-        <Pressable onPress={() => router.back()} hitSlop={10} style={st.round}><Icon name="close" color="#fff" /></Pressable>
-        <Text style={st.title}>{anyLoad ? 'Scan paperwork' : `#${load?.loadNumber ?? ''}`}</Text>
+        <Pressable accessibilityRole="button" onPress={() => router.back()} hitSlop={10} style={st.round}><Icon name="close" color="#fff" /></Pressable>
+        <Text style={st.title}>{anyLoad ? t('Scan paperwork') : `#${load?.loadNumber ?? ''}`}</Text>
         <View style={{ width: 40 }} />
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={st.types}>
-        {TYPES.map((t) => (
-          <Pressable key={t} onPress={() => setType(t)} style={[st.type, type === t && st.typeOn]}>
-            <Text style={[st.typeText, type === t && { color: colors.ink }]}>{DOC_LABELS[t]}</Text>
+        {TYPES.map((x) => (
+          <Pressable accessibilityRole="button" key={x} onPress={() => setType(x)} style={[st.type, type === x && st.typeOn]}>
+            <Text style={[st.typeText, type === x && { color: colors.ink }]}>{t(DOC_LABELS[x])}</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -137,9 +141,9 @@ export default function Scan() {
             <PaperThumb page={big} width={previewW} />
             {focus != null ? (
               <View style={st.reviewBar}>
-                <Pressable onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera', focus))} style={st.reviewBtn}><Icon name="refresh" color="#fff" size={18} /><Text style={st.reviewText}>Retake</Text></Pressable>
-                <Pressable onPress={() => { setPages((p) => p.filter((_, i) => i !== focus)); setFocus(null); }} style={st.reviewBtn}><Icon name="trash-outline" color="#fff" size={18} /><Text style={st.reviewText}>Remove</Text></Pressable>
-                <Pressable onPress={() => setFocus(null)} style={st.reviewBtn}><Icon name="checkmark" color="#fff" size={18} /><Text style={st.reviewText}>Keep</Text></Pressable>
+                <Pressable accessibilityRole="button" onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera', focus))} style={st.reviewBtn}><Icon name="refresh" color="#fff" size={18} /><Text style={st.reviewText}>Retake</Text></Pressable>
+                <Pressable accessibilityRole="button" onPress={() => { setPages((p) => p.filter((_, i) => i !== focus)); setFocus(null); }} style={st.reviewBtn}><Icon name="trash-outline" color="#fff" size={18} /><Text style={st.reviewText}>Remove</Text></Pressable>
+                <Pressable accessibilityRole="button" onPress={() => setFocus(null)} style={st.reviewBtn}><Icon name="checkmark" color="#fff" size={18} /><Text style={st.reviewText}>Keep</Text></Pressable>
               </View>
             ) : null}
           </>
@@ -148,9 +152,9 @@ export default function Scan() {
             {[st.cTL, st.cTR, st.cBL, st.cBR].map((c, i) => <View key={i} style={[st.corner, c]} />)}
             <Icon name="document-text-outline" size={40} color="rgba(255,255,255,0.5)" />
             <Text style={[st.dim, { marginTop: 12 }]}>
-              {caps.nativeScanner ? 'Tap the shutter to open the scanner. It finds the page edges for you.' : `Lay the ${type === 'pod' ? 'signed POD' : DOC_LABELS[type].toLowerCase()} flat on a dark surface and fill the frame.`}
+              {caps.nativeScanner ? 'Tap the shutter to open the scanner. It finds the page edges for you.' : type === 'pod' ? t('Lay the signed POD flat on a dark surface and fill the frame.') : `Lay the ${DOC_LABELS[type].toLowerCase()} flat on a dark surface and fill the frame.`}
             </Text>
-            {type === 'pod' ? <Text style={[st.dim, { marginTop: 6, fontWeight: '700' }]}>Make sure the receiver's signature shows.</Text> : null}
+            {type === 'pod' ? <Text style={[st.dim, { marginTop: 6, fontWeight: '700' }]}>{t("Make sure the receiver's signature shows.")}</Text> : null}
           </View>
         )}
       </View>
@@ -190,34 +194,34 @@ export default function Scan() {
           {pages.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 6 }}>
               {pages.map((p, i) => (
-                <Pressable key={i} onPress={() => setFocus(i)} style={[focus === i && { borderColor: colors.accent, borderWidth: 2, borderRadius: 4 }]}>
+                <Pressable accessibilityRole="button" key={i} onPress={() => setFocus(i)} style={[focus === i && { borderColor: colors.accent, borderWidth: 2, borderRadius: 4 }]}>
                   <PaperThumb page={p} width={36} />
                 </Pressable>
               ))}
             </ScrollView>
           ) : (
-            <Pressable onPress={() => shoot('library')} style={st.side}>
+            <Pressable accessibilityRole="button" onPress={() => shoot('library')} style={st.side}>
               <Icon name="images-outline" color="#fff" />
               <Text style={st.sideText}>Photos</Text>
             </Pressable>
           )}
         </View>
 
-        <Pressable onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera'))} onLongPress={() => shoot('sample')} style={st.shutter} accessibilityLabel="Scan a page">
+        <Pressable accessibilityRole="button" onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera'))} onLongPress={() => shoot('sample')} style={st.shutter} accessibilityLabel="Scan a page">
           <View style={st.shutterIn} />
         </Pressable>
 
         <View style={{ width: 84, alignItems: 'flex-end' }}>
           {pages.length ? (
-            <Pressable onPress={send} disabled={phase === 'sending' || reading} style={[st.send, reading && { opacity: 0.6 }]}>
-              {phase === 'sending' ? <ActivityIndicator color={colors.ink} /> : <Text style={st.sendText}>Send {pages.length}</Text>}
+            <Pressable accessibilityRole="button" onPress={send} disabled={phase === 'sending' || reading} style={[st.send, reading && { opacity: 0.6 }]}>
+              {phase === 'sending' ? <ActivityIndicator color={colors.ink} /> : <Text style={st.sendText}>{t('Send')} {pages.length}</Text>}
             </Pressable>
           ) : null}
         </View>
       </View>
-      <Pressable onPress={() => shoot('sample')} hitSlop={6}>
+      <Pressable accessibilityRole="button" onPress={() => shoot('sample')} hitSlop={6}>
         <Text style={[st.dim, { textAlign: 'center', paddingBottom: 8 }]}>
-          {pages.length ? 'Add more pages, or tap a page to retake it' : 'No camera? Tap here to use a sample page'}
+          {pages.length ? t('Add more pages, or tap a page to retake it') : 'No camera? Tap here to use a sample page'}
         </Text>
       </Pressable>
     </SafeAreaView>

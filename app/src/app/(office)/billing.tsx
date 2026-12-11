@@ -2,7 +2,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { LoadCard } from '../../components/domain';
-import { Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented, SectionTitle } from '../../components/ui';
+import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented } from '../../components/ui';
+import { DOC_LABELS } from '../../lib/billing';
+import type { Invoice } from '../../types';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
@@ -12,7 +14,16 @@ type Tab = 'ready' | 'missing' | 'sent';
 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
-  const { data, readinessOf, markPaid } = useStore();
+  const { data, readinessOf, markPaid, markFunded, syncQuickBooks } = useStore();
+  const exportMode = data.settings?.billingMode !== 'direct' && (data.settings?.factorMethod ?? 'export') === 'export';
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const [rowErr, setRowErr] = useState<string | null>(null);
+  const act = async (key: string, fn: () => Promise<void>) => {
+    setRowBusy(key);
+    setRowErr(null);
+    try { await fn(); } catch (e) { setRowErr(e instanceof Error ? e.message : 'Failed'); } finally { setRowBusy(null); }
+  };
+  const requests = data.paperworkRequests ?? [];
   const [tab, setTab] = useState<Tab>(params.tab ?? 'ready');
   useEffect(() => {
     if (params.tab) setTab(params.tab);
@@ -40,8 +51,8 @@ export default function Billing() {
   const footer =
     tab === 'ready' && ready.length ? (
       <Button
-        title={picked.size ? `Send ${picked.size} ${picked.size === 1 ? 'packet' : 'packets'} · ${formatMoney(pickedTotal)}` : 'Select packets to send'}
-        icon="paper-plane"
+        title={picked.size ? `${exportMode ? 'Export' : 'Send'} ${picked.size} ${picked.size === 1 ? 'packet' : 'packets'} · ${formatMoney(pickedTotal)}` : `Select packets to ${exportMode ? 'export' : 'send'}`}
+        icon={exportMode ? 'download-outline' : 'paper-plane'}
         disabled={!picked.size}
         onPress={() => router.push({ pathname: '/send', params: { ids: [...picked].join(',') } })}
       />
@@ -56,7 +67,7 @@ export default function Billing() {
         options={[
           { value: 'ready', label: 'Ready', count: ready.length },
           { value: 'missing', label: 'Needs work', count: notReady.length },
-          { value: 'sent', label: 'Sent', count: sent.length },
+          { value: 'sent', label: 'Invoiced', count: sent.length },
         ]}
       />
 
@@ -65,7 +76,7 @@ export default function Billing() {
           <>
             <HStack style={{ justifyContent: 'space-between' }}>
               <Muted>Rate con, signed POD and extras are all in.</Muted>
-              <Pressable onPress={() => setPicked(picked.size === ready.length ? new Set() : new Set(ready.map((l) => l.id)))} hitSlop={8}>
+              <Pressable accessibilityRole="button" onPress={() => setPicked(picked.size === ready.length ? new Set() : new Set(ready.map((l) => l.id)))} hitSlop={8}>
                 <Body style={{ color: colors.accent, fontWeight: '700' }}>{picked.size === ready.length ? 'Clear' : 'Select all'}</Body>
               </Pressable>
             </HStack>
@@ -75,7 +86,7 @@ export default function Billing() {
               return (
                 <Card key={l.id} style={st.readyCard}>
                   <Checkbox checked={picked.has(l.id)} onPress={() => toggle(l.id)} />
-                  <Pressable style={{ flex: 1 }} onPress={() => router.push(`/invoice/${l.id}`)}>
+                  <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={() => router.push(`/invoice/${l.id}`)}>
                     <HStack style={{ justifyContent: 'space-between' }}>
                       <Body style={{ fontWeight: '700' }}>#{l.loadNumber}</Body>
                       <Body style={{ fontWeight: '800' }}>{formatMoney(totals[l.id])}</Body>
@@ -97,7 +108,15 @@ export default function Billing() {
 
       {tab === 'missing' ? (
         notReady.length ? (
-          notReady.map((l) => <LoadCard key={l.id} load={l} onPress={() => router.push(`/load/${l.id}`)} />)
+          notReady.map((l) => {
+            const asked = requests.find((r) => r.loadId === l.id);
+            return (
+              <View key={l.id} style={{ gap: 4 }}>
+                <LoadCard load={l} onPress={() => router.push(`/load/${l.id}`)} />
+                {asked ? <Muted style={{ marginLeft: 4 }}>Driver asked for {asked.types.map((t) => DOC_LABELS[t] ?? t).join(', ').toLowerCase()} · {fmtDay(asked.createdAt)}</Muted> : null}
+              </View>
+            );
+          })
         ) : (
           <Empty icon="sparkles-outline" title="No gaps" body="Every delivered load has its paperwork." />
         )
@@ -105,24 +124,37 @@ export default function Billing() {
 
       {tab === 'sent' ? (
         <>
-          <SectionTitle title={`Sent to ${data.settings.factorName}`} />
+          <Muted>Each invoice moves through exported, submitted, funded and paid. QuickBooks is optional and syncs alongside.</Muted>
+          {rowErr ? <Banner tone="red" title="Not done" body={rowErr} /> : null}
           {sent.length ? (
             sent.map((inv) => {
               const load = data.loads.find((l) => l.id === inv.loadId);
+              const qb = inv.quickbooks;
               return (
                 <Card key={inv.id} onPress={() => load && router.push(`/invoice/${load.id}`)}>
                   <HStack style={{ justifyContent: 'space-between' }}>
                     <Body style={{ fontWeight: '700' }}>{inv.number} · #{load?.loadNumber}</Body>
                     <Body style={{ fontWeight: '800' }}>{formatMoney(inv.total)}</Body>
                   </HStack>
-                  <Muted>Sent {inv.sentAt ? fmtDay(inv.sentAt) : ''} by {inv.sentVia === 'ftp' ? 'FTP' : 'email'}</Muted>
+                  <Muted>{invoiceTimeline(inv)}</Muted>
                   <HStack gap={6} style={{ marginTop: 8, flexWrap: 'wrap' }}>
-                    <Pill label={inv.status === 'paid' ? 'Paid' : 'Awaiting payment'} tone={inv.status === 'paid' ? 'green' : 'amber'} />
-                    <Pill label={inv.quickbooks === 'synced' ? 'In QuickBooks' : inv.quickbooks === 'pending' ? 'QuickBooks syncing' : 'Not in QuickBooks'} tone="neutral" />
-                    {inv.status === 'sent' ? (
-                      <Pressable onPress={() => markPaid(inv.id)} hitSlop={8} style={{ marginLeft: 'auto' }}>
-                        <Body style={{ color: colors.accent, fontWeight: '700' }}>Mark paid</Body>
-                      </Pressable>
+                    <Pill {...statusPill(inv)} />
+                    {inv.fundedAt ? <Pill label={`Funded ${formatMoney(inv.fundedAmount ?? inv.total)}`} tone="blue" icon="cash-outline" /> : null}
+                    {data.settings.integrations.quickbooks || qb !== 'not_connected' ? (
+                      <Pill label={qb === 'synced' ? 'In QuickBooks' : qb === 'error' ? 'QuickBooks failed' : qb === 'voided' ? 'Voided in QuickBooks' : qb === 'deleted' ? 'Deleted in QuickBooks' : 'Not in QuickBooks'} tone={qb === 'synced' ? 'neutral' : qb === 'not_connected' ? 'neutral' : 'red'} />
+                    ) : null}
+                  </HStack>
+                  {inv.qboError && qb !== 'synced' ? <Muted style={{ color: colors.red, marginTop: 4 }}>{inv.qboError}</Muted> : null}
+                  <HStack gap={14} style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                    {inv.status === 'exported' ? (
+                      <Link label="Mark submitted" busy={rowBusy === `s${inv.id}`} onPress={() => router.push({ pathname: '/submitted', params: { ids: inv.id } })} />
+                    ) : null}
+                    {inv.status === 'sent' && !inv.fundedAt && data.settings.billingMode !== 'direct' ? (
+                      <Link label="Mark funded" busy={rowBusy === `f${inv.id}`} onPress={() => act(`f${inv.id}`, () => markFunded(inv.id))} />
+                    ) : null}
+                    {inv.status === 'sent' ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => act(`p${inv.id}`, () => markPaid(inv.id))} /> : null}
+                    {data.settings.integrations.quickbooks && qb !== 'synced' ? (
+                      <Link label={qb === 'error' ? 'Retry QuickBooks' : 'Sync to QuickBooks'} busy={rowBusy === `q${inv.id}`} onPress={() => act(`q${inv.id}`, () => syncQuickBooks(inv.id))} />
                     ) : null}
                   </HStack>
                 </Card>
@@ -135,6 +167,30 @@ export default function Billing() {
       ) : null}
     </Screen>
   );
+}
+
+function Link({ label, onPress, busy }: { label: string; onPress: () => void; busy?: boolean }) {
+  return (
+    <Pressable onPress={busy ? undefined : onPress} hitSlop={8} accessibilityRole="button">
+      <Body style={{ color: colors.accent, fontWeight: '700', opacity: busy ? 0.5 : 1 }}>{busy ? `${label}…` : label}</Body>
+    </Pressable>
+  );
+}
+
+function statusPill(inv: Invoice): { label: string; tone: 'green' | 'amber' | 'blue' | 'neutral' } {
+  if (inv.status === 'paid') return { label: inv.amountPaid !== undefined && inv.amountPaid < inv.total ? `Paid ${formatMoney(inv.amountPaid)} (short)` : 'Paid', tone: 'green' };
+  if (inv.status === 'exported') return { label: 'Exported · upload pending', tone: 'amber' };
+  return { label: inv.fundedAt ? 'Awaiting broker payment' : 'Submitted · awaiting funding', tone: 'amber' };
+}
+
+function invoiceTimeline(inv: Invoice) {
+  const via = inv.sentVia === 'ftp' ? 'FTP' : inv.sentVia === 'upload' ? 'portal upload' : inv.sentVia === 'broker_email' ? 'email to broker' : 'email';
+  const parts = [
+    inv.exportedAt ? `Exported ${fmtDay(inv.exportedAt)}` : '',
+    inv.sentAt ? `Submitted ${fmtDay(inv.sentAt)} by ${via}${inv.submissionRef ? ` (#${inv.submissionRef})` : ''}` : '',
+    inv.paidAt ? `Paid ${fmtDay(inv.paidAt)}` : '',
+  ].filter(Boolean);
+  return parts.join(' · ');
 }
 
 const st = StyleSheet.create({

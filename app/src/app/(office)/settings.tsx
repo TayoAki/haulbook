@@ -1,13 +1,19 @@
+import { datUrl } from '../../lib/format';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { getApi } from '../../api';
 import { auth } from '../../api/http';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
-import type { SubmitMethod } from '../../types';
+import type { OfficeUser, SubmitMethod } from '../../types';
+
+const ZONES = [
+  { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
+  { value: 'America/Phoenix', label: 'Arizona' }, { value: 'America/Los_Angeles', label: 'Pacific' },
+];
 
 export default function Settings() {
   const { data, updateSettings, saveFactorFtp, signOut, session, refresh } = useStore();
@@ -18,6 +24,9 @@ export default function Settings() {
   const [ftp, setFtp] = useState({ host: '', user: '', password: '', folder: '' });
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [team, setTeam] = useState<OfficeUser[]>([]);
+  const [invite, setInvite] = useState({ name: '', email: '', password: '' });
+  useEffect(() => { getApi().officeUsers().then(setTeam).catch(() => {}); }, [session?.token]);
   useEffect(() => {
     if (s) {
       setCompany({ name: s.companyName, mc: s.mcNumber });
@@ -68,8 +77,22 @@ export default function Settings() {
         <Row label="Review before sending" sub="Tick each packet before it goes to the factor" icon="eye-outline" right={<Toggle value={s.requireApproval} onChange={(v) => updateSettings({ requireApproval: v })} />} last />
       </Card>
 
-      <SectionTitle title="Factoring" />
-      <Card style={{ gap: 12 }}>
+      <SectionTitle title="How you get paid" />
+      <Card style={{ gap: 10 }}>
+        <Chips<'factor' | 'direct'>
+          value={s.billingMode ?? 'factor'}
+          onChange={(v) => run('mode', () => updateSettings({ billingMode: v }), v === 'direct' ? 'Invoices will be emailed to each broker.' : 'Packets will go to your factoring company.')}
+          options={[{ value: 'factor', label: 'Factoring company', icon: 'business-outline' }, { value: 'direct', label: 'Bill brokers directly', icon: 'mail-outline' }]}
+        />
+        {s.billingMode === 'direct' ? (
+          <Muted>Each invoice packet is emailed to the broker's billing email (set it on the Brokers page). Payments are tracked here; mark short pays with the amount received.</Muted>
+        ) : null}
+        <Muted>End-of-day report time zone</Muted>
+        <Chips<string> value={s.timeZone ?? 'America/Chicago'} onChange={(v) => run('tz', () => updateSettings({ timeZone: v }), 'Time zone saved.')} options={ZONES} />
+      </Card>
+
+      {s.billingMode === 'direct' ? null : <SectionTitle title="Factoring" />}
+      {s.billingMode === 'direct' ? null : <Card style={{ gap: 12 }}>
         <HStack style={{ justifyContent: 'space-between' }}>
           <Muted>Factoring company</Muted>
           <Pill label={s.factorName || 'Not set'} tone="blue" />
@@ -77,13 +100,18 @@ export default function Settings() {
         <Muted>How packets reach them</Muted>
         <Chips<SubmitMethod>
           value={s.factorMethod}
-          onChange={(v) => run('method', () => updateSettings({ factorMethod: v }), v === 'ftp' ? 'Packets will go by FTP.' : 'Packets will go by email.')}
+          onChange={(v) => run('method', () => updateSettings({ factorMethod: v }), v === 'export' ? 'You will export packets and upload them in the factor portal.' : v === 'ftp' ? 'Packets will go by FTP.' : 'Packets will go by email.')}
           options={[
+            { value: 'export', label: 'Export & upload', icon: 'download-outline' },
             { value: 'email', label: 'Email', icon: 'mail-outline' },
-            { value: 'ftp', label: 'FTP (RTS)', icon: 'server-outline' },
+            { value: 'ftp', label: 'FTP', icon: 'server-outline' },
           ]}
         />
-        {s.factorMethod === 'email' ? (
+        {s.factorMethod === 'export' ? (
+          <Muted>
+            HaulBook builds one PDF for the batch (invoice, rate con and signed POD for each load) plus a CSV schedule. Upload them in {s.factorName || 'your factor'}'s portal, then record the schedule number in Billing. Use FTP only once {s.factorName || 'your factor'} has set up a transfer for your MC number.
+          </Muted>
+        ) : s.factorMethod === 'email' ? (
           <>
             <Field label="Factor's submission email" value={factorEmail} onChangeText={setFactorEmail} autoCapitalize="none" keyboardType="email-address" placeholder="schedules@yourfactor.com" />
             <Button small variant="secondary" title="Save email" style={{ alignSelf: 'flex-start' }} loading={busy === 'fe'} onPress={() => run('fe', () => updateSettings({ factorEmail }), 'Factor email saved.')} />
@@ -91,7 +119,7 @@ export default function Settings() {
           </>
         ) : (
           <>
-            <Muted>RTS Pro takes invoice batches by FTP. Ask your RTS rep to open an FTP integration ticket for your MC number; they send the host, user and password.</Muted>
+            <Muted>Only if {s.factorName || 'your factor'} has set up a file transfer for your MC number. They give you the host, user, password and folder, and confirm how they acknowledge a batch.</Muted>
             {s.integrations.factorFtp ? <Pill label="FTP login saved" tone="green" icon="checkmark" /> : null}
             <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
               <Field style={{ flex: 2 }} label="Host" value={ftp.host} onChangeText={(v) => setFtp({ ...ftp, host: v })} autoCapitalize="none" placeholder="ftp.example.com" />
@@ -105,18 +133,47 @@ export default function Settings() {
               onPress={() => run('ftp', async () => { await saveFactorFtp(ftp); setFtp({ host: '', user: '', password: '', folder: '' }); }, 'FTP login saved. The password is stored on the server and never shown again.')} />
           </>
         )}
+      </Card>}
+
+      <SectionTitle title="Office team" />
+      <Card style={{ gap: 10 }}>
+        {team.map((u) => (
+          <HStack key={u.id} style={{ justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <Body style={{ fontWeight: '600', opacity: u.active ? 1 : 0.5 }}>{u.name}</Body>
+              <Muted>{u.email}</Muted>
+            </View>
+            {live && team.length > 1 ? (
+              <Toggle value={u.active} onChange={(v) => run('u', async () => { await getApi().updateOfficeUser(u.id, { active: v }); setTeam(await getApi().officeUsers()); }, v ? `${u.name} can sign in.` : `${u.name} can no longer sign in.`)} />
+            ) : null}
+          </HStack>
+        ))}
+        <Muted>Give a bookkeeper or second dispatcher their own login instead of sharing yours.</Muted>
+        <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
+          <Field style={{ flex: 1 }} label="Name" value={invite.name} onChangeText={(v) => setInvite({ ...invite, name: v })} />
+          <Field style={{ flex: 1 }} label="Email" value={invite.email} onChangeText={(v) => setInvite({ ...invite, email: v })} autoCapitalize="none" keyboardType="email-address" />
+          <Field style={{ flex: 1 }} label="Temporary password" value={invite.password} onChangeText={(v) => setInvite({ ...invite, password: v })} secureTextEntry hint="8+ characters. Share it with them directly." />
+        </View>
+        <Button small variant="secondary" title="Add office login" style={{ alignSelf: 'flex-start' }} loading={busy === 'inv'} disabled={!invite.name || !invite.email.includes('@') || invite.password.length < 8}
+          onPress={() => run('inv', async () => { await getApi().addOfficeUser(invite); setInvite({ name: '', email: '', password: '' }); setTeam(await getApi().officeUsers()); }, 'Office login added.')} />
       </Card>
 
       <SectionTitle title="Connections" />
       <Card style={{ paddingVertical: 0 }}>
         <Row
           label="QuickBooks Online"
-          sub={s.integrations.quickbooks ? 'Invoices and customers sync when packets are sent' : s.integrations.quickbooksAvailable ? 'Push invoices and customers, pull payment status' : 'Needs QBO_CLIENT_ID / SECRET on the server'}
+          sub={s.integrations.quickbooks ? 'Optional. Approved invoices sync to your QuickBooks company' : s.integrations.quickbooksAvailable ? 'Optional. Invoicing works without it' : 'Optional. Needs QBO_CLIENT_ID / SECRET on the server'}
           icon="calculator-outline"
           right={s.integrations.quickbooks ? <Pill label="Connected" tone="green" /> : <Button small variant="secondary" title="Connect" loading={busy === 'qbo'} disabled={!live || !s.integrations.quickbooksAvailable} onPress={connectQuickBooks} />}
         />
+        {s.integrations.quickbooks ? (
+          <>
+            <Row label="Sync approved invoices automatically" sub="When you export or send a packet" icon="sync-outline" right={<Toggle value={s.quickbooksAutoSync !== false} onChange={(v) => updateSettings({ quickbooksAutoSync: v })} />} />
+            <Row label="Attach the packet PDF" sub="Rate con and signed POD go on the QuickBooks invoice" icon="attach-outline" right={<Toggle value={s.quickbooksAttachPacket !== false} onChange={(v) => updateSettings({ quickbooksAttachPacket: v })} />} />
+          </>
+        ) : null}
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
-        <Row label="DAT load board" sub="Needs a DAT One plan with API access" icon="cloud-download-outline" right={<Pill label="Not connected" />} />
+        <Row label="DAT load board" sub="Find loads on DAT, book them there, then add them here" icon="cloud-download-outline" right={<Button small variant="secondary" title="Open DAT" onPress={() => Linking.openURL(datUrl(s))} />} />
         <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} last />
       </Card>
 

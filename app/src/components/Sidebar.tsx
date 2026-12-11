@@ -22,7 +22,7 @@ export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { i
         </View>
       </View>
 
-      <Pressable onPress={() => router.push('/load/new')} style={({ pressed }) => [st.cta, pressed && { opacity: 0.85 }]}>
+      <Pressable accessibilityRole="button" onPress={() => router.push('/load/new')} style={({ pressed }) => [st.cta, pressed && { opacity: 0.85 }]}>
         <Icon name="add" size={18} color="#fff" />
         <Text style={st.ctaText}>Book a load</Text>
       </Pressable>
@@ -35,7 +35,7 @@ export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { i
           return (
             <View key={it.name}>
               {header ? <Text style={st.section}>{header}</Text> : null}
-              <Pressable
+              <Pressable accessibilityRole="button"
                 onPress={() => { const r = state.routes.find((x) => x.name === it.name); if (r) navigateToTab(r.key); }}
                 style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [st.item, on && st.itemOn, (hovered || pressed) && !on && { backgroundColor: 'rgba(255,255,255,0.06)' }]}
               >
@@ -65,7 +65,7 @@ export function Sidebar({ state, navigateToTab, items }: BottomTabBarProps & { i
           <Text style={st.userName} numberOfLines={1}>{session?.name ?? 'Office'}</Text>
           <Text style={st.userSub}>{loading ? 'Syncing…' : session?.mode === 'live' ? 'Connected' : 'Offline'}</Text>
         </View>
-        <Pressable onPress={async () => { await signOut(); router.replace('/'); }} hitSlop={8} accessibilityLabel="Sign out">
+        <Pressable accessibilityRole="button" onPress={async () => { await signOut(); router.replace('/'); }} hitSlop={8} accessibilityLabel="Sign out">
           <Icon name="log-out-outline" size={18} color="rgba(255,255,255,0.7)" />
         </Pressable>
       </View>

@@ -1,13 +1,14 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getApi } from '../../api';
 import { Text, View } from 'react-native';
 import { StatusPill } from '../../components/domain';
 import { Table } from '../../components/Table';
 import { AdminPage, Banner, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
-import { shortCity } from '../../lib/format';
+import { addDays, formatMoney, shortCity, startOfWeek } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
-import type { Driver } from '../../types';
+import type { Driver, Settlement } from '../../types';
 
 const fmtPhone = (p: string) => (p.length === 10 ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : p);
 
@@ -21,6 +22,26 @@ export default function Drivers() {
   const [err, setErr] = useState<string | null>(null);
   const [pinFor, setPinFor] = useState<string | null>(null);
   const [newPin, setNewPin] = useState('');
+  // Driver pay settlements, a week at a time.
+  const [week, setWeek] = useState(0);
+  const [payFor, setPayFor] = useState<{ week: number; list: Settlement[] } | null>(null);
+  const monday = addDays(startOfWeek(new Date()), week * 7);
+  const pay = payFor?.week === week ? payFor.list : null;
+  useEffect(() => {
+    const from = addDays(startOfWeek(new Date()), week * 7);
+    getApi().settlements(from.toISOString(), addDays(from, 7).toISOString()).then((r) => setPayFor({ week, list: r.drivers })).catch(() => setPayFor({ week, list: [] }));
+  }, [week, data.loads.length]);
+  const payCard = (
+    <>
+      <SectionTitle title={`Driver pay · week of ${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`} action={week < 0 ? 'Next week' : 'Last week'} onAction={() => setWeek(week < 0 ? week + 1 : week - 1)} />
+      <Card style={{ paddingVertical: 0 }}>
+        {pay === null ? <Row label="Loading…" last /> : pay.length ? pay.map((d, i) => (
+          <Row key={d.driverId} label={d.name} sub={`${d.loads} ${d.loads === 1 ? 'load' : 'loads'} · line ${formatMoney(d.linePay)} · extras ${formatMoney(d.extrasPay)}`} value={formatMoney(d.total)} last={i === pay.length - 1} />
+        )) : <Row label="No deliveries this week" last />}
+      </Card>
+      <Muted>Load pay plus approved extras the driver is paid for (detention, fuel and lumper reimbursements…), by delivery date.</Muted>
+    </>
+  );
 
   const current = (d: Driver) =>
     data.loads.find((l) => l.driverId === d.id && l.status === 'in_transit') ?? data.loads.filter((l) => l.driverId === d.id && l.status === 'booked').sort((a, b) => a.pickupAt.localeCompare(b.pickupAt))[0];
@@ -82,6 +103,7 @@ export default function Drivers() {
           ))}
         </Card>
         <Muted>Tap a driver to set a new PIN.</Muted>
+        {payCard}
       </Screen>
     );
   }
@@ -104,6 +126,7 @@ export default function Drivers() {
           { key: 'pin', title: '', width: 110, align: 'right', render: (d) => <Button small variant="secondary" title="New PIN" onPress={() => setPinFor(d.id)} /> },
         ]}
       />
+      {payCard}
       <SectionTitle title="Tip" />
       <Muted>Assign drivers to loads from the load's page. They get a notification on their phone when the app is installed.</Muted>
       <Button small variant="ghost" title="Go to loads" onPress={() => router.push('/schedule')} style={{ alignSelf: 'flex-start' }} />

@@ -2,6 +2,7 @@
 import { sql, row, rows } from './db';
 import { env, has } from './env';
 import { fileUrl, storageKind } from './storage';
+import { defaultSettings } from './billing';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -24,7 +25,11 @@ export async function integrationsFor(companyId: string) {
     factorFtp: set.has('factor_ftp'),
     email: has.email(),
     ai: has.ai(),
-    dat: false,
+    /** POD checks and scan sorting with Jev (needs OpenRouter). */
+    jev: has.jev(),
+    /** DAT: link out to DAT One and book by hand. The licensed DAT API (in-app search) is not connected. */
+    dat: { mode: 'link' as const, url: env.datUrl, api: false },
+    quickbooksWebhooks: !!env.qbo.webhookVerifier,
     storage: storageKind(),
   };
 }
@@ -32,10 +37,14 @@ export async function integrationsFor(companyId: string) {
 export async function settingsOut(companyId: string) {
   const c = await company(companyId);
   if (!c) return null;
+  const d = defaultSettings();
   return {
     companyName: c.name,
     mcNumber: c.mcNumber,
+    ...d,
     ...c.settings,
+    // Charge types added later (lumper, TONU) get their defaults on older companies.
+    rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
     integrations: await integrationsFor(companyId),
   };
 }
@@ -48,11 +57,12 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       sql`select d.* from documents d left join loads l on l.id = d."loadId" where d."companyId" = ${companyId}
           and (l."pickupAt" > now() - interval '120 days' or (d."loadId" is null and d."uploadedAt" > now() - interval '60 days'))`,
       sql`select a.* from accessorials a join loads l on l.id = a."loadId" where a."companyId" = ${companyId} and l."pickupAt" > now() - interval '120 days'`,
-      sql`select id, number, "loadId", lines, total, status, "sentAt", "sentVia", quickbooks, "paidAt" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
+      sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
       sql`select id, name, phone, truck, active from users where "companyId" = ${companyId} and role = 'driver' order by name`,
       sql`select id, name, email, mc from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),
     ]);
+    const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
     return {
       loads: rows(loads),
       documents: rows(documents).map(docOut),
@@ -61,12 +71,13 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       drivers: rows(drivers),
       brokers: rows(brokers),
       settings,
+      paperworkRequests: rows(requests),
     };
   }
-  const loads = rows<any>(await sql`select * from loads where "companyId" = ${companyId} and "driverId" = ${userId} order by "pickupAt" desc limit 200`)
+  const loads = rows<any>(await sql`select * from loads where "companyId" = ${companyId} and ("driverId" = ${userId} or "coDriverId" = ${userId}) order by "pickupAt" desc limit 200`)
     .map(({ rate, invoiceId, ...l }) => l);
   const ids = loads.map((l) => l.id);
-  const [documents, accessorials, me, brokers, settings] = await Promise.all([
+  const [documents, accessorials, me, brokers, settings, requests] = await Promise.all([
     ids.length
       ? sql`select * from documents where "loadId" in ${sql(ids)} or ("uploadedById" = ${userId} and "loadId" is null)`
       : sql`select * from documents where "uploadedById" = ${userId} and "loadId" is null`,
@@ -74,6 +85,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     sql`select id, name, phone, truck from users where id = ${userId}`,
     sql`select id, name from brokers where "companyId" = ${companyId}`,
     settingsOut(companyId),
+    ids.length ? sql`select * from paperwork_requests where "loadId" in ${sql(ids)} and "closedAt" is null order by "createdAt" desc` : [],
   ]);
   return {
     loads,
@@ -82,6 +94,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     invoices: [],
     drivers: rows(me),
     brokers: rows(brokers).map((b: any) => ({ ...b, email: '', mc: '' })),
+    paperworkRequests: rows(requests as any[]),
     // Drivers get the rules (for detention free time) but none of the factoring setup.
     settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations },
   };

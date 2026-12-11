@@ -4,6 +4,9 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { auth, type AuthResult } from '../api/http';
 import { Body, Button, Field, H1, Icon, Label, Muted, Segmented, type IconName } from '../components/ui';
+import { ApiError } from '../api/http';
+import { getLang, setLang, t, useLang } from '../lib/i18n';
+const setLangToggle = () => setLang(getLang() === 'es' ? 'en' : 'es');
 import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
 
@@ -32,6 +35,9 @@ export default function SignIn() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [demoOn, setDemoOn] = useState<boolean | null>(null);
+  const [choices, setChoices] = useState<{ companyId: string; companyName: string }[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useLang();
 
   useEffect(() => {
     auth.health().then((h) => setDemoOn(!!h.demo)).catch(() => setDemoOn(false));
@@ -54,6 +60,11 @@ export default function SignIn() {
       await signInLive(r, { demo });
       router.replace(r.user.role === 'office' ? '/home' : '/trips');
     } catch (e) {
+      // Lease driver at two carriers: pick which one.
+      if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data?.choices)) {
+        setChoices(e.data.choices);
+        return;
+      }
       setErr(e instanceof Error ? e.message : 'Sign-in failed');
     } finally {
       setBusy(null);
@@ -68,16 +79,42 @@ export default function SignIn() {
           <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="username" />
           <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" textContentType="password" onSubmitEditing={() => go('office', () => auth.office(email, password))} />
           <Button title="Sign in" loading={busy === 'office'} disabled={!email || !password} onPress={() => go('office', () => auth.office(email, password))} />
+          <Pressable accessibilityRole="button"
+            hitSlop={6}
+            onPress={async () => {
+              setErr(null);
+              if (!email.includes('@')) return setErr('Type your email above first.');
+              try {
+                await auth.forgotPassword(email);
+                setNote(`If ${email} has an account, a reset link is on its way.`);
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : 'Could not send the reset email');
+              }
+            }}
+          >
+            <Muted style={{ textAlign: 'center' }}>Forgot password?</Muted>
+          </Pressable>
+          {note ? <Muted style={{ textAlign: 'center', color: colors.green }}>{note}</Muted> : null}
         </>
       ) : (
         <>
-          <Field label="Phone number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="(214) 555-0142" autoComplete="tel" />
-          <Field label="PIN" value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={8} hint="Your office gives you a 4–8 digit PIN" onSubmitEditing={() => go('driver', () => auth.driver(phone, pin))} />
-          <Button title="Sign in" loading={busy === 'driver'} disabled={!phone || pin.length < 4} onPress={() => go('driver', () => auth.driver(phone, pin))} />
+          <Field label={t('Phone number')} value={phone} onChangeText={(v) => { setPhone(v); setChoices(null); }} keyboardType="phone-pad" placeholder="(214) 555-0142" autoComplete="tel" />
+          <Field label="PIN" value={pin} onChangeText={(v) => { setPin(v); setChoices(null); }} keyboardType="number-pad" secureTextEntry maxLength={8} hint={t('Your office gives you a 4–8 digit PIN')} onSubmitEditing={() => go('driver', () => auth.driver(phone, pin))} />
+          {choices ? (
+            <View style={{ gap: 8 }}>
+              <Body style={{ fontWeight: '700' }}>{t('You drive for more than one carrier. Pick one.')}</Body>
+              {choices.map((c) => (
+                <Button key={c.companyId} title={c.companyName} variant="secondary" loading={busy === c.companyId} onPress={() => go(c.companyId, () => auth.driver(phone, pin, c.companyId))} />
+              ))}
+            </View>
+          ) : (
+            <Button title={t('Sign in')} loading={busy === 'driver'} disabled={!phone || pin.length < 4} onPress={() => go('driver', () => auth.driver(phone, pin))} />
+          )}
+          <Pressable accessibilityRole="button" onPress={() => setLangToggle()} hitSlop={6}><Muted style={{ textAlign: 'center' }}>English · Español</Muted></Pressable>
         </>
       )}
       {err ? <Text style={st.err}>{err}</Text> : null}
-      <Pressable onPress={() => router.push('/setup')} hitSlop={6}>
+      <Pressable accessibilityRole="button" onPress={() => router.push('/setup')} hitSlop={6}>
         <Muted style={{ textAlign: 'center', marginTop: 4 }}>New carrier? <Text style={{ color: colors.accent, fontWeight: '700' }}>Set up your company</Text></Muted>
       </Pressable>
     </View>
@@ -91,7 +128,7 @@ export default function SignIn() {
         <>
           <Muted style={{ color: colors.amber }}>Can't reach the live server from here, so the demo runs offline: same screens, sample data kept in this browser tab.</Muted>
           {DEMOS.map((d) => (
-            <Pressable key={d.as} onPress={() => signInOffline(d.as === 'office' ? 'office' : 'driver', OFFLINE_DRIVER[d.as]).then(() => router.replace(d.as === 'office' ? '/home' : '/trips'))} style={({ pressed }) => [st.choice, pressed && { opacity: 0.8 }]}>
+            <Pressable accessibilityRole="button" key={d.as} onPress={() => signInOffline(d.as === 'office' ? 'office' : 'driver', OFFLINE_DRIVER[d.as]).then(() => router.replace(d.as === 'office' ? '/home' : '/trips'))} style={({ pressed }) => [st.choice, pressed && { opacity: 0.8 }]}>
               <Icon name={d.icon} size={24} color={d.as === 'office' ? colors.accent : colors.ink} />
               <View style={{ flex: 1 }}>
                 <Text style={st.choiceTitle}>{d.title}</Text>
@@ -103,7 +140,7 @@ export default function SignIn() {
         </>
       ) : (
         DEMOS.map((d) => (
-          <Pressable key={d.as} disabled={!!busy} onPress={() => go(d.as, () => auth.demo(d.as), true)} style={({ pressed }) => [st.choice, pressed && { opacity: 0.8 }]}>
+          <Pressable key={d.as} accessibilityRole="button" accessibilityLabel={`${d.title}. ${d.sub}`} disabled={!!busy} onPress={() => go(d.as, () => auth.demo(d.as), true)} style={({ pressed }) => [st.choice, pressed && { opacity: 0.8 }]}>
             <Icon name={d.icon} size={24} color={d.as === 'office' ? colors.accent : colors.ink} />
             <View style={{ flex: 1 }}>
               <Text style={st.choiceTitle}>{d.title}</Text>
@@ -114,7 +151,7 @@ export default function SignIn() {
         ))
       )}
       {demoOn ? (
-        <Pressable onPress={() => setDemoOn(false)} hitSlop={6} style={{ marginTop: 4 }}>
+        <Pressable accessibilityRole="button" onPress={() => setDemoOn(false)} hitSlop={6} style={{ marginTop: 4 }}>
           <Muted style={{ textAlign: 'center', textDecorationLine: 'underline' }}>Use the offline demo instead (no server, data resets)</Muted>
         </Pressable>
       ) : null}

@@ -1,12 +1,13 @@
 import { Hono } from 'hono';
-import { AiUnavailable, checkPod, localToIso, readRateCon } from './ai';
-import { checkSecret, hashSecret, issueToken, normPhone, officeOnly, requireAuth, type Env } from './auth';
-import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialType } from './billing';
+import { AiUnavailable, checkPod, classifyDocument, localToIso, readRateCon } from './ai';
+import { checkSecret, hashSecret, issueToken, lockedFor, normPhone, noteFail, noteOk, officeOnly, requireAuth, type Env } from './auth';
+import { DOC_LABELS, blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
 import { escapeHtml, pushToDevices, sendEmail, uploadBatch, type Attachment, type FtpConfig } from './outbound';
 import { buildPacket } from './packet';
+import { PDFDocument } from 'pdf-lib';
 import * as qbo from './qbo';
 import { seedSample } from './seed';
 import { DEMO_CO, DEMO_USERS, demoEnabled, resetDemo } from './demo';
@@ -17,7 +18,7 @@ export const api = new Hono<Env>();
 
 const MAX_FILE = 15 * 1024 * 1024;
 const DOC_TYPES = new Set(['rate_con', 'pod', 'bol', 'lumper', 'scale', 'other']);
-const ACC_TYPES = new Set(['detention', 'layover', 'extra_stop', 'fuel', 'early_late']);
+const ACC_TYPES = new Set(['detention', 'layover', 'extra_stop', 'fuel', 'early_late', 'lumper', 'tonu']);
 const bad = (msg: string) => ({ error: msg });
 
 class HttpError extends Error {
@@ -42,11 +43,69 @@ async function storeUploads(companyId: string, prefix: string, files: unknown[],
     if (f.size > MAX_FILE) throw new HttpError(422, `${f.name || 'A file'} is over 15 MB.`);
     const type = f.type || 'image/jpeg';
     if (!/^image\/|application\/pdf/.test(type)) throw new HttpError(422, 'Only photos and PDFs can be uploaded.');
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    // iPhone HEIC photos can't be placed in the invoice PDF, so the factor would get a blank page.
+    if (/heic|heif/i.test(type) || isHeic(bytes))
+      throw new HttpError(422, 'This photo is in iPhone HEIC format. Take it with the scanner in HaulBook, or set iPhone Settings > Camera > Formats to Most Compatible.');
     const key = `${companyId}/${prefix}/${id('f')}.${extFor(type)}`;
-    await putFile(key, new Uint8Array(await f.arrayBuffer()), type);
+    await putFile(key, bytes, type);
     pages.push({ key, contentType: type });
   }
   return pages;
+}
+
+function isHeic(b: Uint8Array) {
+  if (b.length < 12) return false;
+  const tag = String.fromCharCode(...b.slice(4, 8));
+  const brand = String.fromCharCode(...b.slice(8, 12));
+  return tag === 'ftyp' && /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand);
+}
+
+/** Replay-safe POSTs: the app sends an Idempotency-Key, and a retried upload returns the first result instead of a duplicate. */
+async function once(c: any, companyId: string, run: () => Promise<{ status: number; body: unknown }>) {
+  const key = String(c.req.header('idempotency-key') ?? '').slice(0, 120);
+  if (!key) { const r = await run(); return c.json(r.body, r.status); }
+  const [claimed] = await sql`insert into idempotency ("companyId", key) values (${companyId}, ${key}) on conflict do nothing returning key`;
+  if (!claimed) {
+    // Same request already done (or still running): wait for its result.
+    for (let i = 0; i < 100; i++) {
+      const [hit] = await sql`select status, body from idempotency where "companyId" = ${companyId} and key = ${key}`;
+      if (hit && hit.status > 0) return c.json(typeof hit.body === 'string' ? JSON.parse(hit.body) : hit.body, hit.status);
+      if (!hit) break;
+      await Bun.sleep(100);
+    }
+    const r = await run();
+    return c.json(r.body, r.status);
+  }
+  try {
+    const r = await run();
+    if (r.status < 300) await sql`update idempotency set status = ${r.status}, body = ${json(r.body)}::jsonb where "companyId" = ${companyId} and key = ${key}`;
+    else await sql`delete from idempotency where "companyId" = ${companyId} and key = ${key}`;
+    return c.json(r.body, r.status);
+  } catch (e) {
+    await sql`delete from idempotency where "companyId" = ${companyId} and key = ${key}`;
+    throw e;
+  }
+}
+
+/** A driver on the load: the assigned driver or the co-driver (team). */
+const onLoad = (load: any, userId: string) => load.driverId === userId || load.coDriverId === userId;
+const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v));
+const TZ_OK = (tz: string) => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
+
+function cleanStops(v: unknown) {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > 10) throw new HttpError(422, 'Stops must be a list of up to 10 stops.');
+  return v.map((x: any) => {
+    if (!x?.city || typeof x.city !== 'string') throw new HttpError(422, 'Each stop needs a city.');
+    if (x.at !== undefined && x.at !== null && x.at !== '' && !isDate(x.at)) throw new HttpError(422, `Stop in ${x.city}: the date is not a date.`);
+    return { city: x.city.trim(), type: x.type === 'delivery' ? 'delivery' : 'pickup', at: x.at || undefined, ref: typeof x.ref === 'string' ? x.ref.trim() : undefined };
+  });
+}
+
+async function sameCompanyUser(companyId: string, userId: unknown) {
+  const [u] = await sql`select 1 from users where id = ${String(userId)} and "companyId" = ${companyId} and active`;
+  return !!u;
 }
 
 const asFiles = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []);
@@ -68,13 +127,13 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
 api.post('/auth/setup', async (c) => {
   const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean }>();
-  if (!env.setupKey || b.setupKey !== env.setupKey) return c.json(bad('Setup key is wrong.'), 403);
+  if (!env.openSignup && (!env.setupKey || b.setupKey !== env.setupKey)) return c.json(bad('Setup key is wrong.'), 403);
   if (!b.companyName?.trim() || !b.email?.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
   const email = b.email.trim().toLowerCase();
   const [exists] = await sql`select 1 from users where email = ${email}`;
@@ -89,16 +148,64 @@ api.post('/auth/setup', async (c) => {
 
 api.post('/auth/office/login', async (c) => {
   const { email, password } = await c.req.json<{ email: string; password: string }>();
+  const k = `office:${(email ?? '').trim().toLowerCase()}`;
+  const wait = lockedFor(k);
+  if (wait) return c.json(bad(`Too many wrong tries. Try again in ${wait} min.`), 429);
   const [u] = await sql`select * from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
-  if (!u || !(await checkSecret(password ?? '', u.passwordHash))) return c.json(bad('Email or password is wrong.'), 401);
+  if (!u || !(await checkSecret(password ?? '', u.passwordHash))) { noteFail(k); return c.json(bad('Email or password is wrong.'), 401); }
+  noteOk(k);
   return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'office' }), user: { id: u.id, name: u.name, role: 'office' } });
 });
 
 api.post('/auth/driver/login', async (c) => {
-  const { phone, pin } = await c.req.json<{ phone: string; pin: string }>();
-  const [u] = await sql`select * from users where phone = ${normPhone(phone ?? '')} and role = 'driver' and active`;
-  if (!u || !(await checkSecret(pin ?? '', u.passwordHash))) return c.json(bad('Phone number or PIN is wrong.'), 401);
+  const { phone, pin, companyId } = await c.req.json<{ phone: string; pin: string; companyId?: string }>();
+  const k = `driver:${normPhone(phone ?? '')}`;
+  const wait = lockedFor(k);
+  if (wait) return c.json(bad(`Too many wrong PINs. Try again in ${wait} min, or ask your office to reset your PIN.`), 429);
+  const cands = await sql`select u.*, co.name as "companyName" from users u join companies co on co.id = u."companyId"
+    where u.phone = ${normPhone(phone ?? '')} and u.role = 'driver' and u.active ${companyId ? sql`and u."companyId" = ${companyId}` : sql``}`;
+  const ok: any[] = [];
+  for (const x of cands) if (await checkSecret(pin ?? '', x.passwordHash)) ok.push(x);
+  if (!ok.length) { noteFail(k); return c.json(bad('Phone number or PIN is wrong.'), 401); }
+  noteOk(k);
+  // Lease drivers who haul for more than one carrier pick which one to sign in to.
+  if (ok.length > 1) return c.json({ error: 'You drive for more than one carrier. Pick one.', choices: ok.map((x) => ({ companyId: x.companyId, companyName: x.companyName })) }, 409);
+  const u = ok[0];
   return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'driver' }), user: { id: u.id, name: u.name, role: 'driver', driverId: u.id } });
+});
+
+/** Forgot password: email a one-hour reset link. Same answer whether or not the email exists. */
+api.post('/auth/password/forgot', async (c) => {
+  const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
+  if (!has.email()) return c.json(bad('Password reset emails need email sending set up on the server (RESEND_API_KEY).'), 501);
+  const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
+  if (u) {
+    const token = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('base64url');
+    const hash = new Bun.CryptoHasher('sha256').update(token).digest('hex');
+    await sql`insert into password_resets ("tokenHash", "userId", "expiresAt") values (${hash}, ${u.id}, now() + interval '1 hour')`;
+    const link = `${env.publicUrl}/v1/auth/password/reset?token=${token}`;
+    await sendEmail([email.trim().toLowerCase()], 'Reset your HaulBook password', `<p>Hi ${escapeHtml(u.name)},</p><p><a href="${link}">Choose a new password</a>. The link works for one hour.</p><p>If you didn't ask for this, ignore this email.</p>`);
+  }
+  return c.json({ ok: true });
+});
+
+const resetPage = (token: string, msg = '') => `<!doctype html><meta name=viewport content="width=device-width"><title>Reset password</title>
+<body style="font:17px system-ui;max-width:420px;margin:60px auto;padding:0 20px"><h2>Choose a new password</h2>${msg ? `<p style="color:#C2362B">${escapeHtml(msg)}</p>` : ''}
+<form method=post><input type=hidden name=token value="${escapeHtml(token)}"><input name=password type=password minlength=8 required placeholder="New password (8+ characters)" style="width:100%;padding:12px;font-size:17px;margin:8px 0">
+<button style="width:100%;padding:12px;font-size:17px;background:#E8590C;color:#fff;border:0;border-radius:10px">Save password</button></form></body>`;
+
+api.get('/auth/password/reset', (c) => c.html(resetPage(c.req.query('token') ?? '')));
+api.post('/auth/password/reset', async (c) => {
+  const isForm = (c.req.header('content-type') ?? '').includes('form');
+  const b: any = isForm ? await c.req.parseBody() : await c.req.json();
+  const token = String(b.token ?? ''), password = String(b.password ?? '');
+  const fail = (m: string, st: 400 | 422 = 400) => (isForm ? c.html(resetPage(token, m), st) : c.json(bad(m), st));
+  if (password.length < 8) return fail('Use at least 8 characters.', 422);
+  const hash = new Bun.CryptoHasher('sha256').update(token).digest('hex');
+  const [r] = await sql`update password_resets set used = true where "tokenHash" = ${hash} and not used and "expiresAt" > now() returning "userId"`;
+  if (!r) return fail('This link has expired or was already used. Ask for a new one.');
+  await sql`update users set "passwordHash" = ${await hashSecret(password)} where id = ${r.userId}`;
+  return isForm ? c.html('<body style="font:17px system-ui;text-align:center;padding:60px"><h2>Password saved</h2><p>Go back to HaulBook and sign in.</p>') : c.json({ ok: true });
 });
 
 /** Demo logins: one tap, no password, demo company only. */
@@ -160,6 +267,25 @@ api.post('/cron/:job', async (c) => {
   return c.json(out);
 });
 
+// QuickBooks webhooks: Intuit posts here when an invoice or payment changes. Answer fast, reconcile after.
+api.post('/integrations/quickbooks/webhook', async (c) => {
+  const raw = await c.req.text();
+  if (!qbo.verifyWebhook(raw, c.req.header('intuit-signature'))) return c.json(bad('Bad signature'), 401);
+  let events: ReturnType<typeof qbo.webhookEvents> = [];
+  try {
+    events = qbo.webhookEvents(JSON.parse(raw));
+  } catch {
+    return c.json(bad('Bad payload'), 400);
+  }
+  const realms = [...new Set(events.filter((e) => ['invoice', 'payment'].includes(e.entity)).map((e) => e.realmId).filter(Boolean))];
+  const work = (async () => {
+    for (const realm of realms) for (const cid of await qbo.companiesForRealm(realm)) await syncPayments(cid).catch((e) => console.error('QuickBooks webhook sync failed', e));
+  })();
+  pendingChecks.add(work);
+  work.finally(() => pendingChecks.delete(work));
+  return c.json({ ok: true });
+});
+
 // ---------------------------------------------------------------- signed in
 
 const app = new Hono<Env>();
@@ -184,8 +310,11 @@ app.get('/snapshot', async (c) => {
 
 // ---- loads
 
-const LOAD_FIELDS = ['loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
+const LOAD_FIELDS = ['source', 'sourceRef', 'loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'coDriverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
+const UNDO_MS = 30 * 60 * 1000;
 const STATUSES = new Set(['booked', 'in_transit', 'delivered', 'invoiced', 'paid']);
+/** Where a load was booked. DAT bookings are made on DAT and entered here by hand. */
+const LOAD_SOURCES = new Set(['dat', 'broker', 'other']);
 
 async function notifyAssigned(companyId: string, driverId: string | undefined, load: any) {
   if (!driverId) return;
@@ -198,17 +327,24 @@ app.post('/loads', officeOnly, async (c) => {
   const b = await c.req.json<any>();
   if (!b.loadNumber || !b.pickupCity || !b.deliveryCity || !(Number(b.rate) > 0) || !b.pickupAt || !b.deliveryAt)
     return c.json(bad('Load number, both cities, both dates and the rate are required.'), 422);
+  if (!isDate(b.pickupAt) || !isDate(b.deliveryAt)) return c.json(bad('Pickup and delivery need real dates and times.'), 422);
+  if (Date.parse(b.deliveryAt) < Date.parse(b.pickupAt)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
+  const stops = cleanStops(b.stops) ?? [];
+  if (!b.allowDuplicate) {
+    const [dup] = await sql`select "pickupAt" from loads where "companyId" = ${s.companyId} and lower("loadNumber") = lower(${String(b.loadNumber).trim()}) limit 1`;
+    if (dup) return c.json({ error: `Load #${b.loadNumber} is already booked. Book it again only if the broker reused the number.`, duplicate: true }, 409);
+  }
+  if (b.coDriverId && !(await sameCompanyUser(s.companyId, b.coDriverId))) return c.json(bad('Co-driver not found'), 422);
   if (b.brokerId) {
     const [br] = await sql`select 1 from brokers where id = ${b.brokerId} and "companyId" = ${s.companyId}`;
     if (!br) return c.json(bad('Broker not found'), 422);
   }
-  if (b.driverId) {
-    const [d] = await sql`select 1 from users where id = ${b.driverId} and "companyId" = ${s.companyId} and role = 'driver'`;
-    if (!d) return c.json(bad('Driver not found'), 422);
-  }
+  // The driver can be a driver login or an office user who also drives (owner-operator).
+  if (b.driverId && !(await sameCompanyUser(s.companyId, b.driverId))) return c.json(bad('Driver not found'), 422);
   const loadId = id('l');
-  await sql`insert into loads (id, "companyId", "loadNumber", "pickupNumber", "brokerId", "driverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", miles, commodity, "weightLbs", notes)
-    values (${loadId}, ${s.companyId}, ${b.loadNumber}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null})`;
+  const source = LOAD_SOURCES.has(b.source) ? b.source : null;
+  await sql`insert into loads (id, "companyId", source, "sourceRef", "loadNumber", "pickupNumber", "brokerId", "driverId", "coDriverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", miles, commodity, "weightLbs", notes, stops)
+    values (${loadId}, ${s.companyId}, ${source}, ${String(b.sourceRef ?? '').trim().slice(0, 60) || null}, ${String(b.loadNumber).trim()}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.coDriverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null}, ${json(stops)}::jsonb)`;
   // Pages already uploaded for AI reading can be attached as the rate confirmation.
   const keys: string[] = (b.rateConKeys ?? []).filter((k: string) => typeof k === 'string' && (k.startsWith(`${s.companyId}/`) || k.startsWith('sample:')));
   if (keys.length) {
@@ -226,19 +362,33 @@ app.patch('/loads/:id', async (c) => {
   const b = await c.req.json<any>();
   let patch: Record<string, unknown> = {};
   if (s.role === 'driver') {
-    if (load.driverId !== s.userId) return c.json(bad('Not your load'), 403);
-    // Drivers can only move their load forward: picked up, then delivered.
+    if (!onLoad(load, s.userId)) return c.json(bad('Not your load'), 403);
+    const recent = (iso?: string) => !!iso && Date.now() - Date.parse(iso) < UNDO_MS;
+    // Drivers move their load forward (picked up, then delivered) and can undo a tap within 30 minutes.
     if (b.status === 'in_transit' && load.status === 'booked') patch = { status: 'in_transit', pickedUpAt: new Date().toISOString() };
     else if (b.status === 'delivered' && load.status === 'in_transit') patch = { status: 'delivered', deliveredAt: new Date().toISOString() };
-    else return c.json(bad('That status change is not allowed.'), 422);
+    else if (b.status === 'in_transit' && load.status === 'delivered' && recent(load.deliveredAt)) patch = { status: 'in_transit', deliveredAt: null };
+    else if (b.status === 'booked' && load.status === 'in_transit' && recent(load.pickedUpAt)) patch = { status: 'booked', pickedUpAt: null };
+    else if (b.status === load.status) patch = {};
+    else return c.json(bad(load.status === 'delivered' ? 'Delivered more than 30 minutes ago. Ask the office to change it.' : 'That status change is not allowed.'), 422);
   } else {
-    for (const k of LOAD_FIELDS) if (k in b) patch[k] = b[k] === '' && (k === 'driverId' || k === 'brokerId') ? null : b[k];
+    for (const k of LOAD_FIELDS) if (k in b) patch[k] = b[k] === '' && (k === 'driverId' || k === 'brokerId' || k === 'coDriverId') ? null : b[k];
+    if ('stops' in b) patch.stops = json(cleanStops(b.stops) ?? []);
     if (patch.status && !STATUSES.has(patch.status as string)) return c.json(bad('Unknown status'), 422);
-    if (patch.driverId) {
-      const [d] = await sql`select 1 from users where id = ${patch.driverId} and "companyId" = ${s.companyId} and role = 'driver'`;
-      if (!d) return c.json(bad('Driver not found'), 422);
+    if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad('Booked from must be dat, broker or other'), 422);
+    if (patch.driverId && !(await sameCompanyUser(s.companyId, patch.driverId))) return c.json(bad('Driver not found'), 422);
+    if (patch.coDriverId && !(await sameCompanyUser(s.companyId, patch.coDriverId))) return c.json(bad('Co-driver not found'), 422);
+    if (patch.brokerId) {
+      const [br] = await sql`select 1 from brokers where id = ${patch.brokerId} and "companyId" = ${s.companyId}`;
+      if (!br) return c.json(bad('Broker not found'), 422);
     }
+    if ('rate' in patch && !(Number(patch.rate) > 0)) return c.json(bad('Rate must be more than 0.'), 422);
+    for (const k of ['pickupAt', 'deliveryAt', 'pickedUpAt', 'deliveredAt'] as const)
+      if (k in patch && patch[k] !== null && !isDate(patch[k])) return c.json(bad(`${k} is not a date.`), 422);
+    const pu = (patch.pickupAt as string) ?? load.pickupAt, de = (patch.deliveryAt as string) ?? load.deliveryAt;
+    if (Date.parse(de) < Date.parse(pu)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
   }
+  if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
   if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${load.id}`;
   if (s.role === 'office' && patch.driverId && patch.driverId !== load.driverId) await notifyAssigned(s.companyId, patch.driverId as string, load);
   return c.json(await loadFor(s.companyId, load.id));
@@ -277,41 +427,55 @@ async function saveDocument(s: { companyId: string; userId: string; role: 'offic
     fields.mentionsLoad = mentionsLoad(ocrText, l);
   }
 
-  // AI check on proof of delivery, before saving, so the office sees the result straight away.
-  let check: unknown = null;
-  if (opts.type === 'pod' && has.ai() && pages.every((p) => !p.sample)) {
-    try {
-      const files = await Promise.all(pages.map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
-      const r = await checkPod(files);
-      check = { legible: r.legible && r.isDeliveryDocument, signed: r.signed, note: r.isDeliveryDocument ? r.note : 'This does not look like a delivery receipt' };
-    } catch (e) {
-      console.error('POD check failed', e);
-    }
-  }
   // A new scan of the POD or rate con replaces the old one on that load.
   if (loadId && (opts.type === 'pod' || opts.type === 'rate_con')) await sql`delete from documents where "loadId" = ${loadId} and type = ${opts.type}`;
   const docId = id('doc');
   await sql`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "uploadedById", "check", "ocrText", fields, "matchedBy")
-    values (${docId}, ${s.companyId}, ${loadId}, ${opts.type}, ${json(pages)}::jsonb, ${s.role}, ${s.userId}, ${check ? json(check) : null}::jsonb, ${ocrText || null}, ${json(fields)}::jsonb, ${matchedBy})`;
+    values (${docId}, ${s.companyId}, ${loadId}, ${opts.type}, ${json(pages)}::jsonb, ${s.role}, ${s.userId}, null::jsonb, ${ocrText || null}, ${json(fields)}::jsonb, ${matchedBy})`;
+  if (loadId) await closeRequests(loadId, opts.type);
+  // AI checks run after the upload is saved, so the driver isn't kept waiting. The office sees the result on its next refresh.
+  if (has.ai() && pages.every((p) => !p.sample)) {
+    const work = documentChecks(docId, opts.type, pages, ocrText).catch((e) => console.error('document checks failed', e));
+    pendingChecks.add(work);
+    work.finally(() => pendingChecks.delete(work));
+  }
   const [d] = await sql`select * from documents where id = ${docId}`;
   return docOut(row(d));
+}
+
+/** In-flight background checks (tests can wait on them). */
+export const pendingChecks = new Set<Promise<unknown>>();
+
+/** Sort an "other" scan by type (Jev, from the phone's text), then check a POD (Jev on the image, vision model if unsure). */
+async function documentChecks(docId: string, type: string, pages: { key: string; contentType: string }[], ocrText: string) {
+  let docType = type;
+  if (type === 'other') {
+    const c = await classifyDocument(ocrText);
+    if (c && c.type !== 'other') {
+      docType = c.type;
+      await sql`update documents set type = ${docType}, fields = coalesce(fields, '{}'::jsonb) || ${json({ typeFrom: 'jev', typeConfidence: c.confidence })}::jsonb where id = ${docId}`;
+    }
+  }
+  if (docType !== 'pod') return;
+  const files = await Promise.all(pages.map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
+  const r = await checkPod(files, ocrText);
+  const check = { legible: r.legible && r.isDeliveryDocument, signed: r.signed, note: r.note, by: r.by };
+  await sql`update documents set "check" = ${json(check)}::jsonb where id = ${docId}`;
 }
 
 app.post('/loads/:id/documents', async (c) => {
   const s = c.get('session');
   const load = await loadFor(s.companyId, c.req.param('id')!);
-  if (s.role === 'driver' && load.driverId !== s.userId) return c.json(bad('Not your load'), 403);
+  if (s.role === 'driver' && !onLoad(load, s.userId)) return c.json(bad('Not your load'), 403);
   const body = await c.req.parseBody({ all: true });
-  const doc = await saveDocument(s, { loadId: load.id, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '' });
-  return c.json(doc, 201);
+  return once(c, s.companyId, async () => ({ status: 201, body: await saveDocument(s, { loadId: load.id, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '' }) }));
 });
 
 /** Scan anything: the server matches it to a load from the text, or it waits in the office inbox. */
 app.post('/documents', async (c) => {
   const s = c.get('session');
   const body = await c.req.parseBody({ all: true });
-  const doc = await saveDocument(s, { loadId: null, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '' });
-  return c.json(doc, 201);
+  return once(c, s.companyId, async () => ({ status: 201, body: await saveDocument(s, { loadId: null, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '' }) }));
 });
 
 /** Office review: accept, ask for a rescan, reject, move to another load or change the type. */
@@ -375,11 +539,22 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
   const body = await c.req.parseBody({ all: true });
   const pages = await storeUploads(s.companyId, 'ratecons', asFiles(body.files), asFiles(body.samples));
   if (!pages.length) return c.json(bad('Upload the rate confirmation first.'), 422);
-  // The demo company (or a sample page) gets a sample reading when the server has no AI key, so the flow can be tried.
-  const useSample = (!has.ai() && s.companyId === DEMO_CO) || pages.every((p) => p.sample);
-  const r = useSample
-    ? demoRateCon()
-    : await readRateCon(await Promise.all(pages.map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType }))));
+  const co = await company(s.companyId);
+  // Sample pages (the demo's "Try with a sample rate con") get a sample reading.
+  let r: Awaited<ReturnType<typeof readRateCon>>;
+  const sample = () => ({ ...demoRateCon(), stops: [] as { city: string; type: 'pickup' | 'delivery' }[], source: 'sample', cost: 0 });
+  if (pages.every((p) => p.sample)) r = sample();
+  else {
+    const files = await Promise.all(pages.filter((p) => !p.sample).map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
+    try {
+      // PDF text + rules first, then a cheap vision model, then a strong one (see ai.ts).
+      r = await readRateCon(files, { carrierMc: co.mcNumber, carrierName: co.name });
+    } catch (e) {
+      // The demo company still gets a reading when the server has no AI key, so the flow can be tried.
+      if (e instanceof AiUnavailable && s.companyId === DEMO_CO) r = sample();
+      else throw e;
+    }
+  }
   // Match the broker by name or MC number, so the office doesn't create duplicates.
   const brokers = rows<any>(await sql`select id, name, mc from brokers where "companyId" = ${s.companyId}`);
   const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -391,7 +566,10 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
       pickupCity: r.pickupCity, pickupAt: localToIso(r.pickupAt) || undefined, deliveryCity: r.deliveryCity, deliveryAt: localToIso(r.deliveryAt) || undefined,
       rate: r.rate || undefined, miles: r.miles || undefined, commodity: r.commodity || undefined, weightLbs: r.weightLbs || undefined,
     },
+    stops: r.stops?.length ? r.stops : undefined,
     lowConfidence: r.lowConfidence,
+    // "rules" = read from the PDF's own text, no AI. Otherwise the model that read it.
+    source: r.source,
     pages: pages.map((p) => (p.sample ? { uri: `sample:${p.sample}`, key: `sample:${p.sample}` } : { key: p.key, uri: fileUrl(p.key) })),
   });
 });
@@ -401,19 +579,25 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
 app.post('/loads/:id/accessorials', async (c) => {
   const s = c.get('session');
   const load = await loadFor(s.companyId, c.req.param('id')!);
-  if (s.role === 'driver' && load.driverId !== s.userId) return c.json(bad('Not your load'), 403);
+  if (s.role === 'driver' && !onLoad(load, s.userId)) return c.json(bad('Not your load'), 403);
   const body = await c.req.parseBody({ all: true });
-  const r = JSON.parse(String(body.data ?? '{}'));
-  if (!ACC_TYPES.has(r.type)) return c.json(bad('Unknown extra charge type'), 422);
+  let r: any;
+  try { r = JSON.parse(String(body.data ?? '{}')); } catch { return c.json(bad('The request was cut off. Send it again.'), 422); }
+  if (!r || !ACC_TYPES.has(r.type)) return c.json(bad('Unknown extra charge type'), 422);
+  for (const k of ['arrivedAt', 'departedAt'] as const) if (r[k] && !isDate(r[k])) return c.json(bad('Check-in and check-out need real times.'), 422);
+  if ((r.type === 'fuel' || r.type === 'lumper') && !(Number(r.amountPaid) > 0)) return c.json(bad('Enter the amount you paid.'), 422);
+  return once(c, s.companyId, async () => {
   const receipt = await storeUploads(s.companyId, `loads/${load.id}/receipts`, asFiles(body.files), asFiles(body.samples));
   const co = await company(s.companyId);
-  const priced = priceFromRule(r, co.settings.rules[r.type as AccessorialType]);
+  const rule: AccessorialRule = co.settings.rules?.[r.type as AccessorialType] ?? defaultSettings().rules[r.type as AccessorialType];
+  const priced = priceFromRule(r, rule);
   const accId = id('a');
   await sql`insert into accessorials (id, "companyId", "loadId", type, "arrivedAt", "departedAt", days, "amountPaid", "minutesOff", "stopCity", note, receipt, unit, quantity, "customerRate", "driverRate", "billCustomer", "payDriver")
     values (${accId}, ${s.companyId}, ${load.id}, ${r.type}, ${r.arrivedAt ?? null}, ${r.departedAt ?? null}, ${r.days ?? null}, ${r.amountPaid ?? null}, ${r.minutesOff ?? null}, ${r.stopCity ?? null}, ${r.note ?? null},
             ${receipt.length ? json(receipt) : null}::jsonb, ${priced.unit}, ${priced.quantity}, ${priced.customerRate}, ${priced.driverRate}, ${priced.billCustomer}, ${priced.payDriver})`;
   const [a] = await sql`select * from accessorials where id = ${accId}`;
-  return c.json(accOut(row(a)), 201);
+  return { status: 201, body: accOut(row(a)) };
+  });
 });
 
 app.patch('/accessorials/:id', officeOnly, async (c) => {
@@ -437,6 +621,13 @@ async function loadContext(companyId: string, loadId: string) {
     load.brokerId ? sql`select * from brokers where id = ${load.brokerId}` : [],
   ]);
   return { load, docs: rows<any>(docs), accs: rows<any>(accs), broker: brokerRows[0] ? row<any>(brokerRows[0]) : undefined };
+}
+
+/** The POD's AI check runs after upload. Hold the packet for up to 2 minutes while it runs; after that, don't block on it. */
+function podChecking(docs: any[]) {
+  const pod = docs.find((d) => d.type === 'pod');
+  if (!pod || pod.check || !has.ai() || (pod.pages ?? []).some((p: any) => p.sample)) return [];
+  return Date.now() - Date.parse(pod.uploadedAt) < 120_000 ? ['POD check still running, try again in a minute'] : [];
 }
 
 async function nextNumber(companyId: string) {
@@ -466,7 +657,7 @@ async function packetFor(companyId: string, loadId: string, inv: any) {
   const { load, docs, broker } = await loadContext(companyId, loadId);
   const ordered = ['rate_con', 'pod', 'bol', 'lumper', 'scale'].flatMap((t) => docs.filter((d) => d.type === t));
   const pdf = await buildPacket({
-    company: { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.factorName },
+    company: { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.billingMode === 'direct' ? co.name : co.settings.factorName },
     broker,
     load,
     invoice: { number: inv.number, lines: inv.lines, total: inv.total, date: inv.sentAt ?? new Date().toISOString() },
@@ -494,9 +685,19 @@ app.post('/packets/send', officeOnly, async (c) => {
   const { loadIds } = await c.req.json<{ loadIds: string[] }>();
   if (!loadIds?.length) return c.json(bad('Pick at least one load.'), 422);
   const co = await company(s.companyId);
-  const method: 'email' | 'ftp' = co.settings.factorMethod;
+  const direct = co.settings.billingMode === 'direct';
+  const method: 'email' | 'ftp' | 'broker_email' | 'export' = direct ? 'broker_email' : co.settings.factorMethod ?? 'export';
+  if (method === 'export') return c.json(bad(`${co.settings.factorName || 'Your factor'} is set up for upload: export the packets and upload them in their portal.`), 409);
   let ftp: FtpConfig | null = null;
-  if (method === 'ftp') {
+  if (direct) {
+    if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
+    const noEmail: string[] = [];
+    for (const lid of loadIds) {
+      const { load, broker } = await loadContext(s.companyId, lid);
+      if (!broker?.email) noEmail.push(`#${load.loadNumber}`);
+    }
+    if (noEmail.length) return c.json(bad(`Add the broker's billing email for ${noEmail.join(', ')} first.`), 422);
+  } else if (method === 'ftp') {
     const [r] = await sql`select data from integrations where "companyId" = ${s.companyId} and provider = 'factor_ftp'`;
     ftp = r ? (typeof r.data === 'string' ? JSON.parse(r.data) : r.data) : null;
     if (!ftp) return c.json(bad('Add your factor FTP details in Settings first.'), 422);
@@ -507,7 +708,7 @@ app.post('/packets/send', officeOnly, async (c) => {
   const problems: string[] = [];
   for (const lid of loadIds) {
     const { load, docs, accs } = await loadContext(s.companyId, lid);
-    const b = blockers(load, docs, accs);
+    const b = [...blockers(load, docs, accs), ...podChecking(docs)];
     if (b.length) problems.push(`#${load.loadNumber}: ${b.join(', ')}`);
   }
   if (problems.length) return c.json(bad(`Not ready: ${problems.join('; ')}`), 422);
@@ -529,6 +730,19 @@ app.post('/packets/send', officeOnly, async (c) => {
   try {
     if (s.companyId === DEMO_CO) {
       // Demo company: packets are built and stored, but nothing leaves the server.
+    } else if (direct) {
+      // Direct billing: one email per broker, with that broker's invoices attached.
+      const byBroker = new Map<string, typeof sent>();
+      sent.forEach((x) => { const k = x.broker!.email; byBroker.set(k, [...(byBroker.get(k) ?? []), x]); });
+      for (const [to, list] of byBroker) {
+        const sum = list.reduce((t, x) => t + x.inv.total, 0);
+        await sendEmail(
+          [to],
+          `${co.name} (${co.mcNumber}) - invoice${list.length === 1 ? '' : 's'} ${list.map((x) => x.inv.number).join(', ')} - $${sum.toFixed(2)}`,
+          `<p>Please find attached ${list.length === 1 ? 'our invoice' : `${list.length} invoices`} with the rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${list.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('')}</table><p><b>Total $${sum.toFixed(2)}</b></p><p>Remit to ${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p>`,
+          list.map((x) => attachments[sent.indexOf(x)]),
+        );
+      }
     } else if (method === 'ftp') await uploadBatch(ftp!, [...attachments, schedule]);
     else {
       const rowsHtml = sent.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td>${escapeHtml(x.broker?.name ?? '')}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('');
@@ -541,37 +755,202 @@ app.post('/packets/send', officeOnly, async (c) => {
     }
   } catch (e) {
     await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok, detail) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, false, ${String(e)})`;
-    return c.json(bad(`Could not send to ${co.settings.factorName}: ${(e as Error).message}`), 502);
+    return c.json(bad(`Could not send to ${direct ? 'the broker' : co.settings.factorName}: ${(e as Error).message}`), 502);
   }
 
   const now = new Date().toISOString();
-  const qboOn = !!(await qbo.load(s.companyId));
   for (const x of sent) {
-    let quickbooks = 'not_connected';
-    let qboId: string | null = null;
-    if (qboOn && x.broker) {
-      try {
-        const customerId = await qbo.ensureCustomer(s.companyId, x.broker);
-        if (!x.broker.qboCustomerId) await sql`update brokers set "qboCustomerId" = ${customerId} where id = ${x.broker.id}`;
-        qboId = await qbo.pushInvoice(s.companyId, { number: x.inv.number, lines: x.inv.lines, date: now }, customerId, x.broker.email || undefined);
-        quickbooks = 'synced';
-      } catch (e) {
-        console.error('QuickBooks push failed', e);
-        quickbooks = 'error';
-      }
-    }
-    await sql`update invoices set status = 'sent', "sentAt" = ${now}, "sentVia" = ${method}, quickbooks = ${quickbooks}, "qboId" = ${qboId}, "packetKey" = ${x.key} where id = ${x.inv.id}`;
+    await sql`update invoices set status = 'sent', "sentAt" = ${now}, "sentVia" = ${method}, "packetKey" = ${x.key} where id = ${x.inv.id}`;
     await sql`update loads set status = 'invoiced' where id = ${x.load.id}`;
   }
   await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, true)`;
-  const out = await sql`select id, number, "loadId", lines, total, status, "sentAt", "sentVia", quickbooks from invoices where id in ${sql(sent.map((x) => x.inv.id))}`;
-  return c.json(rows(out));
+  await autoSync(s.companyId, sent.map((x) => x.inv.id));
+  return c.json(await invoicesOut(sent.map((x) => x.inv.id)));
+});
+
+const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "paidAt", "amountPaid"`;
+async function invoicesOut(ids: string[]) {
+  if (!ids.length) return [];
+  return rows(await sql`select ${INVOICE_COLS} from invoices where id in ${sql(ids)} order by number`);
+}
+
+/**
+ * Export packets for a factor you upload to by hand (RTS Pro and most factors): one merged PDF for the batch,
+ * each invoice's packet in order, plus a CSV schedule. The invoices are then "exported" until the biller
+ * records that they were submitted.
+ */
+app.post('/packets/export', officeOnly, async (c) => {
+  const s = c.get('session');
+  const { loadIds } = await c.req.json<{ loadIds: string[] }>();
+  if (!loadIds?.length) return c.json(bad('Pick at least one load.'), 422);
+  const problems: string[] = [];
+  for (const lid of loadIds) {
+    const { load, docs, accs } = await loadContext(s.companyId, lid);
+    // Already exported (a re-download) is fine; anything not delivered with its paperwork is not.
+    const [prev] = await sql`select status from invoices where "loadId" = ${lid} and status = 'exported' limit 1`;
+    const b = prev ? [] : [...blockers(load, docs, accs), ...podChecking(docs)];
+    if (b.length) problems.push(`#${load.loadNumber}: ${b.join(', ')}`);
+  }
+  if (problems.length) return c.json(bad(`Not ready: ${problems.join('; ')}`), 422);
+
+  const merged = await PDFDocument.create();
+  const csv = ['invoice_number,load_number,broker,broker_mc,amount,pickup_city,delivery_city,delivered'];
+  const invIds: string[] = [];
+  let total = 0;
+  const now = new Date().toISOString();
+  for (const lid of loadIds) {
+    const [prev] = await sql`select * from invoices where "loadId" = ${lid} and status = 'exported' order by "createdAt" desc limit 1`;
+    const inv = prev ? row<any>(prev) : await draftInvoice(s.companyId, lid);
+    const p = await packetFor(s.companyId, lid, inv);
+    const src = await PDFDocument.load(p.pdf);
+    for (const pg of await merged.copyPages(src, src.getPageIndices())) merged.addPage(pg);
+    csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', Number(inv.total).toFixed(2), p.load.pickupCity, p.load.deliveryCity, (p.load.deliveredAt ?? '').slice(0, 10)]
+      .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+    await sql`update invoices set status = 'exported', "exportedAt" = coalesce("exportedAt", ${now}), "packetKey" = ${p.key} where id = ${inv.id}`;
+    await sql`update loads set status = 'invoiced' where id = ${lid}`;
+    invIds.push(inv.id);
+    total += Number(inv.total);
+  }
+  const exportId = id('exp');
+  const stamp = now.slice(0, 10);
+  const pdfKey = `${s.companyId}/exports/${stamp}_${exportId}.pdf`;
+  const csvKey = `${s.companyId}/exports/${stamp}_${exportId}.csv`;
+  await putFile(pdfKey, await merged.save(), 'application/pdf');
+  await putFile(csvKey, new TextEncoder().encode(csv.join('\n')), 'text/csv');
+  await sql`insert into exports (id, "companyId", "invoiceIds", "pdfKey", "csvKey", total) values (${exportId}, ${s.companyId}, ${json(invIds)}::jsonb, ${pdfKey}, ${csvKey}, ${total})`;
+  await autoSync(s.companyId, invIds);
+  return c.json({ id: exportId, count: invIds.length, total: Math.round(total * 100) / 100, pdfUrl: fileUrl(pdfKey, 3600), csvUrl: fileUrl(csvKey, 3600), invoices: await invoicesOut(invIds) }, 201);
+});
+
+/** Earlier exports, to download a batch again. */
+app.get('/exports', officeOnly, async (c) => {
+  const r = rows<any>(await sql`select * from exports where "companyId" = ${c.get('session').companyId} order by "createdAt" desc limit 30`);
+  return c.json(r.map((x) => ({ id: x.id, createdAt: x.createdAt, count: (x.invoiceIds ?? []).length, total: x.total, pdfUrl: fileUrl(x.pdfKey, 3600), csvUrl: fileUrl(x.csvKey, 3600) })));
+});
+
+/** The biller uploaded the exported packets in the factor's portal: record it, with the factor's batch or schedule number. */
+app.post('/invoices/submitted', officeOnly, async (c) => {
+  const s = c.get('session');
+  const b = await c.req.json<{ invoiceIds: string[]; reference?: string }>();
+  if (!b.invoiceIds?.length) return c.json(bad('Pick the invoices you submitted.'), 422);
+  const r = await sql`update invoices set status = 'sent', "sentAt" = now(), "sentVia" = 'upload', "submissionRef" = ${(b.reference ?? '').trim().slice(0, 80) || null}
+    where "companyId" = ${s.companyId} and id in ${sql(b.invoiceIds)} and status = 'exported' returning id`;
+  if (!r.length) return c.json(bad('None of those invoices are waiting to be submitted.'), 409);
+  await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok, detail) values (${id('sub')}, ${s.companyId}, 'upload', ${json(r.map((x: any) => x.id))}::jsonb, true, ${b.reference ?? null})`;
+  return c.json(await invoicesOut(r.map((x: any) => x.id)));
+});
+
+/** The factor advanced the money. Separate from paid (the broker paying the factor, or you when billing direct). */
+app.post('/invoices/:id/funded', officeOnly, async (c) => {
+  const s = c.get('session');
+  const b = await c.req.json<{ amount?: number }>().catch(() => ({}) as { amount?: number });
+  const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  if (!cur) return c.json(bad('Not found'), 404);
+  if (cur.status !== 'sent' && cur.status !== 'paid') return c.json(bad('Record the submission first. Only submitted invoices can be funded.'), 409);
+  const amount = b.amount === undefined ? Number(cur.total) : Number(b.amount);
+  if (!(amount > 0)) return c.json(bad('Enter the amount funded.'), 422);
+  await sql`update invoices set "fundedAt" = now(), "fundedAmount" = ${amount} where id = ${cur.id}`;
+  return c.json((await invoicesOut([cur.id]))[0]);
+});
+
+// ---- QuickBooks sync (optional). Approved invoices = exported or sent.
+
+async function autoSync(companyId: string, invIds: string[]) {
+  const co = await company(companyId);
+  if (co.settings?.quickbooksAutoSync === false || !(await qbo.load(companyId))) return;
+  for (const i of invIds) await syncToQuickBooks(companyId, i).catch(() => {});
+}
+
+/** Create or update one invoice in QuickBooks and attach its packet. Retrying is safe. */
+async function syncToQuickBooks(companyId: string, invId: string) {
+  const [r] = await sql`select * from invoices where id = ${invId} and "companyId" = ${companyId}`;
+  if (!r) throw new HttpError(404, 'Not found');
+  const inv = row<any>(r);
+  if (inv.status === 'draft') throw new HttpError(409, 'Approve the invoice (export or send it) before it goes to QuickBooks.');
+  const { broker } = await loadContext(companyId, inv.loadId);
+  if (!broker) {
+    await sql`update invoices set quickbooks = 'error', "qboError" = 'Add the broker to this load first.' where id = ${invId}`;
+    throw new HttpError(422, 'Add the broker to this load first.');
+  }
+  try {
+    const customerId = await qbo.ensureCustomer(companyId, broker);
+    if (!broker.qboCustomerId) await sql`update brokers set "qboCustomerId" = ${customerId} where id = ${broker.id}`;
+    const date = inv.exportedAt ?? inv.sentAt ?? new Date().toISOString();
+    const res = await qbo.upsertInvoice(companyId, { number: inv.number, lines: inv.lines, date, qboId: inv.qboId }, customerId, broker.email || undefined);
+    // Save the QuickBooks id straight away, so a failed attachment retry still updates the same invoice.
+    await sql`update invoices set "qboId" = ${res.id} where id = ${invId}`;
+    const co = await company(companyId);
+    if (co.settings?.quickbooksAttachPacket !== false && inv.packetKey && !inv.qboAttachableId) {
+      const f = await getFile(inv.packetKey);
+      if (f) {
+        const att = await qbo.attachPdf(companyId, res.id, `${inv.number}.pdf`, f.data);
+        await sql`update invoices set "qboAttachableId" = ${att} where id = ${invId}`;
+      }
+    }
+    await sql`update invoices set quickbooks = 'synced', "qboError" = null, "qboSyncedAt" = now() where id = ${invId}`;
+  } catch (e) {
+    const msg = (e as Error).message.slice(0, 300);
+    console.error('QuickBooks sync failed', msg);
+    await sql`update invoices set quickbooks = 'error', "qboError" = ${msg} where id = ${invId}`;
+    throw new HttpError(502, `QuickBooks: ${msg}`);
+  }
+}
+
+app.post('/invoices/:id/quickbooks', officeOnly, async (c) => {
+  const s = c.get('session');
+  if (!(await qbo.load(s.companyId))) return c.json(bad('Connect QuickBooks in Settings first.'), 409);
+  await syncToQuickBooks(s.companyId, c.req.param('id')!);
+  return c.json((await invoicesOut([c.req.param('id')!]))[0]);
+});
+
+// ---- missing paperwork: the office asks the driver for it
+
+const REQUESTABLE = new Set(['rate_con', 'pod', 'bol', 'lumper', 'scale', 'other']);
+
+async function closeRequests(loadId: string, type: string) {
+  const open = rows<any>(await sql`select id, types from paperwork_requests where "loadId" = ${loadId} and "closedAt" is null`);
+  for (const r of open) {
+    const left = (r.types as string[]).filter((t) => t !== type);
+    if (left.length === r.types.length) continue;
+    if (left.length) await sql`update paperwork_requests set types = ${json(left)}::jsonb where id = ${r.id}`;
+    else await sql`update paperwork_requests set types = '[]'::jsonb, "closedAt" = now() where id = ${r.id}`;
+  }
+}
+
+app.post('/loads/:id/paperwork-request', officeOnly, async (c) => {
+  const s = c.get('session');
+  const load = await loadFor(s.companyId, c.req.param('id')!);
+  const b = await c.req.json<{ types: string[]; note?: string }>();
+  const types = [...new Set((b.types ?? []).filter((t) => REQUESTABLE.has(t)))];
+  if (!types.length) return c.json(bad('Pick what the driver should send.'), 422);
+  if (!load.driverId) return c.json(bad('Assign a driver to this load first.'), 422);
+  // One open request per load: asking again replaces it (and notifies again).
+  await sql`update paperwork_requests set "closedAt" = now() where "loadId" = ${load.id} and "closedAt" is null`;
+  const reqId = id('pr');
+  const note = (b.note ?? '').trim().slice(0, 300) || null;
+  await sql`insert into paperwork_requests (id, "companyId", "loadId", "driverId", types, note, "requestedBy") values (${reqId}, ${s.companyId}, ${load.id}, ${load.driverId}, ${json(types)}::jsonb, ${note}, ${s.userId})`;
+  const [u] = await sql`select "pushToken" from users where id = ${load.driverId}`;
+  const names = types.map((t) => DOC_LABELS[t] ?? t).join(', ');
+  if (u?.pushToken) await pushToDevices([{ to: u.pushToken, title: `Paperwork needed for #${load.loadNumber}`, body: note ? `${names}. ${note}` : `Please scan: ${names}`, data: { loadId: load.id } }]);
+  const [r] = await sql`select * from paperwork_requests where id = ${reqId}`;
+  return c.json(row(r), 201);
+});
+
+app.post('/paperwork-requests/:id/close', officeOnly, async (c) => {
+  const r = await sql`update paperwork_requests set "closedAt" = now() where id = ${c.req.param('id')} and "companyId" = ${c.get('session').companyId} returning id`;
+  return r.length ? c.json({ ok: true }) : c.json(bad('Not found'), 404);
 });
 
 app.post('/invoices/:id/paid', officeOnly, async (c) => {
   const s = c.get('session');
-  const [inv] = await sql`update invoices set status = 'paid', "paidAt" = now() where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
-  if (!inv) return c.json(bad('Not found'), 404);
+  const b = await c.req.json<{ amount?: number; note?: string }>().catch(() => ({}) as { amount?: number; note?: string });
+  const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  if (!cur) return c.json(bad('Not found'), 404);
+  if (cur.status === 'draft') return c.json(bad('This invoice was never sent. Send it before marking it paid.'), 409);
+  const amount = b.amount === undefined ? Number(cur.total) : Number(b.amount);
+  if (!(amount > 0)) return c.json(bad('Enter the amount received.'), 422);
+  // Short pays (broker or factor paid less) keep the difference visible.
+  const [inv] = await sql`update invoices set status = 'paid', "paidAt" = now(), "amountPaid" = ${amount}, "paymentNote" = ${b.note ?? null} where id = ${cur.id} returning *`;
   await sql`update loads set status = 'paid' where id = ${inv.loadId}`;
   return c.json(row(inv));
 });
@@ -583,8 +962,10 @@ app.patch('/settings', officeOnly, async (c) => {
   const b = await c.req.json<any>();
   const co = await company(s.companyId);
   const next = { ...co.settings };
-  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails']) if (k in b) next[k] = b[k];
-  if (!['email', 'ftp'].includes(next.factorMethod)) return c.json(bad('Factor method must be email or ftp'), 422);
+  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket']) if (k in b) next[k] = b[k];
+  if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
+  if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
+  if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -604,8 +985,8 @@ app.post('/drivers', officeOnly, async (c) => {
   const b = await c.req.json<{ name: string; phone: string; pin: string; truck?: string }>();
   const phone = normPhone(b.phone ?? '');
   if (!b.name?.trim() || phone.length < 10 || !/^\d{4,8}$/.test(b.pin ?? '')) return c.json(bad('Name, a 10-digit phone number and a 4–8 digit PIN are required.'), 422);
-  const [dup] = await sql`select 1 from users where phone = ${phone} and role = 'driver'`;
-  if (dup) return c.json(bad('A driver with that phone number already exists.'), 409);
+  const [dup] = await sql`select 1 from users where phone = ${phone} and role = 'driver' and "companyId" = ${s.companyId}`;
+  if (dup) return c.json(bad('One of your drivers already has that phone number.'), 409);
   const uid = id('u');
   await sql`insert into users (id, "companyId", role, name, phone, "passwordHash", truck) values (${uid}, ${s.companyId}, 'driver', ${b.name.trim()}, ${phone}, ${await hashSecret(b.pin)}, ${b.truck ?? ''})`;
   return c.json({ id: uid, name: b.name.trim(), phone, truck: b.truck ?? '' }, 201);
@@ -647,6 +1028,75 @@ app.patch('/brokers/:id', officeOnly, async (c) => {
   return c.json(row(r));
 });
 
+
+// ---- load history (the snapshot only carries the latest 500)
+
+app.get('/loads', officeOnly, async (c) => {
+  const s = c.get('session');
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 100)));
+  const offset = Math.max(0, Number(c.req.query('offset') ?? 0));
+  const q = (c.req.query('q') ?? '').trim();
+  const status = c.req.query('status');
+  const where = sql`"companyId" = ${s.companyId} ${status ? sql`and status = ${status}` : sql``} ${q ? sql`and ("loadNumber" ilike ${'%' + q + '%'} or "pickupCity" ilike ${'%' + q + '%'} or "deliveryCity" ilike ${'%' + q + '%'})` : sql``}`;
+  const [{ n }] = await sql`select count(*)::int as n from loads where ${where}`;
+  const list = await sql`select * from loads where ${where} order by "pickupAt" desc limit ${limit} offset ${offset}`;
+  return c.json({ total: n, offset, limit, loads: rows(list) });
+});
+
+// ---- office team: more than one office login per company
+
+app.get('/users', officeOnly, async (c) => {
+  const r = await sql`select id, name, email, active, "createdAt" from users where "companyId" = ${c.get('session').companyId} and role = 'office' order by "createdAt"`;
+  return c.json(rows(r));
+});
+
+app.post('/users', officeOnly, async (c) => {
+  const s = c.get('session');
+  const b = await c.req.json<{ name: string; email: string; password: string }>();
+  const email = (b.email ?? '').trim().toLowerCase();
+  if (!b.name?.trim() || !email.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Name, email and a password of 8+ characters are required.'), 422);
+  const [exists] = await sql`select 1 from users where email = ${email}`;
+  if (exists) return c.json(bad('That email already has an account.'), 409);
+  const uid = id('u');
+  await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${uid}, ${s.companyId}, 'office', ${b.name.trim()}, ${email}, ${await hashSecret(b.password)})`;
+  return c.json({ id: uid, name: b.name.trim(), email, active: true }, 201);
+});
+
+app.patch('/users/:id', officeOnly, async (c) => {
+  const s = c.get('session');
+  const b = await c.req.json<{ name?: string; active?: boolean }>();
+  if (c.req.param('id') === s.userId && b.active === false) return c.json(bad("You can't turn off your own login."), 422);
+  const patch: Record<string, unknown> = {};
+  if (b.name) patch.name = b.name.trim();
+  if (b.active !== undefined) patch.active = !!b.active;
+  if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
+  const [u] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
+  if (!u) return c.json(bad('Not found'), 404);
+  return c.json(row(u));
+});
+
+// ---- driver settlements: what each driver earned for loads delivered in a date range
+
+app.get('/reports/settlements', officeOnly, async (c) => {
+  const s = c.get('session');
+  const to = isDate(c.req.query('to')) ? c.req.query('to')! : new Date().toISOString();
+  const from = isDate(c.req.query('from')) ? c.req.query('from')! : new Date(Date.parse(to) - 7 * 864e5).toISOString();
+  const loads = rows<any>(await sql`select l.id, l."loadNumber", l."driverId", l."coDriverId", l."driverPay", l."deliveredAt", l."pickupCity", l."deliveryCity", u.name as "driverName"
+    from loads l join users u on u.id = l."driverId"
+    where l."companyId" = ${s.companyId} and l."deliveredAt" >= ${from} and l."deliveredAt" < ${to} order by l."deliveredAt"`);
+  const ids = loads.map((l) => l.id);
+  const accs = ids.length ? rows<any>(await sql`select "loadId", type, quantity, "driverRate", status from accessorials where "loadId" in ${sql(ids)} and "payDriver" and status = 'approved'`) : [];
+  const by = new Map<string, any>();
+  for (const l of loads) {
+    const extras = Math.round(accs.filter((a) => a.loadId === l.id).reduce((t, a) => t + a.quantity * a.driverRate, 0) * 100) / 100;
+    const d = by.get(l.driverId) ?? { driverId: l.driverId, name: l.driverName, loads: 0, linePay: 0, extrasPay: 0, total: 0, items: [] as any[] };
+    d.loads++; d.linePay += l.driverPay ?? 0; d.extrasPay += extras; d.total = Math.round((d.linePay + d.extrasPay) * 100) / 100;
+    d.items.push({ loadId: l.id, loadNumber: l.loadNumber, deliveredAt: l.deliveredAt, route: `${l.pickupCity} → ${l.deliveryCity}`, pay: l.driverPay ?? 0, extras });
+    by.set(l.driverId, d);
+  }
+  return c.json({ from, to, drivers: [...by.values()] });
+});
+
 // ---- QuickBooks
 
 app.get('/integrations/quickbooks/connect', officeOnly, (c) => {
@@ -662,30 +1112,46 @@ app.post('/integrations/quickbooks/disconnect', officeOnly, async (c) => {
 });
 app.post('/integrations/quickbooks/sync', officeOnly, async (c) => c.json(await syncPayments(c.get('session').companyId)));
 
-/** Mark invoices paid once QuickBooks shows a zero balance. */
+/**
+ * Reconcile with QuickBooks: paid there → paid here; part paid → amount received so far;
+ * voided or deleted there → flagged for the office (we never delete our copy).
+ * Runs from the QuickBooks webhook, the cron job and the "Sync now" button.
+ */
 async function syncPayments(companyId: string) {
-  if (!(await qbo.load(companyId))) return { checked: 0, paid: 0 };
-  const open = await sql`select id, "loadId", "qboId" from invoices where "companyId" = ${companyId} and status = 'sent' and "qboId" is not null`;
-  const paid = new Set(await qbo.paidInvoiceIds(companyId, open.map((r: any) => r.qboId)));
-  let n = 0;
+  if (!(await qbo.load(companyId))) return { checked: 0, paid: 0, partial: 0, removed: 0 };
+  const open = rows<any>(await sql`select id, "loadId", "qboId", total, quickbooks from invoices where "companyId" = ${companyId} and status in ('exported', 'sent') and "qboId" is not null`);
+  const states = new Map((await qbo.invoiceStates(companyId, open.map((r) => r.qboId))).map((x) => [x.id, x]));
+  let paid = 0, partial = 0, removed = 0;
   for (const r of open) {
-    if (!paid.has(r.qboId)) continue;
-    await sql`update invoices set status = 'paid', "paidAt" = now() where id = ${r.id}`;
-    await sql`update loads set status = 'paid' where id = ${r.loadId}`;
-    n++;
+    const st = states.get(r.qboId);
+    if (!st) continue;
+    if (st.state === 'paid') {
+      await sql`update invoices set status = 'paid', "paidAt" = now(), "amountPaid" = coalesce("amountPaid", total), "paymentNote" = coalesce("paymentNote", 'Paid in QuickBooks') where id = ${r.id}`;
+      await sql`update loads set status = 'paid' where id = ${r.loadId}`;
+      paid++;
+    } else if (st.state === 'partial') {
+      await sql`update invoices set "amountPaid" = ${Math.round((st.total - st.balance) * 100) / 100} where id = ${r.id}`;
+      partial++;
+    } else if (st.state === 'voided' || st.state === 'deleted') {
+      if (r.quickbooks !== st.state) await sql`update invoices set quickbooks = ${st.state}, "qboError" = ${`This invoice was ${st.state} in QuickBooks.`} where id = ${r.id}`;
+      removed++;
+    }
   }
-  return { checked: open.length, paid: n };
+  return { checked: open.length, paid, partial, removed };
 }
 
-// ---- DAT (needs a DAT One subscription with API access and credentials from DAT)
+// ---- DAT
+// Today: "Open DAT" links to DAT One, the load is booked there, and entered here by hand or from the rate con
+// (source 'dat' + the DAT reference). In-app search needs DAT's licensed API, display rights and DAT's
+// certification, so this stays off until that is done.
 
 app.get('/integrations/dat/loads', officeOnly, (c) =>
-  c.json(bad('DAT is not connected. It needs a DAT One plan with API access and integration credentials from DAT support.'), 501));
+  c.json({ error: 'In-app DAT search is not available yet. Use Open DAT, then book the load here.', openUrl: env.datUrl }, 501));
 
 // ---- end of day
 
 async function eodData(companyId: string) {
-  const tz = 'America/Chicago';
+  const tz = (await company(companyId))?.settings?.timeZone || 'America/Chicago';
   const [delivered, missing, sentToday, tomorrow] = await Promise.all([
     sql`select l.*, u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and (l."deliveredAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
     sql`select l.id, l."loadNumber", array(select type from documents d where d."loadId" = l.id) as types from loads l where l."companyId" = ${companyId} and l.status = 'delivered'`,

@@ -1,6 +1,7 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, Settings } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, Settings, Settlement } from '../types';
+import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
 /** Production API. Override with EXPO_PUBLIC_API_URL (e.g. a local server while developing). */
@@ -17,12 +18,13 @@ export function apiBase() {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /** status 0 = no connection (the request may or may not have reached the server). */
+  constructor(public status: number, message: string, public data?: any) {
     super(message);
   }
 }
 
-async function request<T>(token: string | null, method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   let res: Response;
   try {
@@ -31,6 +33,7 @@ async function request<T>(token: string | null, method: string, path: string, bo
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(body && !isForm ? { 'content-type': 'application/json' } : {}),
+        ...headers,
       },
       body: isForm ? (body as FormData) : body ? JSON.stringify(body) : undefined,
     });
@@ -44,8 +47,19 @@ async function request<T>(token: string | null, method: string, path: string, bo
   } catch {
     data = text;
   }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data);
   return data as T;
+}
+
+/** Uploads: one idempotency key per submission, and one quiet retry if the connection drops mid-way. */
+async function upload<T>(token: string, path: string, build: () => Promise<FormData>, key: string = newKey()): Promise<T> {
+  try {
+    return await request<T>(token, 'POST', path, await build(), { 'idempotency-key': key });
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 0) throw e;
+    await new Promise((r) => setTimeout(r, 1500));
+    return request<T>(token, 'POST', path, await build(), { 'idempotency-key': key });
+  }
 }
 
 /** Append scanned pages to a form. Native: file uri objects. Web: blobs. Sample pages: a marker. */
@@ -81,12 +95,14 @@ export interface AuthResult {
 
 export const auth = {
   office: (email: string, password: string) => request<AuthResult>(null, 'POST', '/auth/office/login', { email, password }),
-  driver: (phone: string, pin: string) => request<AuthResult>(null, 'POST', '/auth/driver/login', { phone, pin }),
+  /** A lease driver at two carriers gets ApiError 409 with data.choices; call again with companyId. */
+  driver: (phone: string, pin: string, companyId?: string) => request<AuthResult>(null, 'POST', '/auth/driver/login', { phone, pin, companyId }),
+  forgotPassword: (email: string) => request<{ ok: boolean }>(null, 'POST', '/auth/password/forgot', { email }),
   demo: (as: 'office' | 'd1' | 'd2' | 'd3') => request<AuthResult>(null, 'POST', '/auth/demo', { as }),
   resetDemo: () => request<{ ok: boolean }>(null, 'POST', '/auth/demo/reset'),
-  setup: (b: { setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean }) =>
+  setup: (b: { setupKey?: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean }) =>
     request<AuthResult>(null, 'POST', '/auth/setup', b),
-  health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean }>(null, 'GET', '/health'),
+  health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean; signup?: boolean }>(null, 'GET', '/health'),
 };
 
 // ---------------------------------------------------------------- signed in
@@ -108,36 +124,48 @@ export function httpApi(token: string): HaulbookApi {
 
     updateLoad: (id, patch) => call<Load>('PATCH', `/loads/${id}`, patch),
 
-    async addDocument(loadId, type, pages, _by, ocrText) {
-      const fd = new FormData();
-      fd.append('type', type);
-      if (ocrText) fd.append('ocrText', ocrText);
-      await appendPages(fd, pages);
-      return call<LoadDocument>('POST', `/loads/${loadId}/documents`, fd);
+    addDocument(loadId, type, pages, _by, ocrText, key) {
+      return upload<LoadDocument>(token, `/loads/${loadId}/documents`, async () => {
+        const fd = new FormData();
+        fd.append('type', type);
+        if (ocrText) fd.append('ocrText', ocrText);
+        await appendPages(fd, pages);
+        return fd;
+      }, key);
     },
 
-    async uploadScan(type, pages, _by, ocrText) {
-      const fd = new FormData();
-      fd.append('type', type);
-      if (ocrText) fd.append('ocrText', ocrText);
-      await appendPages(fd, pages);
-      return call<LoadDocument>('POST', '/documents', fd);
+    uploadScan(type, pages, _by, ocrText, key) {
+      return upload<LoadDocument>(token, '/documents', async () => {
+        const fd = new FormData();
+        fd.append('type', type);
+        if (ocrText) fd.append('ocrText', ocrText);
+        await appendPages(fd, pages);
+        return fd;
+      }, key);
     },
 
     reviewDocument: (id, review) => call<LoadDocument>('PATCH', `/documents/${id}`, review),
 
-    async reportAccessorial(report) {
+    reportAccessorial(report, key) {
       const { receipt, loadId, ...rest } = report;
-      const fd = new FormData();
-      fd.append('data', JSON.stringify(rest));
-      if (receipt?.length) await appendPages(fd, receipt);
-      return call<Accessorial>('POST', `/loads/${loadId}/accessorials`, fd);
+      return upload<Accessorial>(token, `/loads/${loadId}/accessorials`, async () => {
+        const fd = new FormData();
+        fd.append('data', JSON.stringify(rest));
+        if (receipt?.length) await appendPages(fd, receipt);
+        return fd;
+      }, key);
     },
 
     reviewAccessorial: (id, patch) => call<Accessorial>('PATCH', `/accessorials/${id}`, patch),
     draftInvoice: (loadId) => call<Invoice>('POST', `/loads/${loadId}/invoice/draft`),
     sendPackets: (loadIds) => call<Invoice[]>('POST', '/packets/send', { loadIds }),
-    markPaid: (id) => call<Invoice>('POST', `/invoices/${id}/paid`),
+    exportPackets: (loadIds) => call('POST', '/packets/export', { loadIds }),
+    markSubmitted: (invoiceIds, reference) => call<Invoice[]>('POST', '/invoices/submitted', { invoiceIds, reference }),
+    markFunded: (id, amount) => call<Invoice>('POST', `/invoices/${id}/funded`, { amount }),
+    syncQuickBooks: (id) => call<Invoice>('POST', `/invoices/${id}/quickbooks`),
+    requestPaperwork: (loadId, types, note) => call('POST', `/loads/${loadId}/paperwork-request`, { types, note }),
+    closePaperworkRequest: async (id) => void (await call('POST', `/paperwork-requests/${id}/close`)),
+    markPaid: (id, amount, note) => call<Invoice>('POST', `/invoices/${id}/paid`, { amount, note }),
     packetUrl: async (loadId) => (await call<{ url: string }>('POST', `/loads/${loadId}/packet`)).url,
 
     async extractRateCon(pages) {
@@ -152,6 +180,11 @@ export function httpApi(token: string): HaulbookApi {
     addDriver: (input) => call<Driver>('POST', '/drivers', input),
     updateDriver: (id, patch) => call<Driver>('PATCH', `/drivers/${id}`, patch),
     addBroker: (input) => call<Broker>('POST', '/brokers', input),
+    loadHistory: (offset, limit, q) => call('GET', `/loads?offset=${offset}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    officeUsers: () => call<OfficeUser[]>('GET', '/users'),
+    addOfficeUser: (input) => call<OfficeUser>('POST', '/users', input),
+    updateOfficeUser: (id, patch) => call<OfficeUser>('PATCH', `/users/${id}`, patch),
+    settlements: (from, to) => call<{ from: string; to: string; drivers: Settlement[] }>('GET', `/reports/settlements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   };
 }
 

@@ -1,12 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { getApi, mockApi, resetOfflineDemo, setApi, type AccessorialReport, type DocumentReview, type FtpSettings, type NewLoad, type Snapshot } from '../api';
+import { getApi, mockApi, resetOfflineDemo, setApi, type AccessorialReport, type DocumentReview, type FtpSettings, type NewLoad, type PacketExport, type Snapshot } from '../api';
 import { ApiError, httpApi, type AuthResult } from '../api/http';
 import { loadSession, saveSession, type StoredSession } from '../api/session';
 import { readiness, type Readiness } from '../lib/billing';
+import { enqueue, newKey, noteFailure, readJobs, removeJob, type OutboxJob } from '../lib/outbox';
 import type { Accessorial, Broker, DocPage, DocType, Driver, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
 
 export type Session = StoredSession;
+/** An upload that had no signal: saved on the phone, sent later by the outbox. */
+export type Queued = { queued: true };
+export const isQueued = (x: unknown): x is Queued => !!x && (x as Queued).queued === true;
+const offline = (e: unknown) => e instanceof ApiError && e.status === 0;
 
 interface Store {
   /** True once the saved session has been read and, if signed in, the first data has loaded. */
@@ -25,14 +30,24 @@ interface Store {
   // actions
   createLoad(input: NewLoad, rateCon?: DocPage[]): Promise<Load>;
   updateLoad(id: string, patch: Partial<Load>): Promise<void>;
-  addDocument(loadId: string, type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument>;
-  uploadScan(type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument>;
+  addDocument(loadId: string, type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument | Queued>;
+  uploadScan(type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument | Queued>;
   reviewDocument(id: string, review: DocumentReview): Promise<void>;
-  reportAccessorial(r: AccessorialReport): Promise<void>;
+  reportAccessorial(r: AccessorialReport): Promise<'sent' | 'queued'>;
   reviewAccessorial(id: string, patch: Partial<Accessorial>): Promise<void>;
   draftInvoice(loadId: string): Promise<void>;
   sendPackets(loadIds: string[], method: SubmitMethod): Promise<void>;
-  markPaid(invoiceId: string): Promise<void>;
+  markPaid(invoiceId: string, amount?: number, note?: string): Promise<void>;
+  exportPackets(loadIds: string[]): Promise<PacketExport>;
+  markSubmitted(invoiceIds: string[], reference?: string): Promise<void>;
+  markFunded(invoiceId: string, amount?: number): Promise<void>;
+  syncQuickBooks(invoiceId: string): Promise<void>;
+  requestPaperwork(loadId: string, types: DocType[], note?: string): Promise<void>;
+  closePaperworkRequest(id: string): Promise<void>;
+  /** Uploads waiting for signal. */
+  outbox: OutboxJob[];
+  flushOutbox(): Promise<void>;
+  dropOutboxJob(id: string): void;
   updateSettings(patch: Partial<Settings> & { companyName?: string; mcNumber?: string }): Promise<void>;
   saveFactorFtp(cfg: FtpSettings): Promise<void>;
   addDriver(input: { name: string; phone: string; pin: string; truck?: string }): Promise<Driver>;
@@ -56,6 +71,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
+  const [outbox, setOutbox] = useState<OutboxJob[]>(() => readJobs());
+  const flushing = useRef(false);
 
   const signOut = useCallback(async () => {
     setSession(null);
@@ -98,11 +115,38 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     })();
   }, [start]);
 
+  // Send whatever the outbox is holding. Stops at the first "no signal"; a job the server refuses keeps its reason.
+  const flushOutbox = useCallback(async () => {
+    if (flushing.current || sessionRef.current?.mode !== 'live') return;
+    flushing.current = true;
+    let sent = 0;
+    try {
+      for (const job of readJobs()) {
+        try {
+          const api = getApi();
+          if (job.kind === 'document') await api.addDocument(job.loadId, job.type, job.pages, 'driver', job.ocrText, job.id);
+          else if (job.kind === 'scan') await api.uploadScan(job.type, job.pages, 'driver', job.ocrText, job.id);
+          else await api.reportAccessorial(job.report, job.id);
+          removeJob(job.id);
+          sent++;
+        } catch (e) {
+          noteFailure(job.id, e instanceof Error ? e.message : 'Failed');
+          if (offline(e)) break;
+        }
+      }
+    } finally {
+      flushing.current = false;
+      setOutbox(readJobs());
+      if (sent) await refresh();
+    }
+  }, [refresh]);
+
   // Keep the office inbox and driver load list current: poll while open, refresh when the app comes back.
   useEffect(() => {
     if (!session) return;
-    const t = setInterval(refresh, POLL_MS);
-    const sub = AppState.addEventListener('change', (st) => st === 'active' && refresh());
+    const tick = () => { refresh(); flushOutbox(); };
+    const t = setInterval(tick, POLL_MS);
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && tick());
     return () => {
       clearInterval(t);
       sub.remove();
@@ -122,6 +166,24 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const role = (): Role => sessionRef.current?.role ?? 'office';
 
+  /** Try now; with no signal, keep it in the outbox (same key, so a late success can't duplicate). */
+  const orQueue = useCallback(
+    async <R,>(send: (key: string) => Promise<R>, job: (key: string) => Omit<OutboxJob, 'createdAt' | 'tries'>): Promise<R | Queued> => {
+      const key = newKey();
+      try {
+        const r = await send(key);
+        await refresh();
+        return r;
+      } catch (e) {
+        if (!offline(e) || sessionRef.current?.mode !== 'live') throw e;
+        await enqueue(job(key) as any);
+        setOutbox(readJobs());
+        return { queued: true };
+      }
+    },
+    [refresh],
+  );
+
   const value = useMemo<Store>(
     () => ({
       ready,
@@ -130,7 +192,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       data,
       session,
       signInLive: (r, opts) =>
-        start({ mode: 'live', token: r.token, role: r.user.role, driverId: r.user.driverId, name: r.user.name, demo: opts?.demo }),
+        start({ mode: 'live', token: r.token, role: r.user.role, driverId: r.user.driverId, userId: r.user.id, name: r.user.name, demo: opts?.demo }),
       signInOffline: async (r, driverId) => {
         resetOfflineDemo();
         await start({ mode: 'offline', role: r, driverId, demo: true });
@@ -141,21 +203,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       readinessOf: (load) => readiness(load, data.documents, data.accessorials),
       createLoad: after((input: NewLoad, rateCon?: DocPage[]) => getApi().createLoad(input, rateCon)),
       updateLoad: after(async (id: string, patch: Partial<Load>) => void (await getApi().updateLoad(id, patch))),
-      addDocument: after((loadId: string, type: DocType, pages: DocPage[], ocrText?: string) => getApi().addDocument(loadId, type, pages, role(), ocrText)),
-      uploadScan: after((type: DocType, pages: DocPage[], ocrText?: string) => getApi().uploadScan(type, pages, role(), ocrText)),
+      addDocument: (loadId: string, type: DocType, pages: DocPage[], ocrText?: string) =>
+        orQueue((k) => getApi().addDocument(loadId, type, pages, role(), ocrText, k), (k) => ({ id: k, kind: 'document', loadId, type, pages, ocrText })),
+      uploadScan: (type: DocType, pages: DocPage[], ocrText?: string) =>
+        orQueue((k) => getApi().uploadScan(type, pages, role(), ocrText, k), (k) => ({ id: k, kind: 'scan', type, pages, ocrText })),
       reviewDocument: after(async (id: string, r: DocumentReview) => void (await getApi().reviewDocument(id, r))),
-      reportAccessorial: after(async (r: AccessorialReport) => void (await getApi().reportAccessorial(r))),
+      reportAccessorial: async (r: AccessorialReport) =>
+        isQueued(await orQueue((k) => getApi().reportAccessorial(r, k), (k) => ({ id: k, kind: 'extra', report: r }))) ? 'queued' : 'sent',
       reviewAccessorial: after(async (id: string, patch: Partial<Accessorial>) => void (await getApi().reviewAccessorial(id, patch))),
       draftInvoice: after(async (loadId: string) => void (await getApi().draftInvoice(loadId))),
       sendPackets: after(async (ids: string[], m: SubmitMethod) => void (await getApi().sendPackets(ids, m))),
-      markPaid: after(async (id: string) => void (await getApi().markPaid(id))),
+      markPaid: after(async (id: string, amount?: number, note?: string) => void (await getApi().markPaid(id, amount, note))),
+      exportPackets: after((ids: string[]) => getApi().exportPackets(ids)),
+      markSubmitted: after(async (ids: string[], ref?: string) => void (await getApi().markSubmitted(ids, ref))),
+      markFunded: after(async (id: string, amount?: number) => void (await getApi().markFunded(id, amount))),
+      syncQuickBooks: after(async (id: string) => void (await getApi().syncQuickBooks(id))),
+      requestPaperwork: after(async (loadId: string, types: DocType[], note?: string) => void (await getApi().requestPaperwork(loadId, types, note))),
+      closePaperworkRequest: after(async (id: string) => void (await getApi().closePaperworkRequest(id))),
+      outbox,
+      flushOutbox,
+      dropOutboxJob: (id: string) => { removeJob(id); setOutbox(readJobs()); },
       updateSettings: after(async (p: Partial<Settings>) => void (await getApi().updateSettings(p))),
       saveFactorFtp: after(async (cfg: FtpSettings) => void (await getApi().saveFactorFtp(cfg))),
       addDriver: after((input: { name: string; phone: string; pin: string; truck?: string }) => getApi().addDriver(input)),
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
       addBroker: after((input: { name: string; email?: string; mc?: string }) => getApi().addBroker(input)),
     }),
-    [ready, loading, error, data, session, start, signOut, refresh, after],
+    [ready, loading, error, data, session, start, signOut, refresh, after, orQueue, outbox, flushOutbox],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

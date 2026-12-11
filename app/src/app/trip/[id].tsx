@@ -57,17 +57,19 @@ export default function Trip() {
 
       <Card style={{ gap: 0, paddingVertical: 4 }}>
         {[
-          { kind: 'Pickup', city: load.pickupCity, at: load.pickupAt, doneAt: load.pickedUpAt, color: colors.ink },
-          { kind: 'Delivery', city: load.deliveryCity, at: load.deliveryAt, doneAt: load.deliveredAt, color: colors.accent },
-        ].map((s, i) => (
-          <View key={s.kind} style={[st.stop, i === 0 && st.line]}>
+          { kind: 'Pickup', city: load.pickupCity, at: load.pickupAt, doneAt: load.pickedUpAt, color: colors.ink, up: true },
+          // Extra stops (multi-pick / multi-drop) sit between the first pickup and the final delivery.
+          ...(load.stops ?? []).map((x) => ({ kind: x.type === 'pickup' ? 'Extra pickup' : 'Extra drop', city: x.city, at: x.at, doneAt: undefined as string | undefined, color: colors.ink2, up: x.type === 'pickup' })),
+          { kind: 'Delivery', city: load.deliveryCity, at: load.deliveryAt, doneAt: load.deliveredAt, color: colors.accent, up: false },
+        ].map((s, i, all) => (
+          <View key={`${s.kind}-${i}`} style={[st.stop, i < all.length - 1 && st.line]}>
             <View style={[st.badge, { backgroundColor: s.color }]}>
-              <Icon name={s.doneAt ? 'checkmark' : i === 0 ? 'arrow-up' : 'arrow-down'} size={14} color="#fff" />
+              <Icon name={s.doneAt ? 'checkmark' : s.up ? 'arrow-up' : 'arrow-down'} size={14} color="#fff" />
             </View>
             <View style={{ flex: 1 }}>
               <Muted>{s.kind}</Muted>
               <Body style={{ fontWeight: '700', fontSize: 17 }}>{shortCity(s.city)}</Body>
-              <Muted>{s.doneAt ? `Done ${fmtDayTime(s.doneAt)}` : `Scheduled ${fmtDayTime(s.at)}`}</Muted>
+              <Muted>{s.doneAt ? `Done ${fmtDayTime(s.doneAt)}` : s.at ? `Scheduled ${fmtDayTime(s.at)}` : 'Time from dispatch'}</Muted>
             </View>
             <Button small variant="secondary" title="Map" icon="navigate-outline" onPress={() => openMaps(s.city)} />
           </View>

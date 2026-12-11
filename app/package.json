@@ -8,8 +8,10 @@
     "expo": "~58.1.2",
     "expo-constants": "~58.0.16",
     "expo-device": "~58.0.5",
+    "expo-file-system": "~58.0.17",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
+    "expo-localization": "~58.0.5",
     "expo-notifications": "~58.1.11",
     "expo-print": "~58.0.9",
     "expo-router": "~58.0.35",
@@ -28,6 +30,8 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -37,7 +41,8 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "build:web": "expo export --platform web",
-    "serve:web": "node web/server.mjs"
+    "serve:web": "node web/server.mjs",
+    "lint": "expo lint"
   },
   "private": true
 }

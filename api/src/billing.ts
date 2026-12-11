@@ -1,5 +1,5 @@
 // Same rules as the app's src/lib/billing.ts. Keep the two in step.
-export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late';
+export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late' | 'lumper' | 'tonu';
 export type RateUnit = 'hour' | 'day' | 'flat';
 
 export interface AccessorialRule {
@@ -19,6 +19,8 @@ export const ACCESSORIAL_LABELS: Record<AccessorialType, string> = {
   extra_stop: 'Extra stop',
   fuel: 'Fuel',
   early_late: 'Early / late pickup',
+  lumper: 'Lumper',
+  tonu: 'Truck ordered, not used (TONU)',
 };
 
 export const DOC_LABELS: Record<string, string> = {
@@ -34,16 +36,27 @@ export const REQUIRED_DOCS = ['rate_con', 'pod'];
 
 export const defaultSettings = () => ({
   factorName: 'RTS Pro',
-  factorMethod: 'email' as 'email' | 'ftp',
+  /** email / ftp: we send the packets. export: the biller downloads them and uploads them to the factor's portal (RTS Pro). */
+  factorMethod: 'export' as 'email' | 'ftp' | 'export',
   factorEmail: '',
   officeEmails: [] as string[],
   requireApproval: true,
+  /** QuickBooks is optional: when connected, approved invoices sync automatically unless this is off. */
+  quickbooksAutoSync: true,
+  /** Attach the invoice packet PDF to the QuickBooks invoice. */
+  quickbooksAttachPacket: true,
+  /** factor: packets go to the factoring company. direct: each invoice is emailed to the broker. */
+  billingMode: 'factor' as 'factor' | 'direct',
+  /** Used for the end-of-day report's "today". */
+  timeZone: 'America/Chicago',
   rules: {
     detention: { type: 'detention', label: 'Detention', unit: 'hour', customerRate: 50, driverRate: 25, freeHours: 2, billCustomer: true, payDriver: true },
     layover: { type: 'layover', label: 'Layover', unit: 'day', customerRate: 250, driverRate: 150, billCustomer: true, payDriver: true },
     extra_stop: { type: 'extra_stop', label: 'Extra stop', unit: 'flat', customerRate: 75, driverRate: 50, billCustomer: true, payDriver: true },
     fuel: { type: 'fuel', label: 'Fuel', unit: 'flat', customerRate: 0, driverRate: 0, billCustomer: true, payDriver: true },
     early_late: { type: 'early_late', label: 'Early / late pickup', unit: 'flat', customerRate: 100, driverRate: 0, billCustomer: true, payDriver: false },
+    lumper: { type: 'lumper', label: 'Lumper', unit: 'flat', customerRate: 0, driverRate: 0, billCustomer: true, payDriver: true },
+    tonu: { type: 'tonu', label: 'TONU', unit: 'flat', customerRate: 250, driverRate: 100, billCustomer: true, payDriver: true },
   } as Record<AccessorialType, AccessorialRule>,
 });
 
@@ -59,7 +72,10 @@ export function priceFromRule(r: { type: AccessorialType; arrivedAt?: string; de
   let driverRate = rule.driverRate;
   if (r.type === 'detention') quantity = billableDetentionHours(r.arrivedAt, r.departedAt, rule.freeHours ?? 2);
   else if (r.type === 'layover') quantity = r.days ?? 1;
-  else if (r.type === 'fuel') customerRate = driverRate = r.amountPaid ?? 0;
+  // Fuel and lumper are reimbursements: bill what was paid, pay the driver back the same.
+  else if (r.type === 'fuel' || r.type === 'lumper') customerRate = driverRate = r.amountPaid ?? 0;
+  // TONU: the amount on the cancellation (rate con), else the company default.
+  else if (r.type === 'tonu' && r.amountPaid) customerRate = r.amountPaid;
   return { unit: rule.unit, quantity, customerRate, driverRate, billCustomer: rule.billCustomer, payDriver: rule.payDriver };
 }
 
@@ -75,7 +91,7 @@ export function buildInvoiceLines(load: any, accessorials: any[]): Line[] {
     const amt = Math.round(a.quantity * a.customerRate * 100) / 100;
     if (amt <= 0) continue;
     const label = ACCESSORIAL_LABELS[a.type as AccessorialType];
-    const detail = a.unit === 'flat' ? a.stopCity ? `Stop in ${a.stopCity}` : undefined : `${a.quantity} ${a.unit === 'hour' ? 'hr' : a.quantity === 1 ? 'day' : 'days'} × ${money(a.customerRate)}`;
+    const detail = a.type === 'lumper' ? 'Receipt attached' : a.unit === 'flat' ? a.stopCity ? `Stop in ${a.stopCity}` : undefined : `${a.quantity} ${a.unit === 'hour' ? 'hr' : a.quantity === 1 ? 'day' : 'days'} × ${money(a.customerRate)}`;
     lines.push({ kind: 'accessorial', label, detail, amount: amt });
   }
   return lines;

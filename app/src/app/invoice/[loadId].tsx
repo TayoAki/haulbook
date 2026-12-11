@@ -2,9 +2,9 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { InvoiceLines } from '../../components/domain';
-import { Banner, Body, Button, Card, Empty, H2, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle } from '../../components/ui';
+import { Banner, Body, Button, Card, Empty, Field, H2, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle } from '../../components/ui';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
-import { fmtDay, shortCity } from '../../lib/format';
+import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { packetHtml, previewPacket } from '../../lib/packet';
 import { getApi } from '../../api';
 import * as WebBrowser from 'expo-web-browser';
@@ -16,6 +16,8 @@ export default function InvoicePacket() {
   const { data, load: getLoad, readinessOf, markPaid } = useStore();
   const [previewing, setPreviewing] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
+  const [paying, setPaying] = useState<{ amount: string; note: string } | null>(null);
+  const [payErr, setPayErr] = useState<string | null>(null);
   const load = getLoad(loadId);
   if (!data.settings) return null; // opened from a link: wait for the first load
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
@@ -59,11 +61,37 @@ export default function InvoicePacket() {
     <Screen
       footer={
         sent ? (
-          existing!.status === 'sent' ? <Button title="Mark as paid" icon="cash-outline" variant="dark" onPress={() => markPaid(existing!.id)} /> : undefined
+          existing!.status === 'sent' ? (
+            paying ? (
+              <Button
+                title={Number(paying.amount) < existing!.total ? `Record short pay · ${formatMoney(Number(paying.amount) || 0)}` : 'Record payment in full'}
+                icon="cash-outline"
+                variant="dark"
+                disabled={!(Number(paying.amount) > 0)}
+                onPress={async () => {
+                  setPayErr(null);
+                  try {
+                    await markPaid(existing!.id, Number(paying.amount), paying.note.trim() || undefined);
+                    setPaying(null);
+                  } catch (e) {
+                    setPayErr(e instanceof Error ? e.message : 'Could not record the payment');
+                  }
+                }}
+              />
+            ) : (
+              <Button title="Mark as paid" icon="cash-outline" variant="dark" onPress={() => setPaying({ amount: existing!.total.toFixed(2), note: '' })} />
+            )
+          ) : undefined
         ) : (
           <Button
-            title={`Send to ${data.settings.factorName}`}
-            icon="paper-plane"
+            title={
+              data.settings.billingMode === 'direct'
+                ? `Email to ${broker?.name ?? 'the broker'}`
+                : (data.settings.factorMethod ?? 'export') === 'export'
+                  ? `Export for ${data.settings.factorName || 'your factor'}`
+                  : `Send to ${data.settings.factorName}`
+            }
+            icon={data.settings.billingMode !== 'direct' && (data.settings.factorMethod ?? 'export') === 'export' ? 'download-outline' : 'paper-plane'}
             disabled={!r.ready}
             onPress={() => router.push({ pathname: '/send', params: { ids: load.id } })}
           />
@@ -73,13 +101,40 @@ export default function InvoicePacket() {
       <Stack.Screen options={{ title: sent ? number : 'Invoice packet' }} />
       {sent ? (
         <Banner
-          tone={existing!.status === 'paid' ? 'green' : 'blue'}
-          icon={existing!.status === 'paid' ? 'checkmark-circle' : 'paper-plane'}
-          title={existing!.status === 'paid' ? 'Paid' : `Sent to ${data.settings.factorName}`}
-          body={`${existing!.sentAt ? fmtDay(existing!.sentAt) : ''} by ${existing!.sentVia === 'ftp' ? 'FTP' : 'email'} · ${existing!.quickbooks === 'synced' ? 'In QuickBooks' : 'Not in QuickBooks yet'}`}
+          tone={existing!.status === 'paid' ? 'green' : existing!.status === 'exported' ? 'amber' : 'blue'}
+          icon={existing!.status === 'paid' ? 'checkmark-circle' : existing!.status === 'exported' ? 'download-outline' : 'paper-plane'}
+          title={
+            existing!.status === 'paid'
+              ? existing!.amountPaid !== undefined && existing!.amountPaid < existing!.total
+                ? `Short paid: ${formatMoney(existing!.amountPaid)} of ${formatMoney(existing!.total)}`
+                : 'Paid'
+              : existing!.status === 'exported'
+                ? `Exported, not yet uploaded to ${data.settings.factorName || 'the factor'}`
+                : existing!.sentVia === 'broker_email' ? `Emailed to ${broker?.name ?? 'the broker'}` : `Submitted to ${data.settings.factorName}`
+          }
+          body={[
+            existing!.status === 'exported' && existing!.exportedAt ? `Exported ${fmtDay(existing!.exportedAt)}` : '',
+            existing!.sentAt ? `${fmtDay(existing!.sentAt)} by ${existing!.sentVia === 'ftp' ? 'FTP' : existing!.sentVia === 'upload' ? 'portal upload' : 'email'}${existing!.submissionRef ? ` (#${existing!.submissionRef})` : ''}` : '',
+            existing!.fundedAt ? `Funded ${formatMoney(existing!.fundedAmount ?? existing!.total)}` : '',
+            existing!.quickbooks === 'synced' ? 'In QuickBooks' : data.settings.integrations.quickbooks ? 'Not in QuickBooks yet' : '',
+            existing!.paymentNote ?? '',
+          ].filter(Boolean).join(' · ')}
+          action={existing!.status === 'exported' ? 'Record upload' : undefined}
+          onAction={existing!.status === 'exported' ? () => router.push({ pathname: '/submitted', params: { ids: existing!.id } }) : undefined}
         />
       ) : !r.ready ? (
         <Banner tone="red" title="Not ready to send" body={r.blockers.join(' · ')} action="Fix" onAction={() => router.push(`/load/${load.id}`)} />
+      ) : null}
+
+      {paying ? (
+        <Card style={{ gap: 10 }}>
+          <Body style={{ fontWeight: '700' }}>Payment received</Body>
+          <Field label="Amount" prefix="$" value={paying.amount} onChangeText={(v) => setPaying({ ...paying, amount: v })} keyboardType="decimal-pad"
+            hint={Number(paying.amount) < existing!.total ? `${formatMoney(existing!.total - (Number(paying.amount) || 0))} short of the invoice` : 'Paid in full'} />
+          <Field label="Reason, if short" value={paying.note} onChangeText={(v) => setPaying({ ...paying, note: v })} placeholder="Late fee, disputed detention, quick-pay fee…" />
+          {payErr ? <Muted style={{ color: colors.red }}>{payErr}</Muted> : null}
+          <Button small variant="secondary" title="Cancel" style={{ alignSelf: 'flex-start' }} onPress={() => setPaying(null)} />
+        </Card>
       ) : null}
 
       <Card style={{ gap: 4 }}>

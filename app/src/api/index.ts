@@ -14,7 +14,10 @@ import type {
   Invoice,
   Load,
   LoadDocument,
+  OfficeUser,
+  PaperworkRequest,
   Role,
+  Settlement,
   Settings,
   SubmitMethod,
 } from '../types';
@@ -27,9 +30,12 @@ export interface Snapshot {
   drivers: Driver[];
   brokers: Broker[];
   settings: Settings;
+  paperworkRequests?: PaperworkRequest[];
 }
 
-export type NewLoad = Omit<Load, 'id' | 'status'>;
+export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
+
+export type NewLoad = Omit<Load, 'id' | 'status'> & { allowDuplicate?: boolean };
 export type AccessorialReport = Omit<
   Accessorial,
   'id' | 'status' | 'unit' | 'quantity' | 'customerRate' | 'driverRate' | 'billCustomer' | 'payDriver' | 'reportedAt'
@@ -41,6 +47,9 @@ export interface RateConExtraction {
   lowConfidence: (keyof NewLoad)[];
   /** The uploaded pages, so the new load can keep them as its rate confirmation. */
   pages?: DocPage[];
+  stops?: { city: string; type: 'pickup' | 'delivery' }[];
+  /** "rules" = read from the PDF's own text (no AI), "sample" = demo, otherwise the AI model that read it. */
+  source?: string;
 }
 
 export interface DocumentReview {
@@ -58,16 +67,27 @@ export interface HaulbookApi {
   createLoad(input: NewLoad, rateCon?: DocPage[]): Promise<Load>;
   updateLoad(id: string, patch: Partial<Load>): Promise<Load>;
   /** Pages for a known load. ocrText is what the phone read from the pages. */
-  addDocument(loadId: string, type: DocType, pages: DocPage[], by: Role, ocrText?: string): Promise<LoadDocument>;
+  addDocument(loadId: string, type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string): Promise<LoadDocument>;
   /** A scan with no load picked: the server matches it from the OCR text, or it waits in the office inbox. */
-  uploadScan(type: DocType, pages: DocPage[], by: Role, ocrText?: string): Promise<LoadDocument>;
+  uploadScan(type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string): Promise<LoadDocument>;
   reviewDocument(id: string, review: DocumentReview): Promise<LoadDocument>;
-  reportAccessorial(report: AccessorialReport): Promise<Accessorial>;
+  reportAccessorial(report: AccessorialReport, idempotencyKey?: string): Promise<Accessorial>;
   reviewAccessorial(id: string, patch: Partial<Accessorial>): Promise<Accessorial>;
   draftInvoice(loadId: string): Promise<Invoice>;
   /** Merges rate con + POD + invoice into one PDF per load and submits them to the factor. */
   sendPackets(loadIds: string[], method: SubmitMethod): Promise<Invoice[]>;
-  markPaid(invoiceId: string): Promise<Invoice>;
+  /** One merged PDF + CSV schedule for a factor you upload to by hand. Marks the invoices exported. */
+  exportPackets(loadIds: string[]): Promise<PacketExport>;
+  /** You uploaded the exported packets in the factor's portal. reference = their batch / schedule number. */
+  markSubmitted(invoiceIds: string[], reference?: string): Promise<Invoice[]>;
+  /** The factor advanced the money. */
+  markFunded(invoiceId: string, amount?: number): Promise<Invoice>;
+  /** Push (or re-push) one invoice to QuickBooks. Safe to retry. */
+  syncQuickBooks(invoiceId: string): Promise<Invoice>;
+  requestPaperwork(loadId: string, types: DocType[], note?: string): Promise<PaperworkRequest>;
+  closePaperworkRequest(id: string): Promise<void>;
+  /** amount below the total records a short pay. */
+  markPaid(invoiceId: string, amount?: number, note?: string): Promise<Invoice>;
   /** Link to the packet PDF built on the server. null = build it on the phone instead. */
   packetUrl(loadId: string): Promise<string | null>;
   extractRateCon(pages: DocPage[]): Promise<RateConExtraction>;
@@ -77,6 +97,12 @@ export interface HaulbookApi {
   addDriver(input: { name: string; phone: string; pin: string; truck?: string }): Promise<Driver>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
   addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
+  /** Older loads than the snapshot carries (it has the latest 500). */
+  loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
+  officeUsers(): Promise<OfficeUser[]>;
+  addOfficeUser(input: { name: string; email: string; password: string }): Promise<OfficeUser>;
+  updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
+  settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -85,8 +111,9 @@ export interface HaulbookApi {
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
-const fresh = (): Snapshot =>
+const fresh = (): Snapshot & { officeUsers: OfficeUser[] } =>
   clone({
+    officeUsers: [{ id: 'u_office', name: 'Dispatch (demo)', email: 'office@demo.haulbook', active: true }],
     loads: seed.loads,
     documents: seed.documents,
     accessorials: seed.accessorials,
@@ -94,9 +121,10 @@ const fresh = (): Snapshot =>
     drivers: seed.drivers,
     brokers: seed.brokers,
     settings: seed.settings,
+    paperworkRequests: [] as PaperworkRequest[],
   });
 
-let db: Snapshot = fresh();
+let db = fresh();
 let invoiceSeq = 1042;
 
 function must<T>(x: T | undefined, what: string): T {
@@ -135,7 +163,11 @@ export const mockApi: HaulbookApi = {
 
   async createLoad(input, rateCon) {
     await wait();
-    const load: Load = { ...input, id: uid('l'), status: 'booked' };
+    const { allowDuplicate, ...fields } = input;
+    if (!allowDuplicate && db.loads.some((l) => l.loadNumber.toLowerCase() === fields.loadNumber.trim().toLowerCase()))
+      throw Object.assign(new Error(`Load #${fields.loadNumber} is already booked. Book it again only if the broker reused the number.`), { status: 409, data: { duplicate: true } });
+    if (new Date(fields.deliveryAt) < new Date(fields.pickupAt)) throw new Error('Delivery is before pickup. Check the dates.');
+    const load: Load = { ...fields, id: uid('l'), status: 'booked' };
     db.loads.unshift(load);
     if (rateCon?.length) db.documents.push({ ...makeDoc(load.id, 'rate_con', rateCon, 'office'), reviewStatus: 'accepted' });
     return clone(load);
@@ -225,10 +257,68 @@ export const mockApi: HaulbookApi = {
     return out;
   },
 
-  async markPaid(invoiceId) {
+  async exportPackets(loadIds) {
+    await wait(900);
+    const invoices: Invoice[] = [];
+    for (const id of loadIds) {
+      let inv = db.invoices.find((i) => i.loadId === id && i.status === 'exported');
+      if (!inv) {
+        const draft = await mockApi.draftInvoice(id);
+        inv = must(db.invoices.find((i) => i.id === draft.id), 'Invoice');
+      }
+      Object.assign(inv, { status: 'exported', exportedAt: inv.exportedAt ?? new Date().toISOString() });
+      must(db.loads.find((l) => l.id === id), 'Load').status = 'invoiced';
+      invoices.push(clone(inv));
+    }
+    // Offline demo: no server to build the merged PDF.
+    return { id: uid('exp'), count: invoices.length, total: invoices.reduce((t, i) => t + i.total, 0), pdfUrl: '', csvUrl: '', invoices };
+  },
+
+  async markSubmitted(invoiceIds, reference) {
+    await wait();
+    const out: Invoice[] = [];
+    for (const inv of db.invoices.filter((i) => invoiceIds.includes(i.id) && i.status === 'exported')) {
+      Object.assign(inv, { status: 'sent', sentAt: new Date().toISOString(), sentVia: 'upload', submissionRef: reference || undefined });
+      out.push(clone(inv));
+    }
+    if (!out.length) throw new Error('None of those invoices are waiting to be submitted.');
+    return out;
+  },
+
+  async markFunded(invoiceId, amount) {
     await wait();
     const inv = must(db.invoices.find((i) => i.id === invoiceId), 'Invoice');
+    if (inv.status !== 'sent' && inv.status !== 'paid') throw new Error('Record the submission first.');
+    Object.assign(inv, { fundedAt: new Date().toISOString(), fundedAmount: amount ?? inv.total });
+    return clone(inv);
+  },
+
+  async syncQuickBooks() {
+    throw new Error('QuickBooks needs the live server. Offline demo only.');
+  },
+
+  async requestPaperwork(loadId, types, note) {
+    await wait();
+    const load = must(db.loads.find((l) => l.id === loadId), 'Load');
+    if (!load.driverId) throw new Error('Assign a driver to this load first.');
+    db.paperworkRequests = (db.paperworkRequests ?? []).filter((r) => r.loadId !== loadId);
+    const r: PaperworkRequest = { id: uid('pr'), loadId, driverId: load.driverId, types, note, createdAt: new Date().toISOString() };
+    db.paperworkRequests.push(r);
+    return clone(r);
+  },
+
+  async closePaperworkRequest(id) {
+    db.paperworkRequests = (db.paperworkRequests ?? []).filter((r) => r.id !== id);
+  },
+
+  async markPaid(invoiceId, amount, note) {
+    await wait();
+    const inv = must(db.invoices.find((i) => i.id === invoiceId), 'Invoice');
+    if (inv.status === 'draft') throw new Error('This invoice was never sent. Send it before marking it paid.');
     inv.status = 'paid';
+    inv.paidAt = new Date().toISOString();
+    inv.amountPaid = amount ?? inv.total;
+    inv.paymentNote = note;
     const load = db.loads.find((l) => l.id === inv.loadId);
     if (load) load.status = 'paid';
     return clone(inv);
@@ -292,6 +382,47 @@ export const mockApi: HaulbookApi = {
     const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '' };
     db.brokers.push(b);
     return clone(b);
+  },
+
+  async loadHistory(offset, limit, q) {
+    await wait();
+    const all = db.loads.filter((l) => !q || `${l.loadNumber} ${l.pickupCity} ${l.deliveryCity}`.toLowerCase().includes(q.toLowerCase()));
+    return { total: all.length, loads: clone(all.slice(offset, offset + limit)) };
+  },
+
+  async officeUsers() {
+    return clone(db.officeUsers);
+  },
+
+  async addOfficeUser(input) {
+    await wait();
+    if (db.officeUsers.some((u) => u.email === input.email.toLowerCase())) throw new Error('That email already has an account.');
+    const u: OfficeUser = { id: uid('u'), name: input.name, email: input.email.toLowerCase(), active: true };
+    db.officeUsers.push(u);
+    return clone(u);
+  },
+
+  async updateOfficeUser(id, patch) {
+    const u = must(db.officeUsers.find((x) => x.id === id), 'User');
+    Object.assign(u, patch);
+    return clone(u);
+  },
+
+  async settlements(from, to) {
+    await wait();
+    const inRange = (iso?: string) => !!iso && iso >= from && iso < to;
+    const drivers: Settlement[] = [];
+    for (const d of db.drivers) {
+      const loads = db.loads.filter((l) => l.driverId === d.id && inRange(l.deliveredAt));
+      if (!loads.length) continue;
+      const items = loads.map((l) => ({
+        loadId: l.id, loadNumber: l.loadNumber, deliveredAt: l.deliveredAt!, route: `${l.pickupCity} → ${l.deliveryCity}`, pay: l.driverPay ?? 0,
+        extras: db.accessorials.filter((a) => a.loadId === l.id && a.status === 'approved' && a.payDriver).reduce((t, a) => t + a.quantity * a.driverRate, 0),
+      }));
+      const linePay = items.reduce((t, i) => t + i.pay, 0), extrasPay = items.reduce((t, i) => t + i.extras, 0);
+      drivers.push({ driverId: d.id, name: d.name, loads: loads.length, linePay, extrasPay, total: linePay + extrasPay, items });
+    }
+    return { from, to, drivers };
   },
 };
 

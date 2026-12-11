@@ -79,7 +79,7 @@ export function SectionTitle({ title, action, onAction }: { title: string; actio
     <View style={s.sectionTitle}>
       <Label>{title}</Label>
       {action ? (
-        <Pressable onPress={onAction} hitSlop={8}>
+        <Pressable accessibilityRole="button" onPress={onAction} hitSlop={8}>
           <Text style={s.link}>{action}</Text>
         </Pressable>
       ) : null}
@@ -100,7 +100,7 @@ export function Card({
 }) {
   if (onPress) {
     return (
-      <Pressable onPress={onPress} style={({ pressed }) => [s.card, pressed && { opacity: 0.85 }, style]}>
+      <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [s.card, pressed && { opacity: 0.85 }, style]}>
         {children}
       </Pressable>
     );
@@ -126,7 +126,7 @@ export function Row({
   sub?: string;
 }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [s.row, !last && s.rowLine, pressed && { opacity: 0.6 }]}>
+    <Pressable accessibilityRole="button" onPress={onPress} disabled={!onPress} style={({ pressed }) => [s.row, !last && s.rowLine, pressed && { opacity: 0.6 }]}>
       {icon ? <Icon name={icon} size={18} color={colors.ink2} /> : null}
       <View style={{ flex: 1 }}>
         <Body>{label}</Body>
@@ -161,7 +161,7 @@ export function Banner({ tone = 'amber', icon = 'alert-circle', title, body, act
         {body ? <Text style={[s.small, { color: colors.ink2, marginTop: 2 }]}>{body}</Text> : null}
       </View>
       {action ? (
-        <Pressable onPress={onAction} hitSlop={8}>
+        <Pressable accessibilityRole="button" onPress={onAction} hitSlop={8}>
           <Text style={[s.link, { color: c.fg }]}>{action}</Text>
         </Pressable>
       ) : null}
@@ -253,7 +253,7 @@ export function Segmented<T extends string>({
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable key={o.value} onPress={() => onChange(o.value)} style={[s.segItem, on && s.segOn]}>
+          <Pressable accessibilityRole="button" key={o.value} onPress={() => onChange(o.value)} style={[s.segItem, on && s.segOn]}>
             <Text style={[s.segText, on && { color: colors.ink }]} numberOfLines={1}>
               {o.label}
               {o.count != null ? ` ${o.count}` : ''}
@@ -279,7 +279,7 @@ export function Chips<T extends string>({
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable key={o.value} onPress={() => onChange(o.value)} style={[s.chip, on && s.chipOn]}>
+          <Pressable accessibilityRole="button" key={o.value} onPress={() => onChange(o.value)} style={[s.chip, on && s.chipOn]}>
             {o.icon ? <Icon name={o.icon} size={16} color={on ? '#fff' : colors.ink2} /> : null}
             <Text style={[s.chipText, on && { color: '#fff' }]}>{o.label}</Text>
           </Pressable>
@@ -299,7 +299,7 @@ export function Checkbox({ checked, onPress, label }: { checked: boolean; onPres
 
 export function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
-    <Pressable onPress={() => onChange(!value)} style={[s.toggle, value && { backgroundColor: colors.green }]} hitSlop={8}>
+    <Pressable accessibilityRole="button" onPress={() => onChange(!value)} style={[s.toggle, value && { backgroundColor: colors.green }]} hitSlop={8}>
       <View style={[s.knob, value && { transform: [{ translateX: 18 }] }]} />
     </Pressable>
   );

@@ -7,11 +7,14 @@ import { Body, Button, Card, Chips, Empty, Field, H2, HStack, Icon, Muted, Paper
 import { ACCESSORIAL_LABELS, billableDetentionHours } from '../../lib/billing';
 import { capturePage, samplePage } from '../../lib/capture';
 import { formatDuration } from '../../lib/format';
+import { useLang } from '../../lib/i18n';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { AccessorialType, DocPage } from '../../types';
 
-const TYPES: AccessorialType[] = ['detention', 'layover', 'extra_stop', 'fuel', 'early_late'];
+const TYPES: AccessorialType[] = ['detention', 'layover', 'extra_stop', 'fuel', 'lumper', 'early_late', 'tonu'];
+/** Charges where the driver enters a dollar amount (paid out of pocket, or the agreed TONU fee). */
+const AMOUNT: AccessorialType[] = ['fuel', 'lumper', 'tonu'];
 
 /** Driver reports something that changes the final amount. Driver sees time, not dollars; the office prices it. */
 export default function ReportExtra() {
@@ -32,7 +35,9 @@ export default function ReportExtra() {
   const [note, setNote] = useState('');
   const [receipt, setReceipt] = useState<DocPage[]>([]);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<false | 'sent' | 'queued'>(false);
+  const [err, setErr] = useState<string | null>(null);
+  const { t } = useLang();
 
   if (!data.settings) return null; // opened from a link: wait for the first load
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
@@ -45,50 +50,57 @@ export default function ReportExtra() {
     (type === 'detention' && onSite > 0) ||
     type === 'layover' ||
     (type === 'extra_stop' && stopCity.trim()) ||
-    (type === 'fuel' && Number(amount) > 0) ||
+    ((type === 'fuel' || type === 'lumper') && Number(amount) > 0) ||
+    type === 'tonu' ||
     (type === 'early_late' && Number(mins) > 0);
 
   async function submit() {
     setBusy(true);
-    await reportAccessorial({
+    setErr(null);
+    try {
+    const r = await reportAccessorial({
       loadId: load!.id,
       type,
       arrivedAt: type === 'detention' ? arrivedAt : undefined,
       departedAt: type === 'detention' ? departedAt : undefined,
       days: type === 'layover' ? days : undefined,
       stopCity: type === 'extra_stop' ? stopCity.trim() : undefined,
-      amountPaid: type === 'fuel' ? Number(amount) : undefined,
+      amountPaid: AMOUNT.includes(type) && Number(amount) > 0 ? Number(amount) : undefined,
       minutesOff: type === 'early_late' ? (early === 'early' ? -1 : 1) * Number(mins) : undefined,
       note: note.trim() || undefined,
       receipt: receipt.length ? receipt : undefined,
     });
-    setBusy(false);
-    setSent(true);
+    setSent(r);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not send. Try again.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (sent) {
     return (
-      <Screen scroll={false} contentStyle={{ alignItems: 'center', justifyContent: 'center' }} footer={<Button title="Done" variant="dark" onPress={() => router.back()} />}>
-        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: colors.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="checkmark" size={36} color={colors.green} />
+      <Screen scroll={false} contentStyle={{ alignItems: 'center', justifyContent: 'center' }} footer={<Button title={t('Done')} variant="dark" onPress={() => router.back()} />}>
+        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: sent === 'queued' ? colors.amberSoft : colors.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name={sent === 'queued' ? 'cloud-upload-outline' : 'checkmark'} size={36} color={sent === 'queued' ? colors.amber : colors.green} />
         </View>
-        <H2 style={{ textAlign: 'center', marginTop: 12 }}>{ACCESSORIAL_LABELS[type]} sent to the office</H2>
-        <Muted style={{ textAlign: 'center' }}>They'll review it and you'll see it on your Pay tab once approved.</Muted>
+        <H2 style={{ textAlign: 'center', marginTop: 12 }}>{sent === 'queued' ? t('Saved on this phone') : `${t(ACCESSORIAL_LABELS[type])} ${t('sent to the office')}`}</H2>
+        <Muted style={{ textAlign: 'center' }}>{sent === 'queued' ? t("No signal right now. It sends by itself when you're back in coverage.") : t("They'll review it and you'll see it on your Pay tab once approved.")}</Muted>
       </Screen>
     );
   }
 
   return (
-    <Screen footer={<Button title="Send to office" icon="paper-plane" disabled={!valid} loading={busy} onPress={submit} />}>
+    <Screen footer={<Button title={t('Send to office')} icon="paper-plane" disabled={!valid} loading={busy} onPress={submit} />}>
       <Muted>Load #{load.loadNumber}</Muted>
-      <SectionTitle title="What happened?" />
-      <Chips value={type} onChange={setType} options={TYPES.map((t) => ({ value: t, label: ACCESSORIAL_LABELS[t], icon: ACCESSORIAL_ICONS[t] }))} />
+      <SectionTitle title={t('What happened?')} />
+      <Chips value={type} onChange={setType} options={TYPES.map((x) => ({ value: x, label: t(ACCESSORIAL_LABELS[x]), icon: ACCESSORIAL_ICONS[x] }))} />
 
       {type === 'detention' ? (
         <>
-          <SectionTitle title="Time on site" />
-          <DateStepper label="Checked in" value={arrivedAt} onChange={setArrived} />
-          <DateStepper label="Left" value={departedAt} onChange={setDeparted} />
+          <SectionTitle title={t('Time on site')} />
+          <DateStepper label={t('Checked in')} value={arrivedAt} onChange={setArrived} />
+          <DateStepper label={t('Left')} value={departedAt} onChange={setDeparted} />
           <Card style={{ backgroundColor: colors.navy, borderColor: colors.navy }}>
             <HStack style={{ justifyContent: 'space-between' }}>
               <Body style={{ color: '#fff' }}>On site</Body>
@@ -105,32 +117,33 @@ export default function ReportExtra() {
 
       {type === 'layover' ? (
         <>
-          <SectionTitle title="How many days?" />
+          <SectionTitle title={t('How many days?')} />
           <HStack gap={16} style={{ justifyContent: 'center' }}>
-            <Pressable onPress={() => setDays(Math.max(1, days - 1))} style={roundBtn}><Icon name="remove" /></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setDays(Math.max(1, days - 1))} style={roundBtn}><Icon name="remove" /></Pressable>
             <H2>{days} {days === 1 ? 'day' : 'days'}</H2>
-            <Pressable onPress={() => setDays(days + 1)} style={roundBtn}><Icon name="add" /></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setDays(days + 1)} style={roundBtn}><Icon name="add" /></Pressable>
           </HStack>
         </>
       ) : null}
 
-      {type === 'extra_stop' ? <Field label="Where was the extra stop?" value={stopCity} onChangeText={setStopCity} placeholder="Jackson, TN" /> : null}
+      {type === 'extra_stop' ? <Field label={t('Where was the extra stop?')} value={stopCity} onChangeText={setStopCity} placeholder="Jackson, TN" /> : null}
 
-      {type === 'fuel' ? <Field label="Amount you paid" prefix="$" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" hint="Add the receipt below" /> : null}
+      {type === 'fuel' || type === 'lumper' ? <Field label={t('Amount you paid')} prefix="$" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" hint={t('Add the receipt below')} /> : null}
+      {type === 'tonu' ? <Field label={t('TONU fee on the cancellation')} prefix="$" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder={String(data.settings.rules.tonu?.customerRate ?? 250)} hint={t('Leave empty to use your company rate')} /> : null}
 
       {type === 'early_late' ? (
         <>
           <Chips value={early} onChange={setEarly} options={[{ value: 'early', label: 'Picked up early' }, { value: 'late', label: 'Picked up late' }]} />
-          <Field label="By how many minutes?" value={mins} onChangeText={setMins} keyboardType="number-pad" suffix="min" />
+ <Field label={t('By how many minutes?')} value={mins} onChangeText={setMins} keyboardType="number-pad" suffix="min" />
         </>
       ) : null}
 
-      <Field label="Note for the office" value={note} onChangeText={setNote} placeholder="Who asked, what you were told…" multiline />
+      <Field label={t('Note for the office')} value={note} onChangeText={setNote} placeholder={t('Who asked, what you were told…')} multiline />
 
-      <SectionTitle title={type === 'fuel' ? 'Receipt' : 'Photo (optional)'} />
+      <SectionTitle title={type === 'fuel' || type === 'lumper' ? t('Receipt') : t('Photo (optional)')} />
       <HStack gap={10}>
         {receipt.map((p, i) => <PaperThumb key={i} page={p} width={64} />)}
-        <Pressable
+        <Pressable accessibilityRole="button"
           onPress={async () => { const p = await capturePage('camera'); if (p) setReceipt((r) => [...r, p]); }}
           onLongPress={() => setReceipt((r) => [...r, samplePage('receipt')])}
           style={{ width: 64, height: 82, borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.ink3, alignItems: 'center', justifyContent: 'center' }}
@@ -138,6 +151,7 @@ export default function ReportExtra() {
           <Icon name="camera-outline" color={colors.ink2} />
         </Pressable>
       </HStack>
+      {err ? <Body style={{ color: colors.red, fontWeight: '600' }}>{err}</Body> : null}
     </Screen>
   );
 }

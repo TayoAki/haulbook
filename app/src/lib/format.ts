@@ -1,3 +1,4 @@
+import { t } from './i18n';
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const moneyRound = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -49,11 +50,21 @@ export const fmtDayTime = (iso: string) => `${fmtDay(iso)}, ${fmtTime(iso)}`;
 
 export function relativeDay(iso: string | Date, now = new Date()) {
   const diff = Math.round((startOfDay(new Date(iso)).getTime() - startOfDay(now).getTime()) / DAY);
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Tomorrow';
-  if (diff === -1) return 'Yesterday';
+  if (diff === 0) return t('Today');
+  if (diff === 1) return t('Tomorrow');
+  if (diff === -1) return t('Yesterday');
   return fmtDay(iso);
 }
 
 let seq = 0;
 export const uid = (prefix: string) => `${prefix}_${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/** Where "Open DAT" goes: the server's DAT_URL, else DAT One's load search. */
+export const datUrl = (s?: { integrations?: { dat?: unknown } }) => {
+  const d = s?.integrations?.dat;
+  return d && typeof d === 'object' && 'url' in d && typeof d.url === 'string' ? d.url : 'https://one.dat.com/search-loads';
+};
+
+/** Short label for how a rate con was read. */
+export const rateConSourceLabel = (source?: string) =>
+  !source ? '' : source === 'rules' ? "Read from the PDF's text" : source === 'sample' ? 'Sample reading (demo)' : `Read by AI (${source.split('/').pop()})`;

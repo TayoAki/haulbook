@@ -99,7 +99,7 @@ function Row({ doc, on, onPress }: { doc: LoadDocument; on: boolean; onPress: ()
   const status = doc.reviewStatus ?? 'new';
   const flagged = (doc.check && (!doc.check.signed || !doc.check.legible)) || doc.fields?.mentionsLoad === false;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.row, on && st.rowOn, pressed && { opacity: 0.85 }]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [st.row, on && st.rowOn, pressed && { opacity: 0.85 }]}>
       {doc.pages[0] ? <PaperThumb page={doc.pages[0]} width={44} /> : null}
       <View style={{ flex: 1, gap: 2 }}>
         <HStack style={{ justifyContent: 'space-between' }}>

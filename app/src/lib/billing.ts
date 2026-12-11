@@ -15,6 +15,8 @@ export const ACCESSORIAL_LABELS: Record<AccessorialType, string> = {
   extra_stop: 'Extra stop',
   fuel: 'Fuel',
   early_late: 'Early / late pickup',
+  lumper: 'Lumper',
+  tonu: 'TONU (truck ordered, not used)',
 };
 
 export const DOC_LABELS: Record<DocType, string> = {
@@ -49,7 +51,9 @@ export function priceFromRule(
     quantity = billableDetentionHours(draft.arrivedAt, draft.departedAt, rule.freeHours ?? 2);
   } else if (draft.type === 'layover') {
     quantity = draft.days ?? 1;
-  } else if (draft.type === 'fuel') {
+  } else if (draft.type === 'tonu') {
+    if (draft.amountPaid) customerRate = draft.amountPaid;
+  } else if (draft.type === 'fuel' || draft.type === 'lumper') {
     // Fuel is passed through at cost: the receipt amount is both the charge and the reimbursement.
     customerRate = draft.amountPaid ?? 0;
     driverRate = draft.amountPaid ?? 0;
@@ -89,6 +93,10 @@ export function describeAccessorial(a: Accessorial): string {
       return a.stopCity ? `Stop in ${a.stopCity}` : 'Additional stop';
     case 'fuel':
       return `Driver paid ${formatMoney(a.amountPaid ?? 0)}`;
+    case 'lumper':
+      return `Driver paid the lumper ${formatMoney(a.amountPaid ?? 0)}`;
+    case 'tonu':
+      return 'Load cancelled after dispatch';
     case 'early_late':
       if (a.minutesOff == null) return 'Pickup time changed';
       return a.minutesOff < 0

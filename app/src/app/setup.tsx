@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { auth } from '../api/http';
 import { Banner, Body, Button, Card, Field, Muted, Screen, SectionTitle, Toggle } from '../components/ui';
@@ -15,12 +15,15 @@ export default function Setup() {
   const [err, setErr] = useState<string | null>(null);
   const [drivers, setDrivers] = useState<{ name: string; phone: string; pin: string }[] | null>(null);
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
+  // When the server allows sign-up, new carriers don't need a setup key.
+  const [open, setOpen] = useState(false);
+  useEffect(() => { auth.health().then((h) => setOpen(!!h.signup)).catch(() => {}); }, []);
 
   async function submit() {
     setBusy(true);
     setErr(null);
     try {
-      const r = await auth.setup({ ...f, sampleData: sample });
+      const r = await auth.setup({ ...f, setupKey: f.setupKey || undefined, sampleData: sample });
       await signInLive(r);
       if (r.sample?.drivers?.length) setDrivers(r.sample.drivers);
       else router.replace('/home');
@@ -46,9 +49,15 @@ export default function Setup() {
   }
 
   return (
-    <Screen footer={<Button title="Create company" loading={busy} onPress={submit} disabled={!f.setupKey || !f.companyName || !f.email || f.password.length < 8} />}>
-      <Muted>You'll get the setup key from whoever runs your HaulBook server (it's the SETUP_KEY variable on Railway).</Muted>
-      <Field label="Setup key" value={f.setupKey} onChangeText={set('setupKey')} autoCapitalize="none" secureTextEntry />
+    <Screen footer={<Button title="Create company" loading={busy} onPress={submit} disabled={(!open && !f.setupKey) || !f.companyName || !f.email || f.password.length < 8} />}>
+      {open ? (
+        <Muted>Create your company. It takes a minute, and you can add drivers right after.</Muted>
+      ) : (
+        <>
+          <Muted>You'll get the setup key from whoever runs your HaulBook server (it's the SETUP_KEY variable on Railway).</Muted>
+          <Field label="Setup key" value={f.setupKey} onChangeText={set('setupKey')} autoCapitalize="none" secureTextEntry />
+        </>
+      )}
       <SectionTitle title="Company" />
       <Field label="Company name" value={f.companyName} onChangeText={set('companyName')} placeholder="Reed Transport LLC" />
       <Field label="MC number" value={f.mcNumber} onChangeText={set('mcNumber')} placeholder="MC 1048837" />

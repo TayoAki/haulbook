@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
+import { getApi } from '../../api';
 import { Pressable, View } from 'react-native';
 import { LoadCard, StatusPill, WeekStrip } from '../../components/domain';
 import { Table } from '../../components/Table';
@@ -17,6 +18,9 @@ export default function Schedule() {
   const [anchor, setAnchor] = useState(new Date());
   const [selected, setSelected] = useState(new Date());
   const [mode, setMode] = useState<View_>('day');
+  const [older, setOlder] = useState<Load[]>([]);
+  const [olderTotal, setOlderTotal] = useState<number | null>(null);
+  const [olderBusy, setOlderBusy] = useState(false);
 
   const monday = startOfWeek(anchor);
   const sunday = addDays(monday, 6);
@@ -72,7 +76,7 @@ export default function Schedule() {
       <Screen safeTop>
         <HStack style={{ justifyContent: 'space-between', marginTop: 4 }}>
           <H1>Loads</H1>
-          <Pressable onPress={() => router.push('/load/new')} hitSlop={8}>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/load/new')} hitSlop={8}>
             <HStack gap={4}>
               <Icon name="add-circle" size={22} color={colors.accent} />
               <Body style={{ color: colors.accent, fontWeight: '700' }}>Book</Body>
@@ -83,16 +87,29 @@ export default function Schedule() {
       </Screen>
     );
 
+  // The app keeps the latest 500 loads; older ones load from the server a page at a time.
+  const showOlder = async () => {
+    setOlderBusy(true);
+    try {
+      const r = await getApi().loadHistory(data.loads.length + older.length, 100);
+      setOlder((o) => [...o, ...r.loads]);
+      setOlderTotal(r.total);
+    } finally {
+      setOlderBusy(false);
+    }
+  };
+  const moreOnServer = olderTotal === null ? data.loads.length >= 500 : data.loads.length + older.length < olderTotal;
+
   return (
     <Wrap>
 
       <HStack style={{ justifyContent: 'space-between' }}>
-        <Pressable onPress={() => shift(-1)} hitSlop={10}><Icon name="chevron-back" color={colors.ink2} /></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => shift(-1)} hitSlop={10}><Icon name="chevron-back" color={colors.ink2} /></Pressable>
         <View style={{ alignItems: 'center' }}>
           <Body style={{ fontWeight: '700' }}>{fmtDay(monday)} – {fmtDay(sunday)}</Body>
           <Muted>{inWeek.length} loads booked · {formatMoneyShort(booked)}</Muted>
         </View>
-        <Pressable onPress={() => shift(1)} hitSlop={10}><Icon name="chevron-forward" color={colors.ink2} /></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => shift(1)} hitSlop={10}><Icon name="chevron-forward" color={colors.ink2} /></Pressable>
       </HStack>
 
       <Segmented<View_>
@@ -136,6 +153,18 @@ export default function Schedule() {
               .sort((a, b) => b.pickupAt.localeCompare(a.pickupAt))
               .map((l) => <LoadCard key={l.id} load={l} onPress={() => router.push(`/load/${l.id}`)} />)
         : null}
+      {mode === 'all' && older.length ? (
+        <>
+          <SectionTitle title={`Older loads · ${older.length}`} />
+          {older.map((l) => (
+            <HStack key={l.id} style={{ justifyContent: 'space-between', paddingVertical: 6 }}>
+              <View><Body style={{ fontWeight: '600' }}>#{l.loadNumber} · {shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Body><Muted>{fmtDay(l.pickupAt)} · {formatMoney(l.rate)}</Muted></View>
+              <StatusPill status={l.status} />
+            </HStack>
+          ))}
+        </>
+      ) : null}
+      {mode === 'all' && moreOnServer ? <Button small variant="secondary" title="Show older loads" loading={olderBusy} onPress={showOlder} style={{ alignSelf: 'flex-start' }} /> : null}
     </Wrap>
   );
 }

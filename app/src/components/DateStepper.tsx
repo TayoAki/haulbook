@@ -24,11 +24,11 @@ export function DateStepper({ label, value, onChange, flagged }: { label: string
 function Step({ text, onMinus, onPlus }: { text: string; onMinus: () => void; onPlus: () => void }) {
   return (
     <View style={st.step}>
-      <Pressable onPress={onMinus} hitSlop={6} style={st.btn} accessibilityLabel="Earlier">
+      <Pressable accessibilityRole="button" onPress={onMinus} hitSlop={6} style={st.btn} accessibilityLabel="Earlier">
         <Icon name="remove" size={16} color={colors.ink2} />
       </Pressable>
       <Text style={st.text} numberOfLines={1}>{text}</Text>
-      <Pressable onPress={onPlus} hitSlop={6} style={st.btn} accessibilityLabel="Later">
+      <Pressable accessibilityRole="button" onPress={onPlus} hitSlop={6} style={st.btn} accessibilityLabel="Later">
         <Icon name="add" size={16} color={colors.ink2} />
       </Pressable>
     </View>

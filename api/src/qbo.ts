@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { json, sql } from './db';
 import { env, has } from './env';
 import type { Line } from './billing';
@@ -11,7 +11,7 @@ import type { Line } from './billing';
 const AUTH_URL = 'https://appcenter.intuit.com/connect/oauth2';
 const TOKEN_URL = 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer';
 const REVOKE_URL = 'https://developer.api.intuit.com/v2/oauth2/tokens/revoke';
-const apiBase = () => (env.qbo.environment === 'production' ? 'https://quickbooks.api.intuit.com' : 'https://sandbox-quickbooks.api.intuit.com');
+const apiBase = () => env.qbo.apiBase || (env.qbo.environment === 'production' ? 'https://quickbooks.api.intuit.com' : 'https://sandbox-quickbooks.api.intuit.com');
 const MINOR = '75';
 export const redirectUri = () => `${env.publicUrl}/v1/integrations/quickbooks/callback`;
 
@@ -127,15 +127,20 @@ async function ensureItem(companyId: string) {
   return itemId!;
 }
 
-export async function pushInvoice(
+/**
+ * Create the invoice in QuickBooks, or update it if it is already there. Safe to retry: we look for our saved
+ * QuickBooks id first, then for an invoice with the same number, and only create when neither exists.
+ */
+export async function upsertInvoice(
   companyId: string,
-  inv: { number: string; lines: Line[]; date: string },
+  inv: { number: string; lines: Line[]; date: string; qboId?: string | null },
   customerId: string,
   billEmail?: string,
 ) {
   const itemId = await ensureItem(companyId);
-  const created = await api(companyId, 'POST', 'invoice', {
-    DocNumber: inv.number.slice(0, 21),
+  const docNumber = inv.number.slice(0, 21);
+  const body = {
+    DocNumber: docNumber,
     TxnDate: inv.date.slice(0, 10),
     CustomerRef: { value: customerId },
     ...(billEmail ? { BillEmail: { Address: billEmail } } : {}),
@@ -145,8 +150,87 @@ export async function pushInvoice(
       Description: [l.label, l.detail].filter(Boolean).join(' - '),
       SalesItemLineDetail: { ItemRef: { value: itemId }, Qty: 1, UnitPrice: l.amount },
     })),
+  };
+  let existing: { Id: string; SyncToken: string } | undefined;
+  if (inv.qboId) {
+    existing = await api(companyId, 'GET', `invoice/${encodeURIComponent(inv.qboId)}`).then((r) => r.Invoice).catch(() => undefined);
+  }
+  if (!existing) {
+    const found = await q(companyId, `select Id, SyncToken from Invoice where DocNumber = '${esc(docNumber)}'`);
+    existing = found?.QueryResponse?.Invoice?.[0];
+  }
+  if (existing) {
+    const r = await api(companyId, 'POST', 'invoice', { ...body, Id: existing.Id, SyncToken: existing.SyncToken, sparse: true });
+    return { id: r.Invoice.Id as string, created: false };
+  }
+  const created = await api(companyId, 'POST', 'invoice', body);
+  return { id: created.Invoice.Id as string, created: true };
+}
+
+/** Attach the invoice packet PDF to the QuickBooks invoice. Returns the Attachable id. */
+export async function attachPdf(companyId: string, qboInvoiceId: string, filename: string, pdf: Uint8Array) {
+  const t = await fresh(companyId);
+  const form = new FormData();
+  const meta = { AttachableRef: [{ EntityRef: { type: 'Invoice', value: qboInvoiceId }, IncludeOnSend: true }], FileName: filename, ContentType: 'application/pdf' };
+  form.append('file_metadata_01', new Blob([JSON.stringify(meta)], { type: 'application/json' }), 'metadata.json');
+  form.append('file_content_01', new Blob([pdf], { type: 'application/pdf' }), filename);
+  const res = await fetch(`${apiBase()}/v3/company/${t.realmId}/upload?minorversion=${MINOR}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${t.accessToken}`, accept: 'application/json' },
+    body: form,
   });
-  return created.Invoice.Id as string;
+  if (!res.ok) throw new Error(`QuickBooks attach ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const j: any = await res.json();
+  const a = j?.AttachableResponse?.[0];
+  if (a?.Fault) throw new Error(`QuickBooks attach: ${a.Fault.Error?.[0]?.Message ?? 'failed'}`);
+  return String(a?.Attachable?.Id ?? '');
+}
+
+export type QboState = { id: string; state: 'open' | 'partial' | 'paid' | 'voided' | 'deleted'; total: number; balance: number };
+
+/** Where each invoice stands in QuickBooks. Ids QuickBooks no longer returns were deleted there. */
+export async function invoiceStates(companyId: string, qboIds: string[]): Promise<QboState[]> {
+  const out: QboState[] = [];
+  for (let i = 0; i < qboIds.length; i += 200) {
+    const chunk = qboIds.slice(i, i + 200);
+    const r = await q(companyId, `select Id, Balance, TotalAmt, PrivateNote from Invoice where Id in (${chunk.map((x) => `'${esc(x)}'`).join(',')}) maxresults 1000`);
+    const got = new Map<string, any>(((r?.QueryResponse?.Invoice ?? []) as any[]).map((x) => [String(x.Id), x]));
+    for (const qid of chunk) {
+      const x = got.get(qid);
+      if (!x) { out.push({ id: qid, state: 'deleted', total: 0, balance: 0 }); continue; }
+      const total = Number(x.TotalAmt), balance = Number(x.Balance);
+      // A voided invoice keeps its number but its total drops to 0.
+      const state = total === 0 ? 'voided' : balance === 0 ? 'paid' : balance < total ? 'partial' : 'open';
+      out.push({ id: qid, state, total, balance });
+    }
+  }
+  return out;
+}
+
+/** Intuit signs each webhook with the app's verifier token: base64 HMAC-SHA256 of the raw body. */
+export function verifyWebhook(rawBody: string, signature: string | undefined) {
+  if (!env.qbo.webhookVerifier || !signature) return false;
+  const want = createHmac('sha256', env.qbo.webhookVerifier).update(rawBody).digest('base64');
+  return want.length === signature.length && timingSafeEqual(Buffer.from(want), Buffer.from(signature));
+}
+
+/** Realm ids and changed entities from either webhook format (classic eventNotifications, or CloudEvents). */
+export function webhookEvents(body: any): { realmId: string; entity: string; id: string; operation: string }[] {
+  if (Array.isArray(body)) {
+    return body.map((e: any) => {
+      const [, entity = '', operation = ''] = String(e.type ?? '').split('.');
+      return { realmId: String(e.intuitaccountid ?? ''), entity: entity.toLowerCase(), id: String(e.intuitentityid ?? ''), operation: operation.toLowerCase() };
+    });
+  }
+  return (body?.eventNotifications ?? []).flatMap((n: any) =>
+    (n.dataChangeEvent?.entities ?? []).map((x: any) => ({ realmId: String(n.realmId ?? ''), entity: String(x.name ?? '').toLowerCase(), id: String(x.id ?? ''), operation: String(x.operation ?? '').toLowerCase() })),
+  );
+}
+
+export async function companiesForRealm(realmId: string) {
+  const r = await sql`select "companyId" from integrations where provider = 'quickbooks'
+    and (case when jsonb_typeof(data) = 'string' then (data #>> '{}')::jsonb else data end) ->> 'realmId' = ${realmId}`;
+  return r.map((x: any) => x.companyId as string);
 }
 
 /** Balance 0 in QuickBooks means paid. Returns the ids that are now paid. */

@@ -8,6 +8,8 @@ export interface StoredSession {
   token?: string;
   role: Role;
   driverId?: string;
+  /** The signed-in user's id (office users can also be the driver on their own loads). */
+  userId?: string;
   name?: string;
   demo?: boolean;
 }

@@ -52,7 +52,7 @@ export interface LoadDocument {
   matchedBy?: 'driver' | 'office' | 'ocr';
 }
 
-export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late';
+export type AccessorialType = 'detention' | 'layover' | 'extra_stop' | 'fuel' | 'early_late' | 'lumper' | 'tonu';
 export type RateUnit = 'hour' | 'day' | 'flat';
 export type AccessorialStatus = 'pending' | 'approved' | 'rejected';
 
@@ -65,7 +65,7 @@ export interface Accessorial {
   arrivedAt?: string; // detention: time in
   departedAt?: string; // detention: time out
   days?: number; // layover
-  amountPaid?: number; // fuel: what the driver paid
+  amountPaid?: number; // fuel / lumper: what the driver paid; TONU: the agreed fee
   minutesOff?: number; // early/late: how early (-) or late (+)
   stopCity?: string; // extra stop
   note?: string;
@@ -101,6 +101,10 @@ export interface Load {
   pickupNumber: string;
   brokerId: string;
   driverId?: string;
+  /** Team driving: the second driver on the truck can also scan and update the load. */
+  coDriverId?: string;
+  /** Extra stops between the first pickup and the final delivery. */
+  stops?: LoadStop[];
   pickupCity: string;
   pickupAt: string; // ISO, scheduled
   deliveryCity: string;
@@ -115,9 +119,28 @@ export interface Load {
   pickedUpAt?: string;
   deliveredAt?: string;
   invoiceId?: string;
+  /** Where it was booked. DAT loads are booked on DAT and entered here by hand. */
+  source?: LoadSource;
+  /** DAT posting / reference number, or the broker's. */
+  sourceRef?: string;
 }
 
-export type InvoiceStatus = 'draft' | 'sent' | 'paid';
+export type LoadSource = 'dat' | 'broker' | 'other';
+
+/** The office asked the driver for paperwork. Closes itself as each type is scanned. */
+export interface PaperworkRequest {
+  id: string;
+  loadId: string;
+  driverId?: string;
+  types: DocType[];
+  note?: string;
+  createdAt: string;
+}
+
+export interface LoadStop { city: string; type: 'pickup' | 'delivery'; at?: string; ref?: string }
+
+/** draft → exported (downloaded for the factor's portal) → sent (submitted) → paid. Funded is tracked on its own. */
+export type InvoiceStatus = 'draft' | 'exported' | 'sent' | 'paid';
 
 export interface InvoiceLine {
   label: string;
@@ -133,12 +156,25 @@ export interface Invoice {
   lines: InvoiceLine[];
   total: number;
   status: InvoiceStatus;
+  exportedAt?: string;
+  /** Submitted to the factor (or emailed to the broker). */
   sentAt?: string;
-  sentVia?: SubmitMethod;
-  quickbooks: 'not_connected' | 'pending' | 'synced';
+  sentVia?: SubmitMethod | 'broker_email' | 'upload';
+  /** The factor's batch / schedule number for a manual upload. */
+  submissionRef?: string;
+  /** The factor advanced the money. Separate from paid. */
+  fundedAt?: string;
+  fundedAmount?: number;
+  paidAt?: string;
+  /** What actually arrived. Less than total = short pay. */
+  amountPaid?: number;
+  paymentNote?: string;
+  quickbooks: 'not_connected' | 'pending' | 'synced' | 'error' | 'voided' | 'deleted';
+  qboError?: string;
 }
 
-export type SubmitMethod = 'email' | 'ftp';
+/** export: download the packets and upload them in the factor's portal (RTS Pro). email / ftp: HaulBook sends them. */
+export type SubmitMethod = 'export' | 'email' | 'ftp';
 
 export interface AccessorialRule {
   type: AccessorialType;
@@ -158,15 +194,37 @@ export interface Settings {
   factorMethod: SubmitMethod;
   factorEmail: string;
   requireApproval: boolean; // office reviews each packet before send
+  /** factor: packets go to the factoring company. direct: invoices are emailed to each broker. */
+  billingMode?: 'factor' | 'direct';
+  /** Used for the end-of-day report's "today". */
+  timeZone?: string;
   officeEmails?: string[];
+  /** QuickBooks is optional. When connected, approved invoices sync on their own unless this is off. */
+  quickbooksAutoSync?: boolean;
+  quickbooksAttachPacket?: boolean;
   rules: Record<AccessorialType, AccessorialRule>;
   integrations: {
     quickbooks: boolean;
     quickbooksAvailable?: boolean;
-    dat: boolean;
+    /** DAT: "Open DAT" links out; booking is by hand. In-app search waits on DAT's licensed API. */
+    dat: { mode: 'link'; url: string; api: boolean } | boolean;
+    quickbooksWebhooks?: boolean;
+    jev?: boolean;
     factorFtp: boolean;
     email?: boolean;
     ai?: boolean;
     storage?: string;
   };
+}
+
+export interface OfficeUser { id: string; name: string; email: string; active: boolean }
+
+export interface Settlement {
+  driverId: string;
+  name: string;
+  loads: number;
+  linePay: number;
+  extrasPay: number;
+  total: number;
+  items: { loadId: string; loadNumber: string; deliveredAt: string; route: string; pay: number; extras: number }[];
 }

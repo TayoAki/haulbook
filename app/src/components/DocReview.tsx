@@ -80,13 +80,13 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
       {doc.pages[page] ? <PaperThumb page={doc.pages[page]} width={viewerW} /> : null}
       {doc.pages.length > 1 ? (
         <HStack gap={12}>
-          <Pressable onPress={() => setPage(Math.max(0, page - 1))} hitSlop={8} style={st.pageBtn}><Icon name="chevron-back" size={16} /></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setPage(Math.max(0, page - 1))} hitSlop={8} style={st.pageBtn}><Icon name="chevron-back" size={16} /></Pressable>
           <Muted>Page {page + 1} of {doc.pages.length}</Muted>
-          <Pressable onPress={() => setPage(Math.min(doc.pages.length - 1, page + 1))} hitSlop={8} style={st.pageBtn}><Icon name="chevron-forward" size={16} /></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setPage(Math.min(doc.pages.length - 1, page + 1))} hitSlop={8} style={st.pageBtn}><Icon name="chevron-forward" size={16} /></Pressable>
         </HStack>
       ) : null}
       {doc.pages[0]?.uri.startsWith('http') ? (
-        <Pressable onPress={() => router.push(`/doc/${doc.id}?view=pages`)} hitSlop={6}>
+        <Pressable accessibilityRole="button" onPress={() => router.push(`/doc/${doc.id}?view=pages`)} hitSlop={6}>
           <Muted style={{ textDecorationLine: 'underline' }}>Open full size</Muted>
         </Pressable>
       ) : null}
@@ -102,7 +102,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
           {doc.matchedBy ? <Pill label={doc.matchedBy === 'ocr' ? 'Matched from scan text' : doc.matchedBy === 'office' ? 'Set by office' : 'Picked by driver'} tone={doc.matchedBy === 'ocr' ? 'blue' : 'neutral'} icon={doc.matchedBy === 'ocr' ? 'sparkles' : undefined} /> : null}
         </HStack>
         {load ? (
-          <Pressable onPress={() => router.push(`/load/${load.id}`)}>
+          <Pressable accessibilityRole="button" onPress={() => router.push(`/load/${load.id}`)}>
             <HStack style={{ justifyContent: 'space-between' }}>
               <Body style={{ fontWeight: '800' }}>#{load.loadNumber}</Body>
               <StatusPill status={load.status} />
@@ -117,7 +117,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
           <View style={{ gap: 8 }}>
             <Field label="Find a load" value={search} onChangeText={setSearch} placeholder="Load #, PU #, city" autoCapitalize="characters" />
             {candidates.map((l) => (
-              <Pressable key={l.id} onPress={() => act(`move-${l.id}`, { loadId: l.id })} style={({ pressed }) => [st.cand, pressed && { opacity: 0.7 }]}>
+              <Pressable accessibilityRole="button" key={l.id} onPress={() => act(`move-${l.id}`, { loadId: l.id })} style={({ pressed }) => [st.cand, pressed && { opacity: 0.7 }]}>
                 <View style={{ flex: 1 }}>
                   <Body style={{ fontWeight: '700' }}>#{l.loadNumber}</Body>
                   <Muted>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)} · {data.drivers.find((d) => d.id === l.driverId)?.name ?? 'No driver'}</Muted>
@@ -127,7 +127,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
             ))}
           </View>
         ) : (
-          <Pressable onPress={() => setMode('move')} hitSlop={6}><Text style={st.link}>Move to another load</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setMode('move')} hitSlop={6}><Text style={st.link}>Move to another load</Text></Pressable>
         )}
       </Card>
 
@@ -150,7 +150,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
                 <Pill label={f.mentionsLoad ? "Mentions this load's numbers" : "Doesn't mention this load's numbers"} tone={f.mentionsLoad ? 'green' : 'red'} icon={f.mentionsLoad ? 'checkmark' : 'alert'} />
               ) : null}
             </View>
-            <Pressable onPress={() => setShowText(!showText)} hitSlop={6}><Text style={st.link}>{showText ? 'Hide text' : 'Show all text'}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setShowText(!showText)} hitSlop={6}><Text style={st.link}>{showText ? 'Hide text' : 'Show all text'}</Text></Pressable>
             {showText ? <Text style={st.ocr} selectable>{doc.ocrText}</Text> : null}
           </>
         ) : (

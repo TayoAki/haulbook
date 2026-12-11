@@ -1,13 +1,15 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { datUrl, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad } from '../../api';
 import { DateStepper } from '../../components/DateStepper';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
 import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
-import type { DocPage } from '../../types';
+import { ApiError } from '../../api/http';
+import type { DocPage, LoadSource, LoadStop } from '../../types';
 
 const at = (days: number, h: number) => {
   const d = new Date();
@@ -17,7 +19,10 @@ const at = (days: number, h: number) => {
 };
 
 export default function NewLoad() {
-  const { data, createLoad } = useStore();
+  const { data, createLoad, session } = useStore();
+  const [stops, setStops] = useState<LoadStop[]>([]);
+  const [coDriverId, setCoDriverId] = useState('');
+  const [dup, setDup] = useState<string | null>(null);
   const [f, setF] = useState({
     loadNumber: '', pickupNumber: '', brokerId: data.brokers[0]?.id ?? '', driverId: '' as string,
     pickupCity: '', pickupAt: at(1, 8), deliveryCity: '', deliveryAt: at(2, 10),
@@ -39,6 +44,9 @@ export default function NewLoad() {
   };
 
   const [aiMsg, setAiMsg] = useState<string | null>(null);
+  const [readBy, setReadBy] = useState('');
+  const [bookedFrom, setBookedFrom] = useState<LoadSource>('broker');
+  const [sourceRef, setSourceRef] = useState('');
   async function readRateCon(source: 'camera' | 'library' | 'sample') {
     const page = source === 'sample' ? samplePage('ratecon') : await capturePage(source);
     if (!page) return;
@@ -46,7 +54,9 @@ export default function NewLoad() {
     setAiMsg(null);
     setReading(true);
     try {
-      const { fields, lowConfidence, pages } = await getApi().extractRateCon([page]);
+      const { fields, lowConfidence, pages, stops: readStops, source: by } = await getApi().extractRateCon([page]);
+      setReadBy(rateConSourceLabel(by));
+      if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type })));
       // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
       if (pages?.length) setRateCon(pages);
       setF((p) => ({
@@ -78,25 +88,35 @@ export default function NewLoad() {
     pickupCity: !f.pickupCity.trim(),
     deliveryCity: !f.deliveryCity.trim(),
     rate: !num(f.rate),
+    dates: new Date(f.deliveryAt) < new Date(f.pickupAt),
+    stops: stops.some((x) => !x.city.trim()),
   };
   const invalid = Object.values(errors).some(Boolean);
 
-  async function save() {
+  async function save(allowDuplicate = false) {
     setTried(true);
     if (invalid) return;
     setSaving(true);
+    setDup(null);
     const input: NewLoad = {
       loadNumber: f.loadNumber.trim(), pickupNumber: f.pickupNumber.trim(), brokerId: f.brokerId,
       driverId: f.driverId || undefined, pickupCity: f.pickupCity.trim(), pickupAt: f.pickupAt,
       deliveryCity: f.deliveryCity.trim(), deliveryAt: f.deliveryAt, rate: num(f.rate)!,
       driverPay: num(f.driverPay), miles: num(f.miles), commodity: f.commodity || undefined,
       weightLbs: num(f.weightLbs), notes: f.notes || undefined,
+      coDriverId: f.driverId && coDriverId && coDriverId !== f.driverId ? coDriverId : undefined,
+      stops: stops.length ? stops.map((x) => ({ ...x, city: x.city.trim() })) : undefined,
+      allowDuplicate: allowDuplicate || undefined,
+      source: bookedFrom,
+      sourceRef: sourceRef.trim() || undefined,
     };
     try {
       const load = await createLoad(input, rateCon);
       router.replace(`/load/${load.id}`);
     } catch (e) {
-      setAiMsg(e instanceof Error ? e.message : 'Could not book the load');
+      // Same load number already booked: ask before booking it twice.
+      if ((e instanceof ApiError && e.status === 409 && e.data?.duplicate) || (e as { status?: number })?.status === 409) setDup(e instanceof Error ? e.message : 'Already booked');
+      else setAiMsg(e instanceof Error ? e.message : 'Could not book the load');
     } finally {
       setSaving(false);
     }
@@ -106,8 +126,12 @@ export default function NewLoad() {
     <Screen
       footer={
         <>
-          {tried && invalid ? <Muted style={{ color: colors.red, textAlign: 'center' }}>Fill in the load number, both cities and the rate.</Muted> : null}
-          <Button title="Book load" icon="checkmark" onPress={save} loading={saving} />
+          {tried && invalid ? (
+            <Muted style={{ color: colors.red, textAlign: 'center' }}>
+              {errors.dates ? 'Delivery is before pickup. Check the dates.' : errors.stops ? 'Every extra stop needs a city.' : 'Fill in the load number, both cities and the rate.'}
+            </Muted>
+          ) : null}
+          <Button title="Book load" icon="checkmark" onPress={() => save()} loading={saving} />
         </>
       }
     >
@@ -127,8 +151,9 @@ export default function NewLoad() {
             <View style={{ flex: 1 }}>
               <Body style={{ fontWeight: '700' }}>Filled from the rate con</Body>
               <Muted>{flags.size ? `Check the ${flags.size} highlighted fields before booking.` : 'Check the details before booking.'}</Muted>
+              {readBy ? <Muted style={{ fontSize: 12 }}>{readBy}</Muted> : null}
             </View>
-            <Pressable onPress={() => { setRateCon([]); setFlags(new Set()); }} hitSlop={8}>
+            <Pressable accessibilityRole="button" onPress={() => { setRateCon([]); setFlags(new Set()); }} hitSlop={8}>
               <Icon name="close" color={colors.ink3} />
             </Pressable>
           </HStack>
@@ -143,7 +168,7 @@ export default function NewLoad() {
               <Button small title="Scan" icon="scan-outline" variant="dark" onPress={() => readRateCon('camera')} style={{ flex: 1 }} />
               <Button small title="Upload" icon="image-outline" variant="secondary" onPress={() => readRateCon('library')} style={{ flex: 1 }} />
             </HStack>
-            <Pressable onPress={() => readRateCon('sample')} hitSlop={6}>
+            <Pressable accessibilityRole="button" onPress={() => readRateCon('sample')} hitSlop={6}>
               <Muted style={{ textAlign: 'center', textDecorationLine: 'underline' }}>Try with a sample rate con</Muted>
             </Pressable>
           </>
@@ -151,6 +176,25 @@ export default function NewLoad() {
       </Card>
 
       {aiMsg ? <Banner tone="amber" title={aiMsg} /> : null}
+      {dup ? <Banner tone="red" icon="copy-outline" title={dup} action="Book anyway" onAction={() => save(true)} /> : null}
+
+      <SectionTitle title="Booked from" />
+      <Chips<LoadSource>
+        value={bookedFrom}
+        onChange={setBookedFrom}
+        options={[
+          { value: 'broker', label: 'Broker direct', icon: 'call-outline' },
+          { value: 'dat', label: 'DAT', icon: 'cloud-outline' },
+          { value: 'other', label: 'Other' },
+        ]}
+      />
+      {bookedFrom === 'dat' ? (
+        <HStack gap={10} style={{ alignItems: 'flex-end' }}>
+          <Field style={{ flex: 1 }} label="DAT reference (optional)" value={sourceRef} onChangeText={setSourceRef} autoCapitalize="characters" placeholder="Posting or reference #" />
+          <Button small variant="secondary" title="Open DAT" icon="open-outline" onPress={() => Linking.openURL(datUrl(data.settings))} style={{ marginBottom: 4 }} />
+        </HStack>
+      ) : null}
+      {bookedFrom === 'dat' ? <Muted>Book the load on DAT, then scan the broker's rate con above to fill this form.</Muted> : null}
 
       <SectionTitle title="Load" />
       <HStack gap={10} style={{ alignItems: 'flex-start' }}>
@@ -164,6 +208,20 @@ export default function NewLoad() {
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />
       <DateStepper label="Scheduled" value={f.pickupAt} onChange={set('pickupAt')} flagged={flags.has('pickupAt')} />
 
+      <SectionTitle title="Extra stops" action="Add a stop" onAction={() => setStops((s) => [...s, { city: '', type: 'delivery' }])} />
+      {stops.length ? null : <Muted>Multi-pick or multi-drop? Add the stops between the first pickup and the final delivery.</Muted>}
+      {stops.map((x, i) => (
+        <Card key={i} style={{ gap: 8 }}>
+          <HStack gap={10} style={{ alignItems: 'flex-start' }}>
+            <Field style={{ flex: 1 }} label={`Stop ${i + 1} city`} value={x.city} onChangeText={(v) => setStops((s) => s.map((y, j) => (j === i ? { ...y, city: v } : y)))} placeholder="Jackson, TN" />
+            <Pressable accessibilityRole="button" onPress={() => setStops((s) => s.filter((_, j) => j !== i))} hitSlop={8} style={{ marginTop: 30 }} accessibilityLabel="Remove stop">
+              <Icon name="trash-outline" color={colors.ink3} />
+            </Pressable>
+          </HStack>
+          <Chips<'pickup' | 'delivery'> value={x.type} onChange={(v) => setStops((s) => s.map((y, j) => (j === i ? { ...y, type: v } : y)))} options={[{ value: 'pickup', label: 'Pickup' }, { value: 'delivery', label: 'Drop' }]} />
+        </Card>
+      ))}
+
       <SectionTitle title="Delivery" />
       <Field label="City" value={f.deliveryCity} onChangeText={set('deliveryCity')} placeholder="Atlanta, GA" flagged={flags.has('deliveryCity')} hint={tried && errors.deliveryCity ? 'Required' : undefined} />
       <DateStepper label="Scheduled" value={f.deliveryAt} onChange={set('deliveryAt')} flagged={flags.has('deliveryAt')} />
@@ -175,7 +233,22 @@ export default function NewLoad() {
       </HStack>
 
       <SectionTitle title="Driver" />
-      <Chips value={f.driverId} onChange={set('driverId')} options={[{ value: '', label: 'Assign later' }, ...data.drivers.map((d) => ({ value: d.id, label: d.name }))]} />
+      <Chips
+        value={f.driverId}
+        onChange={set('driverId')}
+        options={[
+          { value: '', label: 'Assign later' },
+          // Owner-operators book and drive: they can put themselves on the load.
+          ...(session?.userId ? [{ value: session.userId, label: 'Me (I drive)' }] : []),
+          ...data.drivers.map((d) => ({ value: d.id, label: d.name })),
+        ]}
+      />
+      {f.driverId && data.drivers.length > 1 ? (
+        <>
+          <Label style={{ marginTop: 4 }}>Team co-driver (optional)</Label>
+          <Chips value={coDriverId} onChange={setCoDriverId} options={[{ value: '', label: 'None' }, ...data.drivers.filter((d) => d.id !== f.driverId).map((d) => ({ value: d.id, label: d.name }))]} />
+        </>
+      ) : null}
 
       <SectionTitle title="Freight (optional)" />
       <HStack gap={10}>

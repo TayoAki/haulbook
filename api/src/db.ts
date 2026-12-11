@@ -27,7 +27,7 @@ export async function migrate() {
     active boolean not null default true,
     "createdAt" timestamptz not null default now()
   );
-  create unique index if not exists users_driver_phone on users (phone) where role = 'driver';
+  -- Driver phones are unique per company (see the gap fixes below), not globally.
   create table if not exists brokers (
     id text primary key,
     "companyId" text not null references companies(id),
@@ -130,6 +130,28 @@ export async function migrate() {
     data jsonb not null,
     primary key ("companyId", provider)
   );
+  -- Gap fixes (persona simulation, Dec 2026)
+  -- Lease drivers can work for more than one carrier: phone is unique per company, not globally.
+  drop index if exists users_driver_phone;
+  create unique index if not exists users_driver_phone_co on users ("companyId", phone) where role = 'driver';
+  alter table loads add column if not exists stops jsonb not null default '[]';
+  alter table loads add column if not exists "coDriverId" text references users(id);
+  alter table invoices add column if not exists "amountPaid" numeric(12,2);
+  alter table invoices add column if not exists "paymentNote" text;
+  create table if not exists idempotency (
+    "companyId" text not null,
+    key text not null,
+    status integer not null default 0,
+    body jsonb,
+    "createdAt" timestamptz not null default now(),
+    primary key ("companyId", key)
+  );
+  create table if not exists password_resets (
+    "tokenHash" text primary key,
+    "userId" text not null references users(id),
+    "expiresAt" timestamptz not null,
+    used boolean not null default false
+  );
   create table if not exists submissions (
     id text primary key,
     "companyId" text not null,
@@ -139,10 +161,44 @@ export async function migrate() {
     detail text,
     "createdAt" timestamptz not null default now()
   );
+  -- Billing handoff (Dec 2026): exported, submitted and funded are tracked separately.
+  -- invoice.status: draft -> exported (packet downloaded for manual upload) -> sent (submitted) -> paid.
+  alter table invoices add column if not exists "exportedAt" timestamptz;
+  alter table invoices add column if not exists "submissionRef" text;
+  alter table invoices add column if not exists "fundedAt" timestamptz;
+  alter table invoices add column if not exists "fundedAmount" numeric(12,2);
+  alter table invoices add column if not exists "qboAttachableId" text;
+  alter table invoices add column if not exists "qboError" text;
+  alter table invoices add column if not exists "qboSyncedAt" timestamptz;
+  create table if not exists exports (
+    id text primary key,
+    "companyId" text not null,
+    "invoiceIds" jsonb not null,
+    "pdfKey" text not null,
+    "csvKey" text not null,
+    total numeric(12,2) not null,
+    "createdAt" timestamptz not null default now()
+  );
+  -- Manual booking: where the load came from (DAT, broker direct, ...) and the posting / reference number.
+  alter table loads add column if not exists source text;
+  alter table loads add column if not exists "sourceRef" text;
+  -- Office asks a driver for missing paperwork; closed when that document type is uploaded.
+  create table if not exists paperwork_requests (
+    id text primary key,
+    "companyId" text not null,
+    "loadId" text not null references loads(id) on delete cascade,
+    "driverId" text,
+    types jsonb not null,
+    note text,
+    "requestedBy" text,
+    "createdAt" timestamptz not null default now(),
+    "closedAt" timestamptz
+  );
+  create index if not exists paperwork_requests_open on paperwork_requests ("companyId", "closedAt");
   `);
 }
 
-const NUMERIC = new Set(['rate', 'driverPay', 'amountPaid', 'quantity', 'customerRate', 'driverRate', 'total']);
+const NUMERIC = new Set(['rate', 'driverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
 
 /** Normalise a row: numeric strings -> numbers, Dates -> ISO strings, null -> undefined. */
 export function row<T = any>(r: Record<string, unknown>): T {
@@ -151,7 +207,7 @@ export function row<T = any>(r: Record<string, unknown>): T {
     if (v === null || v === undefined) continue;
     if (v instanceof Date) out[k] = v.toISOString();
     else if (NUMERIC.has(k)) out[k] = Number(v);
-    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields')) out[k] = JSON.parse(v);
+    else if (typeof v === 'string' && (k === 'pages' || k === 'check' || k === 'receipt' || k === 'lines' || k === 'settings' || k === 'data' || k === 'invoiceIds' || k === 'fields' || k === 'stops' || k === 'body' || k === 'types')) out[k] = JSON.parse(v);
     else out[k] = v;
   }
   return out as T;
