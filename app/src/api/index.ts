@@ -7,7 +7,7 @@ import { buildInvoiceLines, priceFromRule, sumLines } from '../lib/billing';
 import { uid } from '../lib/format';
 import type { EsignPayload } from '../lib/esignCore';
 import { LOCKED, buildBoard } from '../lib/dispatch';
-import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove,
+import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, TruckMatchQuoteInput,
   Accessorial,
   Broker,
   BrokerEvent,
@@ -182,6 +182,16 @@ export interface HaulbookApi {
   dispatchBoard(from: string | undefined, days: number): Promise<DispatchBoard>;
   /** A move on the board. Same load PATCH as everywhere (push, pay prefill, truck); 409 on overlap unless confirmed. */
   dispatchMove(loadId: string, move: DispatchMove): Promise<Load>;
+  /** Truck match: drivers ranked for a saved load (top 5) and who can't take it, with reasons. */
+  truckMatch(loadId: string): Promise<TruckMatch>;
+  /** Truck match for Book a load, before saving. */
+  truckMatchQuote(input: TruckMatchQuoteInput): Promise<TruckMatch>;
+  /** The board's hint: best driver for each unassigned load in the range. */
+  truckMatchBoard(from: string, days: number): Promise<TruckMatchBoard>;
+  /** Suggested assignments for every unassigned load in the range (a preview; nothing saved). */
+  suggestAssignments(from: string, days: number): Promise<AssignSuggestions>;
+  /** Apply picked suggestions through the load PATCH (overlap check, pay prefill, push). */
+  applySuggestions(items: { loadId: string; driverId: string }[]): Promise<{ applied: number; results: AppliedSuggestion[] }>;
   /** Pages for a known load. ocrText is what the phone read from the pages. */
   addDocument(loadId: string, type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string, esign?: EsignPayload): Promise<LoadDocument>;
   /** Office: the full record of an e-signed POD with its event log (opening it is logged). */
@@ -525,6 +535,11 @@ export const mockApi: HaulbookApi = {
   },
 
   esignRecord: () => liveOnly(),
+  truckMatch: () => liveOnly(),
+  truckMatchQuote: () => liveOnly(),
+  truckMatchBoard: () => liveOnly(),
+  suggestAssignments: () => liveOnly(),
+  applySuggestions: () => liveOnly(),
 
   async reviewDocument(id, r) {
     await wait();

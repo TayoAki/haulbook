@@ -537,6 +537,13 @@ export async function migrate() {
   await migrateTracking();
   await migrateIfta();
   await migrateFuelCards();
+  // Truck match: what a truck can pull and what a load needs (all optional; blank = not known, no check).
+  await sql.unsafe(`
+  alter table trucks add column if not exists equipment text;
+  alter table loads add column if not exists "needsEquipment" text;
+  alter table loads add column if not exists "needsHazmat" boolean not null default false;
+  alter table loads add column if not exists "maxHeightCm" integer;
+  `);
 }
 
 /**

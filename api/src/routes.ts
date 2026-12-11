@@ -47,6 +47,7 @@ import { packetPages, invoiceTime } from './template-render';
 import { registerEditors, editorsStatus } from './editors';
 import * as tickets from './tickets';
 import { assignGuard, registerDispatch } from './dispatch';
+import { registerMatch } from './match';
 import * as driverEmail from './driver-email';
 import * as detentionNotices from './detention-notices';
 import { priceDetention, ruleForLoad } from './detention-terms';
@@ -1588,6 +1589,13 @@ registerIfta(app);
 registerFuelCards(app);
 registerEditors(app, { loadFor });
 registerDispatch(app);
+// Truck match: suggestions only; applying one goes back through PATCH /loads/:id (overlap check, pay prefill, push).
+registerMatch(app, {
+  patchLoad: async (loadId, body, auth) => {
+    const res = await api.request(`/loads/${encodeURIComponent(loadId)}`, { method: 'PATCH', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  },
+});
 registerFactorImport(app);
 registerBillingLag(app);
 

@@ -12,6 +12,7 @@ import { perMile } from '../../lib/miles';
 import { rpm } from '../../lib/rpm';
 import { HoursLine, useEldHours } from '../../components/eld';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
+import { QuoteSuggestedTrucks } from '../../components/truckMatch';
 import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
@@ -384,6 +385,15 @@ export default function NewLoad() {
       ) : null}
 
       <SectionTitle title="Driver" />
+      {session?.mode === 'live' && session?.role === 'office' ? (
+        <>
+          <Label>Suggested trucks</Label>
+          <QuoteSuggestedTrucks picked={f.driverId} onUse={set('driverId')}
+            input={f.pickupCity.trim() && f.deliveryCity.trim() && f.pickupAt && f.deliveryAt
+              ? { pickupCity: f.pickupCity.trim(), deliveryCity: f.deliveryCity.trim(), pickupAt: f.pickupAt, deliveryAt: f.deliveryAt, rate: num(f.rate) ?? undefined, miles: typedMiles ?? null }
+              : null} />
+        </>
+      ) : null}
       <Chips
         value={f.driverId}
         onChange={set('driverId')}

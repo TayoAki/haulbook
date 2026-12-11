@@ -1206,3 +1206,55 @@ export interface DispatchMove {
   coDriverPay?: number | null;
   confirmOverlap: boolean;
 }
+
+// ---- Truck match (best truck for each load)
+
+/** A driver (with their truck) ranked for a load. reasons[0..2] make the one-line summary. */
+export interface TruckCandidate {
+  driverId: string;
+  driverName: string;
+  truckId: string | null;
+  truckUnit: string | null;
+  /** The load's driver now. */
+  current?: boolean;
+  cost: number;
+  score: number;
+  emptyMiles: number | null;
+  emptyFrom: string | null;
+  emptyFromKind: 'previous_load' | 'eld' | 'phone' | 'last_delivery' | 'unknown';
+  /** Miles are straight line × 1.2 (routing off or down), not a truck route. */
+  estimate: boolean;
+  loadedMiles: number | null;
+  arriveAt: string | null;
+  slackMin: number | null;
+  hoursKnown: boolean;
+  hoursLeftAfterMin: number | null;
+  loadedRpm: number | null;
+  allInRpm: number | null;
+  lateDeliveryMin: number | null;
+  reasons: string[];
+  summary: string;
+}
+export interface TruckDisqualified { driverId: string; driverName: string; truckId: string | null; truckUnit: string | null; reason: string; reasons: string[] }
+export interface TruckMatchMeta { routing: 'routed' | 'mixed' | 'estimate'; eld: { connected: boolean; error: string | null }; rule: string }
+export interface TruckMatch extends TruckMatchMeta { ranked: TruckCandidate[]; more: number; disqualified: TruckDisqualified[] }
+export interface TruckMatchHint { driverId: string; driverName: string; truckUnit: string | null; emptyMiles: number | null; estimate: boolean; summary: string }
+export interface TruckMatchBoard extends TruckMatchMeta { from: string; days: number; best: Record<string, TruckMatchHint | null> }
+export interface AssignSuggestion { loadId: string; loadNumber: string; pickupCity: string; deliveryCity: string; pickupAt: string; candidate: TruckCandidate; alternatives: number }
+export interface AssignSuggestions extends TruckMatchMeta {
+  from: string;
+  days: number;
+  method: 'hungarian' | 'greedy';
+  suggestions: AssignSuggestion[];
+  unmatched: { loadId: string; loadNumber: string; reason: string }[];
+}
+export interface AppliedSuggestion {
+  loadId: string;
+  loadNumber?: string;
+  driverId?: string;
+  ok: boolean;
+  status: number;
+  error: string | null;
+  before?: { driverId: string | null; coDriverId: string | null; truckId: string | null; driverPay: number | null; coDriverPay: number | null };
+}
+export interface TruckMatchQuoteInput { pickupCity: string; deliveryCity: string; pickupAt: string; deliveryAt: string; rate?: number; miles?: number | null }

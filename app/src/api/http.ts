@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import type { HaulbookApi, Snapshot } from './index';
@@ -126,6 +126,11 @@ export function httpApi(token: string): HaulbookApi {
     updateLoad: (id, patch) => call<Load>('PATCH', `/loads/${id}`, patch),
     dispatchBoard: (from, days) => call<DispatchBoard>('GET', `/dispatch/board?days=${days}${from ? `&from=${from}` : ''}`),
     dispatchMove: (loadId, move) => call<Load>('PATCH', `/loads/${loadId}`, move),
+    truckMatch: (loadId) => call<TruckMatch>('GET', `/loads/${loadId}/truck-match`),
+    truckMatchQuote: (input) => call<TruckMatch>('POST', '/truck-match/quote', input),
+    truckMatchBoard: (from, days) => call<TruckMatchBoard>('GET', `/truck-match/board?from=${from}&days=${days}`),
+    suggestAssignments: (from, days) => call<AssignSuggestions>('POST', '/truck-match/suggest', { from, days }),
+    applySuggestions: (items) => call<{ applied: number; results: AppliedSuggestion[] }>('POST', '/truck-match/apply', { items }),
 
     addDocument(loadId, type, pages, _by, ocrText, key, esign) {
       return upload<LoadDocument>(token, `/loads/${loadId}/documents`, async () => {

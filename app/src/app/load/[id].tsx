@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { LoadMilesCard } from '../../components/miles';
+import { LoadSuggestedTrucks } from '../../components/truckMatch';
 import { HoursLine, LoadEldCard, useEldHours } from '../../components/eld';
 import { FacilityStops } from '../../components/gps';
 import { WhereCard } from '../../components/tracking';
@@ -116,6 +117,13 @@ export default function LoadDetail() {
           {eldOn ? <DriverHours ids={data.drivers.map((d) => d.id)} names={data.drivers.map((d) => d.name)} /> : null}
         </Card>
       )}
+
+      {session?.mode === 'live' && session?.role === 'office' && load.status === 'booked' ? (
+        <>
+          {!load.driverId ? <SectionTitle title="Suggested trucks" /> : null}
+          <LoadSuggestedTrucks key={load.id} loadId={load.id} hasDriver={!!load.driverId} onChanged={refresh} />
+        </>
+      ) : null}
 
       <SectionTitle title="Paperwork" />
       <Card style={{ paddingVertical: 2 }}>

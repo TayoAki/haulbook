@@ -82,13 +82,15 @@ const timeLine = (l: DispatchLoad, tz: string) => {
   return l.startDay === l.endDay ? `${whenIn(l.pickupAt, tz)} – ${t(l.deliveryAt)}` : `${whenIn(l.pickupAt, tz)} → ${whenIn(l.deliveryAt, tz)}`;
 };
 
-export function DispatchCard({ load, tz, selected, dragging, compact, onPress, draggable, onDragStart, onDragEnd, style }: {
+export function DispatchCard({ load, tz, selected, dragging, compact, onPress, draggable, onDragStart, onDragEnd, style, hint }: {
   load: DispatchLoad; tz: string; selected?: boolean; dragging?: boolean; compact?: boolean; onPress?: () => void;
+  /** Truck match: "Best truck: Truck 7 · 82 empty mi" on an unassigned card, in place of the broker line. */
+  hint?: string | null;
   draggable?: boolean; onDragStart?: (id: string) => void; onDragEnd?: () => void; style?: object;
 }) {
   const ref = useDraggable(load.id, !!draggable, onDragStart ?? (() => undefined), onDragEnd ?? (() => undefined));
   const tone = toneColors[STATUS[load.status].tone];
-  const label = `Load ${load.loadNumber}, ${shortCity(load.pickupCity)} to ${shortCity(load.deliveryCity)}, ${STATUS[load.status].label}${load.warnings.length ? `, ${load.warnings.map((w) => w.text).join(', ')}` : ''}`;
+  const label = `Load ${load.loadNumber}, ${shortCity(load.pickupCity)} to ${shortCity(load.deliveryCity)}, ${STATUS[load.status].label}${load.warnings.length ? `, ${load.warnings.map((w) => w.text).join(', ')}` : ''}${hint ? `, ${hint}` : ''}`;
   return (
     <View ref={ref} style={[st.cardWrap, style]} testID={`dispatch-card-${load.loadNumber}`}>
       <Pressable
@@ -105,7 +107,8 @@ export function DispatchCard({ load, tz, selected, dragging, compact, onPress, d
         <Text style={st.cardRoute} numberOfLines={1}>{shortCity(load.pickupCity)} → {shortCity(load.deliveryCity)}</Text>
         {!compact ? <Text style={st.cardSub} numberOfLines={1}>{timeLine(load, tz)}</Text> : null}
         <HStack gap={6} style={{ flexWrap: 'nowrap' }}>
-          <Text style={[st.cardSub, { flexShrink: 1 }]} numberOfLines={1}>{load.brokerName ?? 'No broker'}{load.truckUnit ? ` · ${load.truckUnit}` : ''}</Text>
+          {hint ? <Text style={[st.cardSub, st.cardHint]} numberOfLines={1}>{hint}</Text>
+            : <Text style={[st.cardSub, { flexShrink: 1 }]} numberOfLines={1}>{load.brokerName ?? 'No broker'}{load.truckUnit ? ` · ${load.truckUnit}` : ''}</Text>}
           {load.warnings.map((w) => (
             <View key={w.kind} accessibilityLabel={w.text} style={st.warn}><Icon name={WARN_ICON[w.kind]} size={12} color={w.kind === 'paperwork' ? colors.amber : colors.red} /></View>
           ))}
@@ -229,6 +232,7 @@ const st = StyleSheet.create({
   cardNo: { fontSize: 13, fontWeight: '800', color: colors.ink, flexShrink: 1 },
   cardRoute: { fontSize: 12, fontWeight: '600', color: colors.ink },
   cardSub: { fontSize: 11, color: colors.ink3 },
+  cardHint: { flexShrink: 1, color: colors.accent, fontWeight: '700' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   warn: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
   backdrop: { flex: 1, backgroundColor: 'rgba(22,24,29,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },

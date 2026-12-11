@@ -5,12 +5,13 @@ import { getApi } from '../../api';
 import { ApiError } from '../../api/http';
 import { ConfirmDialog, DispatchCard, MoveMenu, Toast, WarningLine, canDrag, isToday, rangeLabel, useDropTarget, type Dialog, type ToastMsg } from '../../components/dispatch';
 import { StatusPill } from '../../components/domain';
+import { SuggestPreview, SuggestionsPanel, SuggestionsSheet, hiddenError, hintText } from '../../components/truckMatch';
 import { Banner, Body, Button, Card, Empty, H1, HStack, Icon, Muted, Pill, Screen, Segmented, SectionTitle, useWide } from '../../components/ui';
 import { addDay, dayIn, dayLabel, hoursText, layoutRow, mondayOf, precheck, whenIn, type RowKind, type Target } from '../../lib/dispatch';
 import { shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
-import type { DispatchBoard, DispatchLoad, DispatchMove, DispatchOverlap } from '../../types';
+import type { AppliedSuggestion, DispatchBoard, DispatchLoad, DispatchMove, DispatchOverlap, TruckCandidate, TruckMatchHint } from '../../types';
 
 type Span = '1' | '3' | '7';
 const LANE_H = 78;
@@ -36,6 +37,11 @@ export default function Dispatch() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const pending = useRef(0);
+  // Truck match: best truck per unassigned load (card hint), suggestions for the selected load, fleet-wide preview.
+  const [hints, setHints] = useState<Record<string, TruckMatchHint | null>>({});
+  const [matchOn, setMatchOn] = useState(true);
+  const [preview, setPreview] = useState<{ from: string; days: number } | null>(null);
+  const [sheetFor, setSheetFor] = useState<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
   const days = Number(span);
 
@@ -47,7 +53,16 @@ export default function Dispatch() {
     let live = true;
     if (pending.current) return;
     getApi().dispatchBoard(from, days).then(
-      (b) => { if (live && !pending.current) { setBoard(b); setError(null); } },
+      (b) => {
+        if (!live || pending.current) return;
+        setBoard(b);
+        setError(null);
+        if (!b.loads.some((l) => !l.driverId && l.status === 'booked')) return setHints({});
+        getApi().truckMatchBoard(b.from, b.days).then(
+          (m) => { if (live) { setHints(m.best); setMatchOn(true); } },
+          (e) => { if (live) { setHints({}); if (hiddenError(e)) setMatchOn(false); } },
+        );
+      },
       (e) => { if (live) setError(e instanceof Error ? e.message : 'Could not load the board'); },
     );
     return () => { live = false; };
@@ -128,6 +143,33 @@ export default function Dispatch() {
     if (check?.confirm.length) return setDialog({ title: 'Move anyway?', lines: check.confirm, confirm: to.kind === 'driver' ? 'Assign anyway' : 'Move anyway', onConfirm: () => commit(l, to, check.overlap) });
     commit(l, to, false);
   };
+  /** One click on a suggestion: the same move as dragging onto that driver (prechecks, overlap 409, undo). */
+  const assignSuggested = (loadId: string, c: TruckCandidate) => move(loadId, { kind: 'driver', id: c.driverId, label: c.driverName });
+
+  /** After "Apply": say what happened; Undo puts every applied load back (driver, pay, truck). */
+  const applied = async ({ applied: n, results }: { applied: number; results: AppliedSuggestion[] }) => {
+    const failed = results.filter((r) => !r.ok);
+    const ok = results.filter((r) => r.ok && r.before);
+    const undo = ok.length ? async () => {
+      pending.current++;
+      try {
+        for (const r of ok) {
+          const b = r.before!;
+          await getApi().dispatchMove(r.loadId, { driverId: b.driverId ?? '', coDriverId: b.coDriverId ?? '', driverPay: b.driverPay, coDriverPay: b.coDriverPay, truckId: b.truckId, confirmOverlap: true }).catch(() => undefined);
+        }
+        setToast({ text: `${ok.length === 1 ? '1 load is' : `${ok.length} loads are`} back.` });
+      } finally {
+        pending.current--;
+        await refresh();
+        load();
+      }
+    } : undefined;
+    const text = `Assigned ${n} ${n === 1 ? 'load' : 'loads'}.${failed.length ? ` Not assigned: ${failed.map((f) => `#${f.loadNumber ?? ''} (${f.error})`).join(', ')}` : ''}`;
+    setToast({ text, tone: failed.length && !n ? 'error' : 'ok', onUndo: undo });
+    await refresh();
+    load();
+  };
+
   const dropOn = (r: Row) => (loadId: string) => {
     setDragging(null);
     move(loadId, targets.find((t) => t.id === r.id)!);
@@ -149,6 +191,10 @@ export default function Dispatch() {
         <View style={{ width: wide ? 190 : '100%' }}>
           <Segmented<RowKind> value={kind} onChange={setKind} options={[{ value: 'driver', label: 'Drivers' }, { value: 'truck', label: 'Trucks' }]} />
         </View>
+        {matchOn && board ? (
+          <Button small variant="secondary" title="Suggest assignments" icon="git-network-outline" style={wide ? undefined : { width: '100%' }}
+            disabled={!board.loads.some((l) => !l.driverId && l.status === 'booked')} onPress={() => setPreview({ from: board.from, days: board.days })} />
+        ) : null}
       </HStack>
       <Muted>
         {wide && canDrag ? `Drag a load onto a ${kind === 'driver' ? 'driver to assign it' : 'truck to put it on that truck'}, or onto Unassigned to take it off. ` : 'Tap Move to assign a load. '}
@@ -174,6 +220,9 @@ export default function Dispatch() {
       </HStack>
     </Card>
   ) : null;
+  const suggestions = sel && matchOn && sel.status === 'booked' ? (
+    <SuggestionsPanel key={sel.id} loadId={sel.id} title={`Suggestions for #${sel.loadNumber}`} refreshKey={`${sel.driverId}`} onAssign={(c) => assignSuggested(sel.id, c)} />
+  ) : null;
 
   const overlays = (
     <>
@@ -185,6 +234,8 @@ export default function Dispatch() {
         onClose={() => setMenuFor(null)}
       />
       <ConfirmDialog dialog={dialog} onClose={() => setDialog(null)} />
+      <SuggestPreview range={preview} tz={board?.timeZone ?? tz} onClose={() => setPreview(null)} onApplied={applied} />
+      <SuggestionsSheet loadId={sheetFor} loadNumber={byId(sheetFor)?.loadNumber} onAssign={(c) => { if (sheetFor) assignSuggested(sheetFor, c); }} onClose={() => setSheetFor(null)} />
       <Toast toast={toast} onClose={closeToast} />
     </>
   );
@@ -218,8 +269,10 @@ export default function Dispatch() {
                     <Body>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Body>
                     <Muted>{whenIn(l.pickupAt, board.timeZone)} → {whenIn(l.deliveryAt, board.timeZone)}{l.brokerName ? ` · ${l.brokerName}` : ''}</Muted>
                     <WarningLine load={l} />
-                    <HStack>
+                    {!l.driverId && hintText(hints[l.id]) ? <Body style={{ fontWeight: '600', color: colors.accent }}>{hintText(hints[l.id])}</Body> : null}
+                    <HStack style={{ flexWrap: 'wrap' }}>
                       <Button small title="Move to…" icon="swap-horizontal" onPress={() => setMenuFor(l.id)} />
+                      {matchOn && l.status === 'booked' ? <Button small variant="secondary" title="Suggestions" icon="git-network-outline" onPress={() => setSheetFor(l.id)} /> : null}
                       <Button small variant="secondary" title="Open" onPress={() => router.push(`/load/${l.id}`)} />
                     </HStack>
                   </Card>
@@ -248,6 +301,7 @@ export default function Dispatch() {
         </View>
         {controls}
         {selection}
+        {suggestions}
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>
           <View style={[st.grid, { minWidth: HEAD_W + days * (days === 7 ? 120 : 220) }]}>
             <View style={st.headRow}>
@@ -260,7 +314,7 @@ export default function Dispatch() {
             </View>
             {board && rows.length === 1 && !board.loads.length ? <Empty icon="people-outline" title="No drivers yet" body="Add drivers in Drivers, then book loads." /> : null}
             {rows.map((r) => (
-              <BoardRow key={r.id ?? 'none'} row={r} loads={inRow(r)} dayList={dayList} tz={board?.timeZone ?? tz}
+              <BoardRow key={r.id ?? 'none'} row={r} loads={inRow(r)} dayList={dayList} tz={board?.timeZone ?? tz} hints={hints}
                 selected={selected} dragging={dragging}
                 onSelect={(id) => setSelected((s) => (s === id ? null : id))}
                 onDragStart={setDragging} onDragEnd={() => setDragging(null)}
@@ -274,8 +328,8 @@ export default function Dispatch() {
   );
 }
 
-function BoardRow({ row, loads, dayList, tz, selected, dragging, onSelect, onDragStart, onDragEnd, onDrop }: {
-  row: Row; loads: DispatchLoad[]; dayList: string[]; tz: string; selected: string | null; dragging: string | null;
+function BoardRow({ row, loads, dayList, tz, hints, selected, dragging, onSelect, onDragStart, onDragEnd, onDrop }: {
+  row: Row; loads: DispatchLoad[]; dayList: string[]; tz: string; hints: Record<string, TruckMatchHint | null>; selected: string | null; dragging: string | null;
   onSelect: (id: string) => void; onDragStart: (id: string) => void; onDragEnd: () => void; onDrop: (loadId: string) => void;
 }) {
   const [hover, setHover] = useState(false);
@@ -301,6 +355,7 @@ function BoardRow({ row, loads, dayList, tz, selected, dragging, onSelect, onDra
         {placed.map((p) => (
           <DispatchCard
             key={p.load.id} load={p.load} tz={tz} selected={selected === p.load.id} dragging={dragging === p.load.id}
+            hint={!p.load.driverId ? hintText(hints[p.load.id]) : null}
             onPress={() => onSelect(p.load.id)} draggable onDragStart={onDragStart} onDragEnd={onDragEnd}
             style={{ position: 'absolute', top: 4 + p.lane * LANE_H, height: LANE_H - 4, left: `${(p.col / n) * 100}%`, width: `${(p.span / n) * 100}%` }}
           />

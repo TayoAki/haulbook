@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.7",
+  "version": "2026-12-11.8",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },
@@ -27,7 +27,8 @@
     "ifta": { "label": "IFTA fuel-tax report", "status": "live" },
     "fuel_cards": { "label": "Fuel card import, driver fuel deductions", "status": "live" },
     "priority_support": { "label": "Priority support (4 business hours)", "status": "live" },
-    "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" }
+    "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" },
+    "route_optimization": { "label": "Route optimization", "status": "live" }
   },
   "plans": [
     {
@@ -50,7 +51,7 @@
       "officeSeats": { "included": 2, "extraCents": 1500 },
       "drivers": { "included": 3, "extraCents": 1200 },
       "loadsPerMonth": { "included": 200, "overageCents": 40 },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "route_optimization"]
     },
     {
       "key": "pro",
@@ -61,7 +62,7 @@
       "officeSeats": { "included": 5, "extraCents": 1500 },
       "drivers": { "included": 10, "extraCents": 1000 },
       "loadsPerMonth": { "included": 600, "overageCents": 40 },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support", "route_optimization"]
     },
     {
       "key": "enterprise",
@@ -73,7 +74,7 @@
       "officeSeats": { "included": null, "extraCents": null },
       "drivers": { "included": null, "extraCents": null },
       "loadsPerMonth": { "included": null, "overageCents": null },
-      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support", "custom_integrations"]
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "ifta", "fuel_cards", "priority_support", "custom_integrations", "route_optimization"]
     }
   ]
 }

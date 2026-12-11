@@ -358,3 +358,38 @@ export async function placeFor(companyId: string, city: string): Promise<LatLng 
     clearTimeout(timer);
   }
 }
+
+// ---------------------------------------------------------------- truck match (point-to-point legs)
+
+/** Straight-line distance in miles. */
+export const straightMiles = (a: LatLng, b: LatLng) => haversineM(a, b) / 1609.344;
+
+/**
+ * A city as a point without any network call: the places cache (any provider), then the demo city table.
+ * Used for the "estimate" fallback when routing is off or down. Null = can't place it.
+ */
+export async function cachedPoint(city: string): Promise<LatLng | null> {
+  const key = placeKey(city ?? '');
+  if (!key) return null;
+  const [hit] = await sql`select lat, lng from places where key = ${key}`;
+  if (hit) return { lat: Number(hit.lat), lng: Number(hit.lng) };
+  return FAKE_CITIES[key] ?? null;
+}
+
+/**
+ * Truck miles for one leg (city or point to city or point) through the routing provider, with the same geocode and
+ * route caches as load miles. Null when routing is off, a place isn't found or there is no truck route; throws
+ * ProviderDown when the provider is down or slow. Either way the caller falls back to an estimate. Kept small so a matrix module can replace it later.
+ */
+export async function legMiles(companyId: string, from: LatLng | string, to: LatLng | string, profile: TruckProfile, signal: AbortSignal): Promise<{ miles: number; source: RoutingProvider['name'] } | null> {
+  const p = provider();
+  if (!p || signal.aborted) return null;
+  const ctx = { companyId, signal };
+  const a = typeof from === 'string' ? await geocodeCached(p, from, ctx) : from;
+  const b = typeof to === 'string' ? await geocodeCached(p, to, ctx) : to;
+  if (!a || !b) return null;
+  if (straightMiles(a, b) < 0.5) return { miles: 0, source: p.name };
+  const r = await routeCached(p, [a, b], profile, ctx);
+  return r.meters === null ? null : { miles: metresToMiles(r.meters), source: p.name };
+}
+export const routingOn = () => !!provider();
