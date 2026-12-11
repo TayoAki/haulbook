@@ -16,6 +16,8 @@ import type {
   LoadDocument,
   OfficeUser,
   PaperworkRequest,
+  PlanInfo,
+  PlanView,
   Role,
   Settlement,
   Settings,
@@ -31,6 +33,8 @@ export interface Snapshot {
   brokers: Broker[];
   settings: Settings;
   paperworkRequests?: PaperworkRequest[];
+  /** Office only. */
+  plan?: PlanView;
 }
 
 export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
@@ -94,13 +98,21 @@ export interface HaulbookApi {
   updateSettings(patch: Partial<Settings> & { companyName?: string; mcNumber?: string }): Promise<Settings>;
   saveFactorFtp(cfg: FtpSettings): Promise<Settings>;
   quickBooksConnectUrl(): Promise<string>;
-  addDriver(input: { name: string; phone: string; pin: string; truck?: string }): Promise<Driver>;
+  addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
+  /** HaulBook plan: what you have, what you use, and the plans you can pick. */
+  getPlan(): Promise<PlanInfo>;
+  /** Stripe Checkout (first subscription) → a URL to open. */
+  planCheckout(planKey: string, interval: 'month' | 'year'): Promise<{ url: string }>;
+  /** Switch an active subscription to another plan or interval (prorated). */
+  planChange(planKey: string, interval: 'month' | 'year'): Promise<PlanView>;
+  /** Stripe's billing portal: card, invoices, cancel. */
+  planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
   addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
   /** Older loads than the snapshot carries (it has the latest 500). */
   loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
   officeUsers(): Promise<OfficeUser[]>;
-  addOfficeUser(input: { name: string; email: string; password: string }): Promise<OfficeUser>;
+  addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
 }
@@ -392,6 +404,19 @@ export const mockApi: HaulbookApi = {
 
   async officeUsers() {
     return clone(db.officeUsers);
+  },
+
+  async getPlan() {
+    throw new Error('Plans and billing need the live server. This is the offline demo.');
+  },
+  async planCheckout() {
+    throw new Error('Plans and billing need the live server.');
+  },
+  async planChange() {
+    throw new Error('Plans and billing need the live server.');
+  },
+  async planPortal() {
+    throw new Error('Plans and billing need the live server.');
   },
 
   async addOfficeUser(input) {

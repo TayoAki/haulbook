@@ -1,5 +1,6 @@
 // Reads that several routes share, plus the shapes sent to the app.
 import { sql, row, rows } from './db';
+import { planFor } from './plans';
 import { env, has } from './env';
 import { fileUrl, storageKind } from './storage';
 import { defaultSettings } from './billing';
@@ -63,6 +64,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       settingsOut(companyId),
     ]);
     const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
+    const plan = await planFor(companyId);
     return {
       loads: rows(loads),
       documents: rows(documents).map(docOut),
@@ -72,6 +74,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       brokers: rows(brokers),
       settings,
       paperworkRequests: rows(requests),
+      plan,
     };
   }
   const loads = rows<any>(await sql`select * from loads where "companyId" = ${companyId} and ("driverId" = ${userId} or "coDriverId" = ${userId}) order by "pickupAt" desc limit 200`)

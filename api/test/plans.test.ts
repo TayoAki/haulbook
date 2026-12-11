@@ -1,0 +1,263 @@
+// Pricing and plans, end to end, against a fake Stripe.
+// Needs a server started with BILLING_ENFORCE=true, STRIPE_SECRET_KEY=sk_test_x, STRIPE_API_BASE=http://127.0.0.1:3197,
+// STRIPE_WEBHOOK_SECRET=whsec_test, PLATFORM_ADMIN_TOKEN=admin-test. Skipped unless PLANS_TESTS=1.
+import { afterAll, describe, expect, test } from 'bun:test';
+import { SQL } from 'bun';
+import { createHmac } from 'node:crypto';
+import catalogFile from '../pricing/catalog.json';
+
+const on = Bun.env.PLANS_TESTS === '1';
+const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3101') + '/v1';
+const ADMIN = { 'x-admin-token': 'admin-test' };
+const db = new SQL(Bun.env.DATABASE_URL ?? 'postgres://hb:hb@127.0.0.1:5432/haulbook_sim');
+const rnd = () => Math.random().toString(36).slice(2, 8);
+
+async function call(method: string, path: string, token = '', body?: unknown, headers: Record<string, string> = {}) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const t = await res.text();
+  let json: any;
+  try { json = JSON.parse(t); } catch { json = t; }
+  return { status: res.status, json };
+}
+
+// ---- a fake Stripe, just enough of it
+/** Stripe's form encoding back into objects: items[0][price]=x → { items: { 0: { price: 'x' } } } */
+function parseForm(text: string) {
+  const out: any = {};
+  for (const [k, v] of new URLSearchParams(text)) {
+    const path = k.replace(/\]/g, '').split('[');
+    let o = out;
+    path.forEach((p, i) => { if (i === path.length - 1) o[p] = v; else o = o[p] ??= {}; });
+  }
+  return out;
+}
+const S = { products: new Map<string, any>(), prices: [] as any[], customers: new Map<string, any>(), sessions: [] as any[], subs: new Map<string, any>(), invoiceItems: [] as any[], n: 1 };
+const sid = (p: string) => `${p}_${S.n++}`;
+const fake = on ? Bun.serve({
+  port: 3197,
+  async fetch(req) {
+    const u = new URL(req.url);
+    const path = u.pathname.replace(/^\/v1\//, '');
+    const body = req.method === 'GET' ? parseForm(u.search.slice(1)) : parseForm(await req.text());
+    const ok = (j: unknown) => Response.json(j);
+    const missing = () => Response.json({ error: { code: 'resource_missing', message: 'No such object' } }, { status: 404 });
+    let m: RegExpExecArray | null;
+    if ((m = /^products\/(.+)$/.exec(path))) {
+      const p = S.products.get(m[1]);
+      if (!p) return missing();
+      if (req.method === 'POST') Object.assign(p, body);
+      return ok(p);
+    }
+    if (path === 'products') { S.products.set(body.id, body); return ok(body); }
+    if (path === 'prices' && req.method === 'GET') {
+      const keys = Object.values(body.lookup_keys ?? {});
+      return ok({ data: S.prices.filter((p) => keys.includes(p.lookup_key)) });
+    }
+    if (path === 'prices') {
+      const p = { id: sid('price'), ...body, unit_amount: Number(body.unit_amount) };
+      S.prices.push(p);
+      return ok(p);
+    }
+    if (path === 'customers') { const c = { id: sid('cus'), ...body }; S.customers.set(c.id, c); return ok(c); }
+    if (path === 'checkout/sessions') { const s = { id: sid('cs'), url: `https://checkout.stripe.test/${S.n}`, ...body }; S.sessions.push(s); return ok(s); }
+    if (path === 'billing_portal/sessions') return ok({ url: `https://billing.stripe.test/${body.customer}` });
+    if (path === 'invoiceitems') { const it = { id: sid('ii'), ...body, amount: Number(body.amount) }; S.invoiceItems.push(it); return ok(it); }
+    if ((m = /^subscriptions\/(.+)$/.exec(path))) {
+      const sub = S.subs.get(m[1]);
+      if (!sub) return missing();
+      if (req.method === 'POST') {
+        for (const it of Object.values<any>(body.items ?? {})) {
+          if (it.deleted === 'true') sub.items.data = sub.items.data.filter((x: any) => x.id !== it.id);
+          else if (it.id) sub.items.data.find((x: any) => x.id === it.id).quantity = Number(it.quantity);
+          else sub.items.data.push({ id: sid('si'), quantity: Number(it.quantity), price: S.prices.find((p) => p.id === it.price) });
+        }
+        if (body.metadata) sub.metadata = { ...sub.metadata, ...body.metadata };
+      }
+      return ok(sub);
+    }
+    return new Response('?', { status: 404 });
+  },
+}) : null;
+/** What Stripe would create when the customer finishes Checkout. */
+function completeCheckout(session: any) {
+  const items = Object.values<any>(session.line_items).map((li) => ({ id: sid('si'), quantity: Number(li.quantity), price: S.prices.find((p) => p.id === li.price), current_period_end: Math.floor(Date.now() / 1000) + 30 * 86400 }));
+  const sub = { id: sid('sub'), customer: session.customer, status: 'active', cancel_at_period_end: false, metadata: session.subscription_data.metadata, items: { data: items } };
+  S.subs.set(sub.id, sub);
+  return sub;
+}
+function signed(event: unknown) {
+  const raw = JSON.stringify(event);
+  const t = Math.floor(Date.now() / 1000);
+  return { raw, sig: `t=${t},v1=${createHmac('sha256', 'whsec_test').update(`${t}.${raw}`).digest('hex')}` };
+}
+afterAll(() => { fake?.stop(); db.close(); });
+
+async function newCompany() {
+  const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Plans ${rnd()} (safe to delete)`, name: 'Owner', email: `plans-${rnd()}-${Date.now()}@example.com`, password: 'password123' });
+  const token = r.json.token as string;
+  const cid = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid as string;
+  return { token, cid };
+}
+const addDriver = (t: string, extra: Record<string, unknown> = {}) =>
+  call('POST', '/drivers', t, { name: `D ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '1234', ...extra });
+const addLoad = (t: string) =>
+  call('POST', '/loads', t, { loadNumber: `P-${rnd()}`, pickupNumber: 'PU 1', pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: new Date().toISOString(), deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1500 });
+const setPlan = (cid: string, b: object) => call('PATCH', `/admin/companies/${cid}/plan`, '', b, ADMIN);
+
+describe.skipIf(!on)('pricing catalog and plans', () => {
+  let fleet = { token: '', cid: '' };
+
+  test('new company: 14-day Fleet trial; plan choices come from the catalog', async () => {
+    fleet = await newCompany();
+    const r = await call('GET', '/plan', fleet.token);
+    expect(r.json.plan.key).toBe(catalogFile.trial.plan);
+    expect(r.json.plan.status).toBe('trialing');
+    expect(Math.round((Date.parse(r.json.plan.trialEndsAt) - Date.now()) / 864e5)).toBe(catalogFile.trial.days);
+    expect(r.json.choices.map((p: any) => p.key)).toEqual(['solo', 'fleet', 'pro', 'enterprise']);
+    expect(r.json.choices.find((p: any) => p.key === 'fleet').annualCents).toBe(9900 * 10);
+    expect((await call('GET', '/snapshot', fleet.token)).json.plan.key).toBe('fleet');
+  });
+
+  test('admin API needs the platform token; bad catalogs are refused', async () => {
+    expect((await call('GET', '/admin/pricing', '')).status).toBe(403);
+    expect((await call('GET', '/admin/pricing', '', undefined, { 'x-admin-token': 'nope-nope-' })).status).toBe(403);
+    const bad = await call('POST', '/admin/pricing', '', { catalog: { ...catalogFile, version: 'broken', plans: [{ ...catalogFile.plans[0], features: ['teleport'] }] } }, ADMIN);
+    expect(bad.status).toBe(422);
+    expect(bad.json.error).toContain('teleport');
+  });
+
+  test('sync to Stripe creates lookup-keyed prices once', async () => {
+    const latest = (await call('GET', '/admin/pricing', '', undefined, ADMIN)).json.latest.id;
+    const first = await call('POST', `/admin/pricing/${latest}/sync-stripe`, '', {}, ADMIN);
+    expect(first.status).toBe(200);
+    expect(first.json.created).toContain(`hb_fleet_month_c${latest}`);
+    expect(first.json.created).toContain(`hb_fleet_driver_year_c${latest}`);
+    expect(S.prices.find((p) => p.lookup_key === `hb_fleet_driver_year_c${latest}`).unit_amount).toBe(1200 * 10);
+    expect(S.prices.some((p) => p.lookup_key.startsWith('hb_enterprise'))).toBe(false);
+    expect((await call('POST', `/admin/pricing/${latest}/sync-stripe`, '', {}, ADMIN)).json.created).toEqual([]);
+  });
+
+  test('checkout → signed webhook → active subscription; extra drivers become a quantity', async () => {
+    for (let i = 0; i < 4; i++) expect((await addDriver(fleet.token)).status).toBe(201); // trial: no charge, no confirm
+    const co = await call('POST', '/plan/checkout', fleet.token, { planKey: 'fleet', interval: 'month' });
+    expect(co.json.url).toContain('checkout.stripe.test');
+    const session = S.sessions.at(-1);
+    expect(Object.values<any>(session.line_items).map((l) => Number(l.quantity))).toEqual([1, 1]); // base + 1 driver over 3
+    expect(Number(session.subscription_data.trial_end)).toBeGreaterThan(Date.now() / 1000); // trial days carry over
+    const sub = completeCheckout(session);
+    const ev = { id: `evt_${rnd()}`, type: 'customer.subscription.created', data: { object: { id: sub.id } } };
+    expect((await call('POST', '/integrations/stripe/webhook', '', JSON.stringify(ev), { 'stripe-signature': 't=1,v1=bad', 'content-type': 'application/json' })).status).toBe(400);
+    const { raw, sig } = signed(ev);
+    expect((await call('POST', '/integrations/stripe/webhook', '', raw, { 'stripe-signature': sig, 'content-type': 'application/json' })).json.ok).toBe(true);
+    expect((await call('POST', '/integrations/stripe/webhook', '', raw, { 'stripe-signature': sig, 'content-type': 'application/json' })).json.duplicate).toBe(true);
+    const p = (await call('GET', '/plan', fleet.token)).json.plan;
+    expect(p.status).toBe('active');
+    expect(p.subscribed).toBe(true);
+    expect(p.price.perMonthCents).toBe(9900 + 1200);
+  });
+
+  test('a paid extra driver needs the office to confirm, then the quantity follows', async () => {
+    const r = await addDriver(fleet.token);
+    expect(r.status).toBe(402);
+    expect(r.json.confirm).toBe(true);
+    expect(r.json.extraCents).toBe(1200);
+    expect((await addDriver(fleet.token, { confirmExtraSeat: true })).status).toBe(201);
+    await Bun.sleep(400);
+    const sub = [...S.subs.values()].find((x) => x.metadata.companyId === fleet.cid);
+    expect(sub.items.data.find((i: any) => i.price.lookup_key.includes('_driver_')).quantity).toBe(2);
+  });
+
+  test('features follow the plan: Solo has no factor packets or end-of-day; drivers are hard-limited', async () => {
+    const solo = await newCompany();
+    await setPlan(solo.cid, { planKey: 'solo', status: 'active' });
+    const exp = await call('POST', '/packets/export', solo.token, { loadIds: ['x'] });
+    expect(exp.status).toBe(402);
+    expect(exp.json.error).toContain('Fleet and Pro');
+    expect((await call('GET', '/reports/eod', solo.token)).status).toBe(402);
+    expect((await call('GET', '/reports/eod', fleet.token)).status).toBe(402); // Fleet: no end-of-day
+    expect((await addDriver(solo.token)).status).toBe(201);
+    expect((await addDriver(solo.token)).status).toBe(201);
+    const third = await addDriver(solo.token);
+    expect(third.status).toBe(402);
+    expect(third.json.upgrade).toBe(true);
+    // A deal: one company gets end-of-day added without changing its plan.
+    await setPlan(solo.cid, { overrides: { addFeatures: ['eod_reports'] } });
+    expect((await call('GET', '/reports/eod', solo.token)).status).toBe(200);
+  });
+
+  test('loads are a soft cap: booking keeps working, the plan shows a notice', async () => {
+    const c = await newCompany();
+    await setPlan(c.cid, { planKey: 'solo', status: 'active', overrides: { loadsPerMonth: { included: 2, overageCents: 40 } } });
+    for (let i = 0; i < 3; i++) expect((await addLoad(c.token)).status).toBe(201);
+    const p = (await call('GET', '/plan', c.token)).json.plan;
+    expect(p.usage.loadsPerMonth).toBe(3);
+    expect(p.notices.find((n: any) => n.kind === 'loads').text).toContain('3 of 2 loads');
+  });
+
+  test('an ended trial makes the office read-only, but it can still choose a plan and drivers keep working', async () => {
+    const c = await newCompany();
+    const phone = `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
+    const d = await call('POST', '/drivers', c.token, { name: 'Read Only Driver', phone, pin: '1234' });
+    const l = await call('POST', '/loads', c.token, { loadNumber: `RO-${rnd()}`, pickupNumber: 'PU 1', pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: new Date().toISOString(), deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1500, driverId: d.json.id });
+    await setPlan(c.cid, { trialEndsAt: new Date(Date.now() - 864e5).toISOString() });
+    expect((await call('GET', '/plan', c.token)).json.plan.status).toBe('expired');
+    const blocked = await addLoad(c.token);
+    expect(blocked.status).toBe(402);
+    expect(blocked.json.upgrade).toBe(true);
+    expect((await call('GET', '/snapshot', c.token)).status).toBe(200);
+    expect((await call('POST', '/plan/checkout', c.token, { planKey: 'pro', interval: 'year' })).status).toBe(200);
+    const driver = (await call('POST', '/auth/driver/login', '', { phone, pin: '1234' })).json.token;
+    expect((await call('PATCH', `/loads/${l.json.id}`, driver, { status: 'in_transit' })).status).toBe(200);
+  });
+
+  test("extra loads are billed once, on the next invoice", async () => {
+    await setPlan(fleet.cid, { overrides: { loadsPerMonth: { included: 1, overageCents: 40 } } });
+    const ids = [(await addLoad(fleet.token)).json.id, (await addLoad(fleet.token)).json.id, (await addLoad(fleet.token)).json.id];
+    // Move them into last month.
+    await db`update loads set "createdAt" = date_trunc('month', now()) - interval '10 days' where id in ${db(ids)}`;
+    const cron = (job: string) => call('POST', `/cron/${job}`, '', {}, { 'x-cron-secret': Bun.env.CRON_SECRET ?? 'cron-local' });
+    expect((await cron('plans')).json[fleet.cid].overage).toBe(2);
+    const item = S.invoiceItems.find((i) => i.metadata.companyId === fleet.cid);
+    expect(item.amount).toBe(80);
+    expect((await cron('plans')).json[fleet.cid].overage).toBe('already billed');
+  });
+
+  test('changing plan swaps the subscription lines', async () => {
+    await setPlan(fleet.cid, { overrides: {} });
+    const r = await call('POST', '/plan/change', fleet.token, { planKey: 'pro', interval: 'month' });
+    expect(r.status).toBe(200);
+    expect(r.json.key).toBe('pro');
+    const sub = [...S.subs.values()].find((x) => x.metadata.companyId === fleet.cid);
+    expect(sub.items.data.map((i: any) => i.price.lookup_key.replace(/_c\d+$/, ''))).toEqual(['hb_pro_month']); // 6 drivers fit in Pro's 10
+    expect((await call('GET', '/reports/eod', fleet.token)).status).toBe(200);
+    expect((await call('POST', '/plan/portal', fleet.token, {})).json.url).toContain('billing.stripe.test');
+  });
+
+  test('new pricing is a new catalog version; existing customers keep theirs (grandfathered)', async () => {
+    const before = (await call('GET', '/plan', fleet.token)).json.plan.catalogId;
+    const raised = { ...catalogFile, version: `test-${rnd()}`, plans: catalogFile.plans.map((p) => (p.key === 'pro' ? { ...p, monthlyCents: 34900 } : p)) };
+    const add = await call('POST', '/admin/pricing', '', { catalog: raised, note: 'test raise', syncStripe: true }, ADMIN);
+    expect(add.status).toBe(201);
+    expect(add.json.synced.created).toContain(`hb_pro_month_c${add.json.id}`);
+    expect((await call('GET', '/plan', fleet.token)).json.plan.catalogId).toBe(before); // still on the old price
+    const newer = await newCompany();
+    expect((await call('GET', '/plan', newer.token)).json.choices.find((p: any) => p.key === 'pro').monthlyCents).toBe(34900);
+    const moved = await setPlan(fleet.cid, { catalogId: 'latest' });
+    expect(moved.json.catalogId).toBe(add.json.id);
+    // Put the launch catalog back as the newest, so other tests see launch pricing.
+    await call('POST', '/admin/pricing', '', { catalog: { ...catalogFile, version: `${catalogFile.version}-restored-${rnd()}` } }, ADMIN);
+  });
+
+  test('margin report flags companies under the target', async () => {
+    const r = await call('GET', '/admin/companies', '', undefined, ADMIN);
+    expect(r.json.targetMarginPercent).toBe(90);
+    const row = r.json.companies.find((x: any) => x.companyId === fleet.cid);
+    expect(row.revenueCents).toBeGreaterThan(0);
+    expect(row.marginPercent).toBeGreaterThan(80);
+    expect(typeof row.belowTarget).toBe('boolean');
+  });
+});

@@ -40,9 +40,9 @@ export default function Brokers() {
     <Card style={{ gap: 12 }}>
       <Body style={{ fontWeight: '700' }}>New broker</Body>
       <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
-        <Field style={{ flex: 2 }} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
-        <Field style={{ flex: 2 }} label="Billing email" value={f.email} onChangeText={(v) => setF({ ...f, email: v })} autoCapitalize="none" keyboardType="email-address" />
-        <Field style={{ flex: 1 }} label="MC number" value={f.mc} onChangeText={(v) => setF({ ...f, mc: v })} />
+        <Field style={wide ? { flex: 2 } : undefined} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
+        <Field style={wide ? { flex: 2 } : undefined} label="Billing email" value={f.email} onChangeText={(v) => setF({ ...f, email: v })} autoCapitalize="none" keyboardType="email-address" />
+        <Field style={wide ? { flex: 1 } : undefined} label="MC number" value={f.mc} onChangeText={(v) => setF({ ...f, mc: v })} />
       </View>
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
       <HStack gap={8}>

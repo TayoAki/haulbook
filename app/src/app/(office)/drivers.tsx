@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { getApi } from '../../api';
+import { ApiError } from '../../api/http';
 import { Text, View } from 'react-native';
 import { StatusPill } from '../../components/domain';
 import { Table } from '../../components/Table';
@@ -20,6 +21,7 @@ export default function Drivers() {
   const [f, setF] = useState({ name: '', phone: '', pin: '', truck: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [seatConfirm, setSeatConfirm] = useState<string | null>(null);
   const [pinFor, setPinFor] = useState<string | null>(null);
   const [newPin, setNewPin] = useState('');
   // Driver pay settlements, a week at a time.
@@ -48,15 +50,18 @@ export default function Drivers() {
   const missing = (d: Driver) =>
     data.loads.filter((l) => l.driverId === d.id && l.status === 'delivered' && !data.documents.some((x) => x.loadId === l.id && x.type === 'pod')).length;
 
-  async function save() {
+  async function save(confirmExtraSeat = false) {
     setBusy(true);
     setErr(null);
     try {
-      await addDriver(f);
+      await addDriver({ ...f, confirmExtraSeat });
       setF({ name: '', phone: '', pin: '', truck: '' });
       setAdding(false);
+      setSeatConfirm(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not add driver');
+      // Past the plan's included drivers: the server asks to confirm the extra seat charge.
+      if (e instanceof ApiError && e.data?.confirm) setSeatConfirm(e.message);
+      else setErr(e instanceof Error ? e.message : 'Could not add driver');
     } finally {
       setBusy(false);
     }
@@ -66,15 +71,16 @@ export default function Drivers() {
     <Card style={{ gap: 12 }}>
       <Body style={{ fontWeight: '700' }}>New driver</Body>
       <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
-        <Field style={{ flex: 1 }} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
-        <Field style={{ flex: 1 }} label="Phone (their sign-in)" value={f.phone} onChangeText={(v) => setF({ ...f, phone: v })} keyboardType="phone-pad" />
-        <Field style={{ flex: 1 }} label="PIN (4–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
-        <Field style={{ flex: 1 }} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" />
+        <Field style={wide ? { flex: 1 } : undefined} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
+        <Field style={wide ? { flex: 1 } : undefined} label="Phone (their sign-in)" value={f.phone} onChangeText={(v) => setF({ ...f, phone: v })} keyboardType="phone-pad" />
+        <Field style={wide ? { flex: 1 } : undefined} label="PIN (4–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
+        <Field style={wide ? { flex: 1 } : undefined} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" />
       </View>
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
+      {seatConfirm ? <Banner tone="amber" title={seatConfirm} body="Your plan's included drivers are all in use." action="Add driver" onAction={() => save(true)} /> : null}
       <HStack gap={8}>
         <Button small variant="secondary" title="Cancel" onPress={() => setAdding(false)} />
-        <Button small title="Add driver" loading={busy} disabled={!f.name || f.phone.replace(/\D/g, '').length < 10 || f.pin.length < 4} onPress={save} />
+        <Button small title="Add driver" loading={busy} disabled={!f.name || f.phone.replace(/\D/g, '').length < 10 || f.pin.length < 4} onPress={() => save()} />
       </HStack>
       <Muted>Give the driver their phone number and PIN. They sign in on the Driver tab.</Muted>
     </Card>

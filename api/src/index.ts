@@ -5,6 +5,7 @@ import { migrate } from './db';
 import { env } from './env';
 import { api } from './routes';
 import { ensureDemo } from './demo';
+import { ensureCatalog } from './plans';
 import { getFile } from './storage';
 
 if (!env.databaseUrl || !env.jwtSecret) {
@@ -14,6 +15,7 @@ if (!env.databaseUrl || !env.jwtSecret) {
 
 await migrate();
 await ensureDemo();
+await ensureCatalog();
 
 const app = new Hono();
 app.use('*', logger());

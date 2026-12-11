@@ -127,6 +127,44 @@ export interface Load {
 
 export type LoadSource = 'dat' | 'broker' | 'other';
 
+/** HaulBook's own plan for this company. Prices and limits come from the server's pricing catalog. */
+export interface PlanAllowance { included: number | null; extraCents?: number | null; overageCents?: number | null }
+export interface PlanView {
+  key: string;
+  name: string;
+  status: 'trialing' | 'active' | 'past_due' | 'canceled' | 'expired' | 'comped';
+  interval: 'month' | 'year';
+  trialEndsAt?: string | null;
+  currentPeriodEnd?: string | null;
+  cancelAtPeriodEnd?: boolean;
+  subscribed: boolean;
+  limits: { officeSeats: PlanAllowance; drivers: PlanAllowance; loadsPerMonth: PlanAllowance };
+  usage: { officeSeats: number; drivers: number; loadsPerMonth: number };
+  features: string[];
+  price: { perMonthCents: number; perIntervalCents: number };
+  enforce: boolean;
+  notices: { kind: string; text: string }[];
+}
+export interface PlanChoice {
+  key: string;
+  name: string;
+  tagline?: string;
+  contactSales?: boolean;
+  monthlyCents: number;
+  annualCents: number;
+  officeSeats: PlanAllowance;
+  drivers: PlanAllowance;
+  loadsPerMonth: PlanAllowance;
+  features: string[];
+}
+export interface PlanInfo {
+  plan: PlanView;
+  billing: { enabled: boolean; enforce: boolean };
+  choices: PlanChoice[];
+  features: Record<string, { label: string; status: 'live' | 'coming' }>;
+  trialDays: number;
+}
+
 /** The office asked the driver for paperwork. Closes itself as each type is scanned. */
 export interface PaperworkRequest {
   id: string;

@@ -182,6 +182,46 @@ export async function migrate() {
   -- Manual booking: where the load came from (DAT, broker direct, ...) and the posting / reference number.
   alter table loads add column if not exists source text;
   alter table loads add column if not exists "sourceRef" text;
+  -- Pricing (Dec 2026). The catalog is versioned: a company stays on the version it signed up on until moved.
+  create table if not exists pricing_catalogs (
+    id serial primary key,
+    label text not null,
+    data jsonb not null,
+    note text,
+    "createdAt" timestamptz not null default now()
+  );
+  create table if not exists company_plans (
+    "companyId" text primary key references companies(id) on delete cascade,
+    "planKey" text not null,
+    "catalogId" integer not null references pricing_catalogs(id),
+    status text not null default 'trialing',
+    interval text not null default 'month',
+    "trialEndsAt" timestamptz,
+    "stripeCustomerId" text,
+    "stripeSubscriptionId" text,
+    "currentPeriodEnd" timestamptz,
+    "cancelAtPeriodEnd" boolean not null default false,
+    overrides jsonb not null default '{}'::jsonb,
+    "updatedAt" timestamptz not null default now()
+  );
+  -- What HaulBook paid to serve each company (AI calls today), for the margin report.
+  create table if not exists usage_costs (
+    id text primary key,
+    "companyId" text not null,
+    kind text not null,
+    "costMicros" bigint not null,
+    at timestamptz not null default now()
+  );
+  create index if not exists usage_costs_company on usage_costs ("companyId", at);
+  -- Extra loads billed once per company per month.
+  create table if not exists overage_billed (
+    "companyId" text not null,
+    month text not null,
+    loads integer not null,
+    "stripeItemId" text,
+    primary key ("companyId", month)
+  );
+  create table if not exists stripe_events (id text primary key, type text, "receivedAt" timestamptz not null default now());
   -- Office asks a driver for missing paperwork; closed when that document type is uploaded.
   create table if not exists paperwork_requests (
     id text primary key,

@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -183,6 +183,10 @@ export function httpApi(token: string): HaulbookApi {
     loadHistory: (offset, limit, q) => call('GET', `/loads?offset=${offset}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
     officeUsers: () => call<OfficeUser[]>('GET', '/users'),
     addOfficeUser: (input) => call<OfficeUser>('POST', '/users', input),
+    getPlan: () => call<PlanInfo>('GET', '/plan'),
+    planCheckout: (planKey, interval) => call<{ url: string }>('POST', '/plan/checkout', { planKey, interval }),
+    planChange: (planKey, interval) => call<PlanView>('POST', '/plan/change', { planKey, interval }),
+    planPortal: () => call<{ url: string }>('POST', '/plan/portal', {}),
     updateOfficeUser: (id, patch) => call<OfficeUser>('PATCH', `/users/${id}`, patch),
     settlements: (from, to) => call<{ from: string; to: string; drivers: Settlement[] }>('GET', `/reports/settlements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   };

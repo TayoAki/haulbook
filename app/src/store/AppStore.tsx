@@ -50,7 +50,7 @@ interface Store {
   dropOutboxJob(id: string): void;
   updateSettings(patch: Partial<Settings> & { companyName?: string; mcNumber?: string }): Promise<void>;
   saveFactorFtp(cfg: FtpSettings): Promise<void>;
-  addDriver(input: { name: string; phone: string; pin: string; truck?: string }): Promise<Driver>;
+  addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<void>;
   addBroker(input: { name: string; email?: string; mc?: string }): Promise<Broker>;
 }
@@ -225,7 +225,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       dropOutboxJob: (id: string) => { removeJob(id); setOutbox(readJobs()); },
       updateSettings: after(async (p: Partial<Settings>) => void (await getApi().updateSettings(p))),
       saveFactorFtp: after(async (cfg: FtpSettings) => void (await getApi().saveFactorFtp(cfg))),
-      addDriver: after((input: { name: string; phone: string; pin: string; truck?: string }) => getApi().addDriver(input)),
+      addDriver: after((input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }) => getApi().addDriver(input)),
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
       addBroker: after((input: { name: string; email?: string; mc?: string }) => getApi().addBroker(input)),
     }),

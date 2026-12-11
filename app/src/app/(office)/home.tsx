@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AccessorialSummary, Stat } from '../../components/domain';
 import { REVIEW } from '../../components/DocReview';
-import { AdminPage, Body, Button, Card, Empty, H1, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle, useWide } from '../../components/ui';
+import { AdminPage, Body, Button, Card, Empty, H1, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle, useWide, Banner } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { fmtTime, formatMoneyShort, sameDay, shortCity } from '../../lib/format';
@@ -133,6 +133,10 @@ export default function Today() {
           <Icon name="add" size={26} color="#fff" />
         </Pressable>
       </HStack>
+
+      {(data.plan?.notices ?? []).map((n) => (
+        <Banner key={n.kind} tone={n.kind === 'payment' || data.plan?.status === 'expired' ? 'red' : 'amber'} title={n.text} action="See plan" onAction={() => router.push('/plan')} />
+      ))}
 
       <View style={st.grid}>
         {scans.length ? <Stat icon="file-tray-full-outline" tone="accent" value={String(scans.length)} label="Scans to review" onPress={() => router.push('/inbox')} /> : null}

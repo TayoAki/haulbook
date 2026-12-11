@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { timingSafeEqual } from 'node:crypto';
 import { AiUnavailable, checkPod, classifyDocument, localToIso, readRateCon } from './ai';
 import { checkSecret, hashSecret, issueToken, lockedFor, normPhone, noteFail, noteOk, officeOnly, requireAuth, type Env } from './auth';
 import { DOC_LABELS, blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
@@ -11,6 +12,8 @@ import { PDFDocument } from 'pdf-lib';
 import * as qbo from './qbo';
 import { seedSample } from './seed';
 import { DEMO_CO, DEMO_USERS, demoEnabled, resetDemo } from './demo';
+import * as plans from './plans';
+import * as stripe from './stripe';
 import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
 
@@ -28,6 +31,7 @@ class HttpError extends Error {
 }
 api.onError((err, c) => {
   if (err instanceof HttpError) return c.json(bad(err.message), err.status);
+  if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
@@ -127,7 +131,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -142,6 +146,7 @@ api.post('/auth/setup', async (c) => {
   const userId = id('u');
   await sql`insert into companies (id, name, "mcNumber", settings) values (${companyId}, ${b.companyName.trim()}, ${b.mcNumber ?? ''}, ${json(defaultSettings())}::jsonb)`;
   await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${userId}, ${companyId}, 'office', ${b.name?.trim() || 'Office'}, ${email}, ${await hashSecret(b.password)})`;
+  await plans.startTrial(companyId);
   const sample = b.sampleData ? await seedSample(companyId) : undefined;
   return c.json({ token: await issueToken({ userId, companyId, role: 'office' }), user: { id: userId, name: b.name, role: 'office' }, sample });
 });
@@ -258,7 +263,8 @@ api.post('/cron/:job', async (c) => {
   const out: Record<string, unknown> = {};
   for (const { id: cid } of companies) {
     try {
-      if (c.req.param('job') === 'eod') out[cid] = await sendEod(cid);
+      if (c.req.param('job') === 'eod') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eod_reports')) ? 'not on plan' : await sendEod(cid);
+      else if (c.req.param('job') === 'plans') out[cid] = await plansJob(cid);
       else if (c.req.param('job') === 'quickbooks-payments') out[cid] = await syncPayments(cid);
     } catch (e) {
       out[cid] = String(e);
@@ -286,10 +292,129 @@ api.post('/integrations/quickbooks/webhook', async (c) => {
   return c.json({ ok: true });
 });
 
+// ---- HaulBook's own billing (Stripe). Prices live in the pricing catalog (pricing/catalog.json).
+
+api.post('/integrations/stripe/webhook', async (c) => {
+  const raw = await c.req.text();
+  if (!stripe.verifyWebhook(raw, c.req.header('stripe-signature'))) return c.json(bad('Bad signature'), 400);
+  const event = JSON.parse(raw);
+  const [seen] = await sql`insert into stripe_events (id, type) values (${event.id}, ${event.type}) on conflict (id) do nothing returning id`;
+  if (!seen) return c.json({ ok: true, duplicate: true });
+  try {
+    await stripe.handleEvent(event);
+  } catch (e) {
+    // Let Stripe retry: forget the event id so the retry is processed.
+    await sql`delete from stripe_events where id = ${event.id}`;
+    throw e;
+  }
+  return c.json({ ok: true });
+});
+
+/** Cron "plans": heal missed Stripe webhooks, and bill last month's extra loads once. */
+async function plansJob(companyId: string) {
+  const status = await stripe.reconcile(companyId).catch((e) => `reconcile failed: ${(e as Error).message}`);
+  const view = await plans.planFor(companyId);
+  const a = view.limits.loadsPerMonth;
+  if (!view.subscribed || a.included === null || !a.overageCents || view.status === 'comped') return { status, overage: 0 };
+  const co = await company(companyId);
+  const tz = co.settings?.timeZone || 'America/Chicago';
+  const [m] = await sql`select to_char(date_trunc('month', now() at time zone ${tz}) - interval '1 month', 'YYYY-MM') as month,
+      (select count(*) from loads where "companyId" = ${companyId}
+         and "createdAt" >= ((date_trunc('month', now() at time zone ${tz}) - interval '1 month') at time zone ${tz})
+         and "createdAt" < (date_trunc('month', now() at time zone ${tz}) at time zone ${tz})) as loads`;
+  const extra = Number(m.loads) - a.included;
+  if (extra <= 0) return { status, overage: 0 };
+  const [claimed] = await sql`insert into overage_billed ("companyId", month, loads) values (${companyId}, ${m.month}, ${extra}) on conflict do nothing returning month`;
+  if (!claimed) return { status, overage: 'already billed' };
+  try {
+    const item: any = await stripe.billOverage(companyId, m.month, extra, a.overageCents);
+    await sql`update overage_billed set "stripeItemId" = ${item?.id ?? null} where "companyId" = ${companyId} and month = ${m.month}`;
+  } catch (e) {
+    await sql`delete from overage_billed where "companyId" = ${companyId} and month = ${m.month}`;
+    throw e;
+  }
+  return { status, overage: extra };
+}
+
+// ---- admin: HaulBook's own team changes pricing and company plans here (PLATFORM_ADMIN_TOKEN).
+const admin = new Hono<Env>();
+admin.use('*', async (c, next) => {
+  const t = c.req.header('x-admin-token') ?? '';
+  if (!env.platformAdminToken || t.length !== env.platformAdminToken.length || !timingSafeEqual(Buffer.from(t), Buffer.from(env.platformAdminToken)))
+    return c.json(bad('Forbidden'), 403);
+  await next();
+});
+admin.get('/pricing', async (c) => {
+  const all = rows<any>(await sql`select id, label, note, "createdAt" from pricing_catalogs order by id desc`);
+  const latest = await plans.latestCatalog();
+  const counts = rows<any>(await sql`select "catalogId", "planKey", status, count(*) as n from company_plans group by 1, 2, 3`);
+  return c.json({ latest, versions: all, companies: counts.map((x) => ({ ...x, n: Number(x.n) })) });
+});
+/** New pricing: post a whole catalog. Existing customers stay on theirs until moved. */
+admin.post('/pricing', async (c) => {
+  const b = await c.req.json<{ catalog: unknown; note?: string; syncStripe?: boolean }>();
+  const newId = await plans.addCatalog(b.catalog, b.note);
+  const synced = b.syncStripe && has.stripe() ? await stripe.syncCatalog(newId) : null;
+  return c.json({ id: newId, synced }, 201);
+});
+admin.post('/pricing/:id/sync-stripe', async (c) => c.json(await stripe.syncCatalog(Number(c.req.param('id')))));
+admin.get('/companies', async (c) => c.json(await plans.marginReport()));
+/** Set a company's plan: move to the latest catalog, comp it, give a deal or Enterprise limits (overrides). */
+admin.patch('/companies/:id/plan', async (c) => {
+  const b = await c.req.json<any>();
+  const view = await plans.setCompanyPlan(c.req.param('id')!, b);
+  await stripe.syncQuantities(c.req.param('id')!).catch(() => {});
+  return c.json(view);
+});
+api.route('/admin', admin);
+
 // ---------------------------------------------------------------- signed in
 
 const app = new Hono<Env>();
 app.use('*', requireAuth);
+// An ended trial or canceled plan makes the office read-only (with BILLING_ENFORCE on). Drivers are never
+// blocked, and the office can still pick a plan, download packets and export its data.
+const READ_ONLY_OK = /^\/(v1\/)?(plan|me|exports|loads\/[^/]+\/packet|packets\/export)(\/|$)/;
+app.use('*', async (c, next) => {
+  const s = c.get('session');
+  if (s.role === 'office' && c.req.method !== 'GET' && !READ_ONLY_OK.test(new URL(c.req.url).pathname.replace(/^\/v1/, '')) && !(await plans.canWrite(s.companyId)))
+    return c.json({ error: 'Your HaulBook trial or plan has ended. Choose a plan in Settings → Plan to keep working. Your data is safe.', upgrade: true }, 402);
+  await next();
+});
+
+// ---- your HaulBook plan
+app.get('/plan', officeOnly, async (c) => {
+  const cid = c.get('session').companyId;
+  const view = await plans.planFor(cid);
+  const { catalog } = await plans.latestCatalog();
+  return c.json({
+    plan: view,
+    billing: { enabled: has.stripe(), enforce: env.billingEnforce },
+    choices: catalog.plans.filter((p) => p.public).map((p) => ({ ...p, annualCents: p.annualCents ?? p.monthlyCents * catalog.annualMonthsCharged })),
+    features: catalog.features,
+    trialDays: catalog.trial.days,
+  });
+});
+const officeContact = async (cid: string, uid: string) => {
+  const co = await company(cid);
+  const [u] = await sql`select email from users where id = ${uid}`;
+  return { name: co.name, email: u?.email ?? undefined };
+};
+app.post('/plan/checkout', officeOnly, async (c) => {
+  const s = c.get('session');
+  const b = await c.req.json<{ planKey: string; interval?: 'month' | 'year' }>();
+  return c.json(await stripe.checkout(s.companyId, await officeContact(s.companyId, s.userId), b.planKey, b.interval === 'year' ? 'year' : 'month'));
+});
+app.post('/plan/change', officeOnly, async (c) => {
+  const b = await c.req.json<{ planKey: string; interval?: 'month' | 'year' }>();
+  return c.json(await stripe.changePlan(c.get('session').companyId, b.planKey, b.interval === 'year' ? 'year' : 'month'));
+});
+app.post('/plan/portal', officeOnly, async (c) => {
+  const s = c.get('session');
+  return c.json(await stripe.portal(s.companyId, await officeContact(s.companyId, s.userId)));
+});
+/** Seats and drivers changed: bring the Stripe quantities along (never blocks the change itself). */
+const resyncSeats = (cid: string) => void stripe.syncQuantities(cid).catch((e) => console.error('Stripe quantity sync failed', e));
 
 app.get('/me', async (c) => {
   const s = c.get('session');
@@ -459,6 +584,8 @@ async function documentChecks(docId: string, type: string, pages: { key: string;
   if (docType !== 'pod') return;
   const files = await Promise.all(pages.map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
   const r = await checkPod(files, ocrText);
+  // Jev costs about $0.0002 a page; a vision-model fallback about $0.0004 (rate con benchmark).
+  await plans.recordCost((await sql`select "companyId" from documents where id = ${docId}`)[0]?.companyId, 'ai_pod_check', files.length * (r.by === 'jev' ? 0.0002 : 0.0004));
   const check = { legible: r.legible && r.isDeliveryDocument, signed: r.signed, note: r.note, by: r.by };
   await sql`update documents set "check" = ${json(check)}::jsonb where id = ${docId}`;
 }
@@ -539,6 +666,7 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
   const body = await c.req.parseBody({ all: true });
   const pages = await storeUploads(s.companyId, 'ratecons', asFiles(body.files), asFiles(body.samples));
   if (!pages.length) return c.json(bad('Upload the rate confirmation first.'), 422);
+  await plans.requireFeature(s.companyId, 'ai_reading');
   const co = await company(s.companyId);
   // Sample pages (the demo's "Try with a sample rate con") get a sample reading.
   let r: Awaited<ReturnType<typeof readRateCon>>;
@@ -549,6 +677,7 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
     try {
       // PDF text + rules first, then a cheap vision model, then a strong one (see ai.ts).
       r = await readRateCon(files, { carrierMc: co.mcNumber, carrierName: co.name });
+      await plans.recordCost(s.companyId, 'ai_rate_con', r.cost);
     } catch (e) {
       // The demo company still gets a reading when the server has no AI key, so the flow can be tried.
       if (e instanceof AiUnavailable && s.companyId === DEMO_CO) r = sample();
@@ -606,6 +735,7 @@ app.patch('/accessorials/:id', officeOnly, async (c) => {
   const patch: Record<string, unknown> = {};
   for (const k of ['status', 'quantity', 'customerRate', 'driverRate', 'billCustomer', 'payDriver']) if (k in b) patch[k] = b[k];
   if (patch.status && !['pending', 'approved', 'rejected'].includes(patch.status as string)) return c.json(bad('Unknown status'), 422);
+  if (patch.status === 'approved') await plans.requireFeature(s.companyId, 'extra_charges');
   const [a] = await sql`update accessorials set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!a) return c.json(bad('Not found'), 404);
   return c.json(accOut(row(a)));
@@ -688,6 +818,8 @@ app.post('/packets/send', officeOnly, async (c) => {
   const direct = co.settings.billingMode === 'direct';
   const method: 'email' | 'ftp' | 'broker_email' | 'export' = direct ? 'broker_email' : co.settings.factorMethod ?? 'export';
   if (method === 'export') return c.json(bad(`${co.settings.factorName || 'Your factor'} is set up for upload: export the packets and upload them in their portal.`), 409);
+  // Billing brokers directly is plain invoicing (every plan); sending to a factor is factor-ready packets.
+  if (!direct) await plans.requireFeature(s.companyId, 'factor_packets');
   let ftp: FtpConfig | null = null;
   if (direct) {
     if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
@@ -783,6 +915,7 @@ app.post('/packets/export', officeOnly, async (c) => {
   const s = c.get('session');
   const { loadIds } = await c.req.json<{ loadIds: string[] }>();
   if (!loadIds?.length) return c.json(bad('Pick at least one load.'), 422);
+  await plans.requireFeature(s.companyId, 'factor_packets');
   const problems: string[] = [];
   for (const lid of loadIds) {
     const { load, docs, accs } = await loadContext(s.companyId, lid);
@@ -919,6 +1052,7 @@ async function closeRequests(loadId: string, type: string) {
 
 app.post('/loads/:id/paperwork-request', officeOnly, async (c) => {
   const s = c.get('session');
+  await plans.requireFeature(s.companyId, 'paperwork_requests');
   const load = await loadFor(s.companyId, c.req.param('id')!);
   const b = await c.req.json<{ types: string[]; note?: string }>();
   const types = [...new Set((b.types ?? []).filter((t) => REQUESTABLE.has(t)))];
@@ -987,14 +1121,20 @@ app.post('/drivers', officeOnly, async (c) => {
   if (!b.name?.trim() || phone.length < 10 || !/^\d{4,8}$/.test(b.pin ?? '')) return c.json(bad('Name, a 10-digit phone number and a 4–8 digit PIN are required.'), 422);
   const [dup] = await sql`select 1 from users where phone = ${phone} and role = 'driver' and "companyId" = ${s.companyId}`;
   if (dup) return c.json(bad('One of your drivers already has that phone number.'), 409);
+  await plans.checkLimit(s.companyId, 'drivers', (b as any).confirmExtraSeat === true);
   const uid = id('u');
   await sql`insert into users (id, "companyId", role, name, phone, "passwordHash", truck) values (${uid}, ${s.companyId}, 'driver', ${b.name.trim()}, ${phone}, ${await hashSecret(b.pin)}, ${b.truck ?? ''})`;
+  resyncSeats(s.companyId);
   return c.json({ id: uid, name: b.name.trim(), phone, truck: b.truck ?? '' }, 201);
 });
 
 app.patch('/drivers/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; phone?: string; pin?: string; truck?: string; active?: boolean }>();
+  const b = await c.req.json<{ name?: string; phone?: string; pin?: string; truck?: string; active?: boolean; confirmExtraSeat?: boolean }>();
+  if (b.active === true) {
+    const [cur] = await sql`select active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+    if (cur && !cur.active) await plans.checkLimit(s.companyId, 'drivers', b.confirmExtraSeat === true);
+  }
   const patch: Record<string, unknown> = {};
   if (b.name) patch.name = b.name.trim();
   if (b.phone) patch.phone = normPhone(b.phone);
@@ -1006,6 +1146,7 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
   }
   const [d] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`;
   if (!d) return c.json(bad('Not found'), 404);
+  if (b.active !== undefined) resyncSeats(s.companyId);
   return c.json(row(d));
 });
 
@@ -1052,26 +1193,33 @@ app.get('/users', officeOnly, async (c) => {
 
 app.post('/users', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email: string; password: string }>();
+  const b = await c.req.json<{ name: string; email: string; password: string; confirmExtraSeat?: boolean }>();
   const email = (b.email ?? '').trim().toLowerCase();
   if (!b.name?.trim() || !email.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Name, email and a password of 8+ characters are required.'), 422);
   const [exists] = await sql`select 1 from users where email = ${email}`;
   if (exists) return c.json(bad('That email already has an account.'), 409);
+  await plans.checkLimit(s.companyId, 'officeSeats', b.confirmExtraSeat === true);
   const uid = id('u');
   await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${uid}, ${s.companyId}, 'office', ${b.name.trim()}, ${email}, ${await hashSecret(b.password)})`;
+  resyncSeats(s.companyId);
   return c.json({ id: uid, name: b.name.trim(), email, active: true }, 201);
 });
 
 app.patch('/users/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; active?: boolean }>();
+  const b = await c.req.json<{ name?: string; active?: boolean; confirmExtraSeat?: boolean }>();
   if (c.req.param('id') === s.userId && b.active === false) return c.json(bad("You can't turn off your own login."), 422);
+  if (b.active === true) {
+    const [cur] = await sql`select active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+    if (cur && !cur.active) await plans.checkLimit(s.companyId, 'officeSeats', b.confirmExtraSeat === true);
+  }
   const patch: Record<string, unknown> = {};
   if (b.name) patch.name = b.name.trim();
   if (b.active !== undefined) patch.active = !!b.active;
   if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
   const [u] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
   if (!u) return c.json(bad('Not found'), 404);
+  if (b.active !== undefined) resyncSeats(s.companyId);
   return c.json(row(u));
 });
 
@@ -1099,7 +1247,8 @@ app.get('/reports/settlements', officeOnly, async (c) => {
 
 // ---- QuickBooks
 
-app.get('/integrations/quickbooks/connect', officeOnly, (c) => {
+app.get('/integrations/quickbooks/connect', officeOnly, async (c) => {
+  await plans.requireFeature(c.get('session').companyId, 'quickbooks');
   try {
     return c.json({ url: qbo.authorizeUrl(c.get('session').companyId) });
   } catch (e) {
@@ -1166,7 +1315,10 @@ async function eodData(companyId: string) {
   };
 }
 
-app.get('/reports/eod', officeOnly, async (c) => c.json(await eodData(c.get('session').companyId)));
+app.get('/reports/eod', officeOnly, async (c) => {
+  await plans.requireFeature(c.get('session').companyId, 'eod_reports');
+  return c.json(await eodData(c.get('session').companyId));
+});
 
 async function sendEod(companyId: string) {
   const co = await company(companyId);

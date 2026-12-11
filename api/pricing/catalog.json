@@ -1,0 +1,77 @@
+{
+  "version": "2026-12-11",
+  "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
+  "currency": "usd",
+  "trial": { "days": 14, "plan": "fleet" },
+  "annualMonthsCharged": 10,
+  "costModel": {
+    "perLoadCents": 2.1,
+    "hostingPerFleetCents": 75,
+    "stripePercent": 4.1,
+    "stripeFixedCents": 30,
+    "targetMarginPercent": 90
+  },
+  "features": {
+    "scan_packets": { "label": "Driver scanning and invoice packets", "status": "live" },
+    "ai_reading": { "label": "AI rate con reading and POD checks", "status": "live" },
+    "quickbooks": { "label": "QuickBooks Online sync", "status": "live" },
+    "factor_packets": { "label": "Factor-ready packets (export, email or FTP)", "status": "live" },
+    "extra_charges": { "label": "Extra charges: detention, lumper, layover", "status": "live" },
+    "paperwork_requests": { "label": "Ask drivers for missing paperwork", "status": "live" },
+    "eod_reports": { "label": "End-of-day reports", "status": "live" },
+    "load_board_links": { "label": "DAT and Truckstop links, save a posting", "status": "live" },
+    "settlements": { "label": "Driver settlements", "status": "coming" },
+    "mileage": { "label": "Truck miles and rate per mile", "status": "coming" },
+    "gps_detention": { "label": "Automatic detention capture", "status": "coming" },
+    "eld": { "label": "ELD connection (Samsara, Motive)", "status": "coming" },
+    "priority_support": { "label": "Priority support (4 business hours)", "status": "live" },
+    "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" }
+  },
+  "plans": [
+    {
+      "key": "solo",
+      "name": "Solo",
+      "tagline": "Owner-operators, 1–2 trucks",
+      "public": true,
+      "monthlyCents": 3900,
+      "officeSeats": { "included": 1, "extraCents": null },
+      "drivers": { "included": 2, "extraCents": null },
+      "loadsPerMonth": { "included": 50, "overageCents": 40 },
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links"]
+    },
+    {
+      "key": "fleet",
+      "name": "Fleet",
+      "tagline": "Small fleets, 3–10 trucks",
+      "public": true,
+      "monthlyCents": 9900,
+      "officeSeats": { "included": 2, "extraCents": 1500 },
+      "drivers": { "included": 3, "extraCents": 1200 },
+      "loadsPerMonth": { "included": 200, "overageCents": 40 },
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage"]
+    },
+    {
+      "key": "pro",
+      "name": "Pro",
+      "tagline": "Growing fleets, 10–30 trucks",
+      "public": true,
+      "monthlyCents": 29900,
+      "officeSeats": { "included": 5, "extraCents": 1500 },
+      "drivers": { "included": 10, "extraCents": 1000 },
+      "loadsPerMonth": { "included": 600, "overageCents": 40 },
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "priority_support"]
+    },
+    {
+      "key": "enterprise",
+      "name": "Enterprise",
+      "tagline": "30+ trucks, custom integrations",
+      "public": true,
+      "contactSales": true,
+      "monthlyCents": 79900,
+      "officeSeats": { "included": null, "extraCents": null },
+      "drivers": { "included": null, "extraCents": null },
+      "loadsPerMonth": { "included": null, "overageCents": null },
+      "features": ["scan_packets", "ai_reading", "quickbooks", "load_board_links", "factor_packets", "extra_charges", "paperwork_requests", "settlements", "mileage", "eod_reports", "gps_detention", "eld", "priority_support", "custom_integrations"]
+    }
+  ]
+}

@@ -4,7 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { getApi } from '../../api';
-import { auth } from '../../api/http';
+import { ApiError, auth } from '../../api/http';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
@@ -17,6 +17,7 @@ const ZONES = [
 
 export default function Settings() {
   const { data, updateSettings, saveFactorFtp, signOut, session, refresh } = useStore();
+  const [seatConfirm, setSeatConfirm] = useState<string | null>(null);
   const wide = useWide();
   const s = data.settings;
   const [company, setCompany] = useState({ name: s?.companyName ?? '', mc: s?.mcNumber ?? '' });
@@ -26,6 +27,21 @@ export default function Settings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [team, setTeam] = useState<OfficeUser[]>([]);
   const [invite, setInvite] = useState({ name: '', email: '', password: '' });
+  /** Add an office login. Past the plan's included seats the server asks to confirm the extra seat charge first. */
+  async function addLogin(confirmExtraSeat: boolean) {
+    try {
+      await getApi().addOfficeUser({ ...invite, confirmExtraSeat });
+      setSeatConfirm(null);
+    } catch (e) {
+      if (e instanceof ApiError && e.data?.confirm) {
+        setSeatConfirm(e.message);
+        throw new Error('Confirm the extra office seat below.');
+      }
+      throw e;
+    }
+    setInvite({ name: '', email: '', password: '' });
+    setTeam(await getApi().officeUsers());
+  }
   useEffect(() => { getApi().officeUsers().then(setTeam).catch(() => {}); }, [session?.token]);
   useEffect(() => {
     if (s) {
@@ -61,11 +77,25 @@ export default function Settings() {
     <View style={{ gap: 12 }}>
       {msg ? <Banner tone={msg.tone} icon={msg.tone === 'green' ? 'checkmark-circle' : 'alert-circle'} title={msg.text} /> : null}
 
+      {data.plan ? (
+        <Card style={{ gap: 8 }}>
+          <Row
+            label={`${data.plan.name} plan`}
+            sub={data.plan.status === 'trialing' && data.plan.trialEndsAt
+              ? `Free trial until ${new Date(data.plan.trialEndsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+              : data.plan.status === 'comped' ? 'Complimentary during the pilot'
+              : `${data.plan.usage.loadsPerMonth}${data.plan.limits.loadsPerMonth.included === null ? '' : ` of ${data.plan.limits.loadsPerMonth.included}`} loads this month`}
+            icon="ribbon-outline"
+            right={<Button small variant="secondary" title="Plan and billing" onPress={() => router.push('/plan')} />}
+          />
+        </Card>
+      ) : null}
+
       <SectionTitle title="Company" />
       <Card style={{ gap: 10 }}>
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
-          <Field style={{ flex: 2 }} label="Carrier name (on invoices)" value={company.name} onChangeText={(v) => setCompany({ ...company, name: v })} />
-          <Field style={{ flex: 1 }} label="MC number" value={company.mc} onChangeText={(v) => setCompany({ ...company, mc: v })} />
+          <Field style={wide ? { flex: 2 } : undefined} label="Carrier name (on invoices)" value={company.name} onChangeText={(v) => setCompany({ ...company, name: v })} />
+          <Field style={wide ? { flex: 1 } : undefined} label="MC number" value={company.mc} onChangeText={(v) => setCompany({ ...company, mc: v })} />
         </View>
         <Button small variant="secondary" title="Save company" style={{ alignSelf: 'flex-start' }} loading={busy === 'co'}
           onPress={() => run('co', () => updateSettings({ companyName: company.name, mcNumber: company.mc }), 'Company saved.')} />
@@ -122,12 +152,12 @@ export default function Settings() {
             <Muted>Only if {s.factorName || 'your factor'} has set up a file transfer for your MC number. They give you the host, user, password and folder, and confirm how they acknowledge a batch.</Muted>
             {s.integrations.factorFtp ? <Pill label="FTP login saved" tone="green" icon="checkmark" /> : null}
             <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
-              <Field style={{ flex: 2 }} label="Host" value={ftp.host} onChangeText={(v) => setFtp({ ...ftp, host: v })} autoCapitalize="none" placeholder="ftp.example.com" />
-              <Field style={{ flex: 1 }} label="Folder" value={ftp.folder} onChangeText={(v) => setFtp({ ...ftp, folder: v })} autoCapitalize="none" placeholder="optional" />
+              <Field style={wide ? { flex: 2 } : undefined} label="Host" value={ftp.host} onChangeText={(v) => setFtp({ ...ftp, host: v })} autoCapitalize="none" placeholder="ftp.example.com" />
+              <Field style={wide ? { flex: 1 } : undefined} label="Folder" value={ftp.folder} onChangeText={(v) => setFtp({ ...ftp, folder: v })} autoCapitalize="none" placeholder="optional" />
             </View>
             <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
-              <Field style={{ flex: 1 }} label="User" value={ftp.user} onChangeText={(v) => setFtp({ ...ftp, user: v })} autoCapitalize="none" />
-              <Field style={{ flex: 1 }} label="Password" value={ftp.password} onChangeText={(v) => setFtp({ ...ftp, password: v })} secureTextEntry />
+              <Field style={wide ? { flex: 1 } : undefined} label="User" value={ftp.user} onChangeText={(v) => setFtp({ ...ftp, user: v })} autoCapitalize="none" />
+              <Field style={wide ? { flex: 1 } : undefined} label="Password" value={ftp.password} onChangeText={(v) => setFtp({ ...ftp, password: v })} secureTextEntry />
             </View>
             <Button small variant="secondary" title="Save FTP login" style={{ alignSelf: 'flex-start' }} loading={busy === 'ftp'} disabled={!ftp.host || !ftp.user || !ftp.password}
               onPress={() => run('ftp', async () => { await saveFactorFtp(ftp); setFtp({ host: '', user: '', password: '', folder: '' }); }, 'FTP login saved. The password is stored on the server and never shown again.')} />
@@ -150,12 +180,15 @@ export default function Settings() {
         ))}
         <Muted>Give a bookkeeper or second dispatcher their own login instead of sharing yours.</Muted>
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
-          <Field style={{ flex: 1 }} label="Name" value={invite.name} onChangeText={(v) => setInvite({ ...invite, name: v })} />
-          <Field style={{ flex: 1 }} label="Email" value={invite.email} onChangeText={(v) => setInvite({ ...invite, email: v })} autoCapitalize="none" keyboardType="email-address" />
-          <Field style={{ flex: 1 }} label="Temporary password" value={invite.password} onChangeText={(v) => setInvite({ ...invite, password: v })} secureTextEntry hint="8+ characters. Share it with them directly." />
+          <Field style={wide ? { flex: 1 } : undefined} label="Name" value={invite.name} onChangeText={(v) => setInvite({ ...invite, name: v })} />
+          <Field style={wide ? { flex: 1 } : undefined} label="Email" value={invite.email} onChangeText={(v) => setInvite({ ...invite, email: v })} autoCapitalize="none" keyboardType="email-address" />
+          <Field style={wide ? { flex: 1 } : undefined} label="Temporary password" value={invite.password} onChangeText={(v) => setInvite({ ...invite, password: v })} secureTextEntry hint="8+ characters. Share it with them directly." />
         </View>
         <Button small variant="secondary" title="Add office login" style={{ alignSelf: 'flex-start' }} loading={busy === 'inv'} disabled={!invite.name || !invite.email.includes('@') || invite.password.length < 8}
-          onPress={() => run('inv', async () => { await getApi().addOfficeUser(invite); setInvite({ name: '', email: '', password: '' }); setTeam(await getApi().officeUsers()); }, 'Office login added.')} />
+          onPress={() => run('inv', () => addLogin(false), 'Office login added.')} />
+        {seatConfirm ? (
+          <Banner tone="amber" title={seatConfirm} body="Your plan's included office seats are all in use." action="Add it" onAction={() => run('inv', () => addLogin(true), 'Office login added.')} />
+        ) : null}
       </Card>
 
       <SectionTitle title="Connections" />

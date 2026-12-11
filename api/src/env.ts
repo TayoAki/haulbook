@@ -57,6 +57,19 @@ export const env = {
   datUrl: e('DAT_URL', 'https://one.dat.com/search-loads'),
 
   cronSecret: e('CRON_SECRET'),
+  // HaulBook's own subscription billing (Stripe). Prices come from pricing/catalog.json, not from here.
+  stripe: {
+    secretKey: e('STRIPE_SECRET_KEY'),
+    webhookSecret: e('STRIPE_WEBHOOK_SECRET'),
+    /** Tests only: point at a fake Stripe. */
+    apiBase: e('STRIPE_API_BASE'),
+    /** Stripe Tax on Checkout. Turn on once tax registrations are set up. */
+    tax: e('STRIPE_TAX') === 'true',
+  },
+  /** Plan limits and features block actions only when this is on. Off: everything is counted and shown, nothing blocked. */
+  billingEnforce: e('BILLING_ENFORCE') === 'true',
+  /** Lets HaulBook's own team change pricing and company plans through /v1/admin. Unset = admin API off. */
+  platformAdminToken: e('PLATFORM_ADMIN_TOKEN'),
 };
 
 export const has = {
@@ -65,4 +78,5 @@ export const has = {
   jev: () => !!env.openrouterKey,
   email: () => !!(env.resendKey && env.emailFrom),
   qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl),
+  stripe: () => !!env.stripe.secretKey,
 };
