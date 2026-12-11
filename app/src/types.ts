@@ -531,6 +531,12 @@ export interface Invoice {
   emailStatus?: { status: 'sent' | 'delivered' | 'bounced' | 'complained' | 'failed'; at: string; to: string[] };
   /** Sent date + the broker's payment terms. */
   dueAt?: string;
+  /** From a factor statement: the factor's fee and the reserve it held back. */
+  fundedFee?: number;
+  reserveAmount?: number;
+  /** A chargeback or recourse on a factor statement, until the office clears it. */
+  factorProblem?: string;
+  factorProblemAt?: string;
   /** Who it was billed to when it went out: the broker (direct) or the factor. */
   billedTo?: 'broker' | 'factor';
 }

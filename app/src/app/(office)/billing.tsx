@@ -2,22 +2,30 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { BillingPaperwork } from '../../components/BillingPaperwork';
+import { BillingSpeed } from '../../components/BillingSpeed';
 import { Collections } from '../../components/Collections';
 import { LoadCard } from '../../components/domain';
 import { QuickBooksBanner } from '../../components/QuickBooks';
-import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented } from '../../components/ui';
+import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented, useWide } from '../../components/ui';
 import type { Invoice } from '../../types';
+import { factorApi } from '../../api/http';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { dueText } from '../../lib/collections';
 import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 
-type Tab = 'ready' | 'missing' | 'sent' | 'collections';
+type Tab = 'ready' | 'missing' | 'sent' | 'collections' | 'speed';
 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
-  const { data, readinessOf, markPaid, markFunded, syncQuickBooks, resendInvoice } = useStore();
+  const wide = useWide();
+  const { data, readinessOf, markPaid, markFunded, syncQuickBooks, resendInvoice, session, refresh } = useStore();
+  const clearFactorProblem = async (invoiceId: string) => {
+    if (session?.mode !== 'live' || !session.token) throw new Error('This needs the live server.');
+    await factorApi.clearProblem(session.token, invoiceId);
+    await refresh();
+  };
   const exportMode = data.settings?.billingMode !== 'direct' && (data.settings?.factorMethod ?? 'export') === 'export';
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [rowErr, setRowErr] = useState<string | null>(null);
@@ -71,10 +79,18 @@ export default function Billing() {
           { value: 'missing', label: 'Needs work', count: notReady.length },
           { value: 'sent', label: 'Invoiced', count: sent.length },
           { value: 'collections', label: 'Collections' },
+          // Phones have no room for a fifth tab: Billing speed is the link below.
+          ...(wide ? [{ value: 'speed' as Tab, label: 'Speed' }] : []),
         ]}
       />
+      {!wide ? (
+        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setTab(tab === 'speed' ? 'ready' : 'speed')} style={{ alignSelf: 'flex-start' }}>
+          <Body style={{ color: colors.accent, fontWeight: '700' }}>{tab === 'speed' ? '← Back to billing' : 'Billing speed →'}</Body>
+        </Pressable>
+      ) : null}
 
       {tab === 'collections' ? <Collections /> : null}
+      {tab === 'speed' ? <BillingSpeed /> : null}
 
       {tab === 'ready' ? (
         ready.length ? (
@@ -131,6 +147,9 @@ export default function Billing() {
       {tab === 'sent' ? (
         <>
           <Muted>Each invoice moves through exported, submitted, funded and paid. QuickBooks is optional and syncs alongside.</Muted>
+          {data.settings?.billingMode !== 'direct' ? (
+            <Button small variant="secondary" icon="document-text-outline" title="Import factor statement" style={{ alignSelf: 'flex-start' }} onPress={() => router.push('/factor-import')} />
+          ) : null}
           {data.settings ? <QuickBooksBanner s={data.settings} /> : null}
           {rowErr ? <Banner tone="red" title="Not done" body={rowErr} /> : null}
           {sent.length ? (
@@ -149,10 +168,13 @@ export default function Billing() {
                     <Pill {...statusPill(inv)} />
                     {inv.emailStatus ? <Pill {...emailPill(inv.emailStatus.status)} /> : null}
                     {inv.fundedAt ? <Pill label={`Funded ${formatMoney(inv.fundedAmount ?? inv.total)}`} tone="blue" icon="cash-outline" /> : null}
+                    {inv.factorProblem ? <Pill label={inv.factorProblem.split(' from ')[0]} tone="red" icon="alert-circle" /> : null}
                     {data.settings.integrations.quickbooks || qb !== 'not_connected' ? (
                       <Pill label={qb === 'synced' ? 'In QuickBooks' : qb === 'error' ? 'QuickBooks failed' : qb === 'waiting' ? 'Waiting for QuickBooks' : qb === 'voided' ? 'Voided in QuickBooks' : qb === 'deleted' ? 'Deleted in QuickBooks' : 'Not in QuickBooks'} tone={qb === 'synced' || qb === 'not_connected' ? 'neutral' : qb === 'waiting' ? 'amber' : 'red'} />
                     ) : null}
                   </HStack>
+                  {inv.fundedFee || inv.reserveAmount ? <Muted style={{ marginTop: 4 }}>{[inv.fundedFee ? `Factor fee ${formatMoney(inv.fundedFee)}` : '', inv.reserveAmount ? `reserve ${formatMoney(inv.reserveAmount)}` : ''].filter(Boolean).join(' · ')}</Muted> : null}
+                  {inv.factorProblem ? <Muted style={{ color: colors.red, marginTop: 4, fontWeight: '600' }}>{inv.factorProblem}</Muted> : null}
                   {inv.qboError && qb !== 'synced' ? <Muted style={{ color: colors.red, marginTop: 4 }}>{inv.qboError}</Muted> : null}
                   <HStack gap={14} style={{ marginTop: 8, flexWrap: 'wrap' }}>
                     {inv.status === 'exported' ? (
@@ -168,6 +190,7 @@ export default function Billing() {
                         else act(`r${inv.id}`, () => resendInvoice(inv.id));
                       }} />
                     ) : null}
+                    {inv.factorProblem ? <Link label="Clear problem" busy={rowBusy === `c${inv.id}`} onPress={() => act(`c${inv.id}`, () => clearFactorProblem(inv.id))} /> : null}
                     {inv.status === 'sent' ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => act(`p${inv.id}`, () => markPaid(inv.id))} /> : null}
                     {data.settings.integrations.quickbooks && qb !== 'synced' && inv.qboErrorCode !== 'number_clash' ? (
                       <Link label={qb === 'error' ? 'Retry QuickBooks' : 'Sync to QuickBooks'} busy={rowBusy === `q${inv.id}`} onPress={() => act(`q${inv.id}`, () => syncQuickBooks(inv.id))} />
@@ -216,6 +239,7 @@ function invoiceTimeline(inv: Invoice) {
   const parts = [
     inv.exportedAt ? `Exported ${fmtDay(inv.exportedAt)}` : '',
     inv.sentAt ? `Submitted ${fmtDay(inv.sentAt)} by ${via}${inv.submissionRef ? ` (#${inv.submissionRef})` : ''}` : '',
+    inv.fundedAt ? `Funded ${fmtDay(inv.fundedAt)}` : '',
     inv.paidAt ? `Paid ${fmtDay(inv.paidAt)}` : '',
   ].filter(Boolean);
   return parts.join(' · ');
