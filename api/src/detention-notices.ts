@@ -103,6 +103,8 @@ function when(iso: string | null | undefined, tz: string) {
   if (!iso) return 'not set';
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz, timeZoneName: 'short' });
 }
+/** "In and out times" -> "in and out times", but "GPS or ELD" stays. */
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const FROM: Record<From, string> = { gps: "GPS on the driver's phone", eld: "the truck's ELD", driver: "the driver's report" };
 
@@ -127,7 +129,7 @@ export function draftEmail(n: any, ctx: { load: any; broker: any; rule: Detentio
     `Detention rate${rule.source === 'broker' ? ' per your terms' : ''}: ${rate}`,
     ctx.departedAt ? `Departed: ${when(ctx.departedAt, tz)}` : 'The truck is still on site.',
     '',
-    `Please confirm detention is approved for this stop.${t?.docs?.length ? ` We will send ${t.docs.map((d) => DOC_REQ_LABELS[d]?.toLowerCase()).filter(Boolean).join(', ')} with the invoice.` : ''}`,
+    `Please confirm detention is approved for this stop.${t?.docs?.length ? ` We will send ${t.docs.map((d) => lowerFirst(DOC_REQ_LABELS[d] ?? '')).filter(Boolean).join(', ')} with the invoice.` : ''}`,
     '',
     'Thank you,',
     ctx.senderName || company.name,

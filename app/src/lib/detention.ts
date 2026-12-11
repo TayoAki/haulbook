@@ -11,6 +11,7 @@ export const DOC_REQ_LABELS: Record<DetentionDocReq, string> = {
 
 export const BLANK_TERMS: DetentionTerms = { freeHours: 2, rate: 75, incrementMinutes: 15, maxAmount: null, noticeMinutes: null, noticeFrom: 'free_end', noticeEmail: '', noticeTo: '', docs: [], note: '' };
 
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 /** "2 h free, then $75/h, up to $300. Notice within 30 min of arrival to tt@broker.com." */
@@ -25,7 +26,7 @@ export function termsLine(t: DetentionTerms) {
 }
 
 /** "Wants: in and out times on the BOL / POD, signed in/out sheet" */
-export const docsLine = (t: DetentionTerms) => (t.docs?.length ? `Wants: ${t.docs.map((d) => DOC_REQ_LABELS[d]?.toLowerCase() ?? d).join(', ')}` : '');
+export const docsLine = (t: DetentionTerms) => (t.docs?.length ? `Wants: ${t.docs.map((d) => lowerFirst(DOC_REQ_LABELS[d] ?? d)).join(', ')}` : '');
 
 /** Billing blockers from a POD's page check: missing pages when required, and a signature on a missing page. */
 export function pageBlockers(pc: PageCheck | null | undefined): string[] {

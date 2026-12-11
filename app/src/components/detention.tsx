@@ -2,7 +2,7 @@
 // pages (pagecheck.ts) where the office works: the broker page, Book a load, the load page and Today.
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { getApi } from '../api';
 import { BLANK_TERMS, DOC_REQ_LABELS, docsLine, minutesUntil, pageProblem, termsLine } from '../lib/detention';
 import { fmtDayTime, fmtTime } from '../lib/format';
@@ -208,7 +208,10 @@ function Compose({ notice, email, onCancel, onSent }: { notice: DetentionNotice;
     <View style={st.form}>
       <Field label="To" value={to} onChangeText={setTo} placeholder="Add the broker's email" autoCapitalize="none" keyboardType="email-address" />
       <Field label="Subject" value={subject} onChangeText={setSubject} />
-      <Field label="Message" value={body} onChangeText={setBody} multiline style={{ minHeight: 220 }} />
+      <View style={{ gap: 6 }}>
+        <Muted style={{ fontWeight: '600', color: colors.ink2 }}>Message</Muted>
+        <TextInput accessibilityLabel="Message" value={body} onChangeText={setBody} multiline textAlignVertical="top" style={st.message} placeholderTextColor={colors.ink3} />
+      </View>
       <Muted>Check the times before sending. Nothing goes to the broker until you press Send.</Muted>
       {!email ? <Banner tone="amber" title="Email sending isn't set up on the server" body="Copy the message and send it from your own email." /> : null}
       {err ? <Muted style={{ color: colors.red }}>{err}</Muted> : null}
@@ -269,5 +272,6 @@ export function TodayDetentionAndPages() {
 const st = StyleSheet.create({
   check: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 },
   form: { gap: 10, padding: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+  message: { minHeight: 260, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, color: colors.ink, fontSize: 15, lineHeight: 21 },
   terms: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', padding: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
 });

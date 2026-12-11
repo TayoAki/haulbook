@@ -109,7 +109,8 @@ export function detentionRule(settings: any, terms?: DetentionTerms | null, brok
 /** Hours past free time, rounded up to the billing increment. */
 export function billableHours(arrivedAt?: string | null, departedAt?: string | null, freeHours = 2, incrementMinutes = 15) {
   if (!arrivedAt || !departedAt) return 0;
-  const mins = (Date.parse(departedAt) - Date.parse(arrivedAt)) / 6e4 - freeHours * 60;
+  // Half a second of slack: times recorded a millisecond apart don't tip a whole extra step.
+  const mins = (Date.parse(departedAt) - Date.parse(arrivedAt)) / 6e4 - freeHours * 60 - 0.5 / 60;
   if (!(mins > 0)) return 0;
   const inc = Math.max(1, incrementMinutes);
   return r2((Math.ceil(mins / inc - 1e-9) * inc) / 60);

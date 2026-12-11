@@ -303,7 +303,7 @@ describe('Notify broker', () => {
     expect(t).toMatch(/Free time ends: \w{3} \d+, \d+:\d\d [AP]M/);
     expect(t).toContain('Detention rate per your terms: $80/hour after 1 hour free, billed in 30-minute steps, up to $400');
     expect(t).toContain('The truck is still on site.');
-    expect(t).toContain('in and out times on the bol / pod, gps or eld record of arrival and departure');
+    expect(t).toContain('in and out times on the BOL / POD, GPS or ELD record of arrival and departure');
     expect(t).toContain('Olga Office');
     // Free time ends 1 h after arrival (the broker's), not 2 h (the company's).
     expect(Date.parse(n.freeEndsAt) - Date.parse(n.arrivedAt)).toBe(H);
