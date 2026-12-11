@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, Facility, LoadStops, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, QuickBooksMapping, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, Facility, LoadStops, NewTrackingLink, WhereIsTruck, DocPage, Driver, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, QuickBooksMapping, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -159,6 +159,10 @@ export function httpApi(token: string): HaulbookApi {
     reviewAccessorial: (id, patch) => call<Accessorial>('PATCH', `/accessorials/${id}`, patch),
     loadStops: (loadId) => call<LoadStops>('GET', `/loads/${loadId}/stops`),
     updateFacility: (id, patch) => call<Facility>('PATCH', `/facilities/${id}`, patch),
+    whereIsTruck: (loadId) => call<WhereIsTruck>('GET', `/loads/${loadId}/where`),
+    createTrackingLink: (loadId, emailTo) => call<NewTrackingLink>('POST', `/loads/${loadId}/tracking-links`, emailTo?.length ? { emailTo } : {}),
+    revokeTrackingLink: async (linkId) => { await call('DELETE', `/tracking-links/${linkId}`); },
+    trackingLinkSent: async (linkId, via) => { await call('POST', `/tracking-links/${linkId}/sent`, { via }); },
     draftInvoice: (loadId) => call<Invoice>('POST', `/loads/${loadId}/invoice/draft`),
     sendPackets: (loadIds) => call<Invoice[]>('POST', '/packets/send', { loadIds }),
     exportPackets: (loadIds) => call('POST', '/packets/export', { loadIds }),
@@ -245,7 +249,9 @@ export const notificationPrefs = {
 
 /** Plan 07: the phone's trip location module talks to the server through these (also from the background task). */
 export const tripLocationApi = {
-  active: (token: string) => request<{ on: boolean; reason: string | null; loads: { loadId: string; loadNumber: string; status: string; regions: { identifier: string; latitude: number; longitude: number; radius: number; place?: string }[] }[] }>(token, 'GET', '/me/trip-location'),
+  active: (token: string) => request<{ on: boolean; reason: string | null; loads: { loadId: string; loadNumber: string; status: string; regions: { identifier: string; latitude: number; longitude: number; radius: number; place?: string }[]; share?: { until: string } | null }[] }>(token, 'GET', '/me/trip-location'),
+  /** Plan 08: this phone's location permission, so the office card can say "location off on driver's phone". */
+  level: (token: string, level: string) => request<{ ok: boolean }>(token, 'POST', '/me/location-level', { level }).then(() => undefined),
   /** ok / stop (the server won't take location for this load) / drop (refused as bad) / retry (no signal or server trouble). */
   async upload(token: string, loadId: string, body: unknown, batchId: string): Promise<'ok' | 'stop' | 'drop' | 'retry'> {
     try {

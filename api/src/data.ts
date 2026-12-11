@@ -12,6 +12,7 @@ import { listTrucks } from './trucks';
 import { snapshotPart } from './settlements';
 import { gpsSettingsOut } from './gps';
 import { facilitiesByIds } from './facilities';
+import { sharesFor, trackingSettingsOut } from './tracking';
 
 /** Plan 07: the facilities the snapshot's loads point at (address and pin of each pickup, stop and delivery). */
 const facilitiesFor = (companyId: string, loads: any[]) =>
@@ -61,6 +62,7 @@ export async function settingsOut(companyId: string) {
     rules: { ...d.rules, ...(c.settings?.rules ?? {}) },
     ...(await mileageSettingsOut(companyId, c.settings)),
     ...(await gpsSettingsOut(companyId, c.settings)),
+    ...trackingSettingsOut(c.settings),
     integrations: { ...(await integrationsFor(companyId)), mileage: mileageStatus() },
     /** The company's rate con address. Missing when rate cons by email is off. */
     inboundEmail: (await inboundInfo(companyId)) ?? undefined,
@@ -82,7 +84,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
                when users."pushDeniedAt" is not null or exists (select 1 from push_devices p where p."userId" = users.id) then 'off'
                else 'never' end as push
           from users where "companyId" = ${companyId} and role = 'driver' order by name`,
-      sql`select id, name, email, mc, "emailBouncedAt" from brokers where "companyId" = ${companyId} order by name`,
+      sql`select id, name, email, mc, "emailBouncedAt", "autoTrackingLink" from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),
     ]);
     const requests = await sql`select * from paperwork_requests where "companyId" = ${companyId} and "closedAt" is null order by "createdAt" desc`;
@@ -110,6 +112,9 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
   const loads = rows<any>(await sql`select * from loads where "companyId" = ${companyId} and ("driverId" = ${userId} or "coDriverId" = ${userId}) order by "pickupAt" desc limit 200`)
     .map((l) => driverLoad(l));
   const ids = loads.map((l) => l.id);
+  // Plan 08: the driver sees when a load's location is shared with the broker, and until when (never the link itself).
+  const shares = await sharesFor(ids as string[]);
+  for (const l of loads as any[]) if (shares.has(l.id)) l.sharingUntil = shares.get(l.id)!.until;
   const [documents, accessorials, me, brokers, settings, requests] = await Promise.all([
     ids.length
       ? sql`select * from documents where "loadId" in ${sql(ids)} or ("uploadedById" = ${userId} and "loadId" is null)`

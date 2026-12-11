@@ -7,6 +7,11 @@
 //
 // Privacy: geofences are armed only for the loads the server says are active for this driver (GET /me/trip-location),
 // and everything stops when the company turns GPS off, the load is delivered or the driver is taken off it.
+//
+// Plan 08 (broker tracking link): when the server says an in-transit load has an open link (share.until), the phone
+// sends continuous updates (Balanced accuracy, ~200 m apart, batched every few minutes) on iOS and Android, with the
+// notification "Sharing location with the broker for #123". It stops at the next sync after delivery, revoke or
+// expiry, and on its own once share.until has passed.
 
 export type LocKind = 'fix' | 'enter' | 'exit' | 'tap_arrive' | 'tap_depart' | 'edit_arrive' | 'edit_depart';
 export type LocSource = 'geofence' | 'tap' | 'update' | 'driver_edit';
@@ -26,11 +31,11 @@ export interface QueuedEvent {
 }
 
 export interface Region { identifier: string; latitude: number; longitude: number; radius: number; place?: string }
-export interface ActiveLoad { loadId: string; loadNumber: string; status: string; regions: Region[] }
+export interface ActiveLoad { loadId: string; loadNumber: string; status: string; regions: Region[]; share?: { until: string } | null }
 export interface ActiveAnswer { on: boolean; reason: string | null; loads: ActiveLoad[] }
 
 /** What the module remembers between launches (and what the background task reads). */
-export interface Armed { loads: { loadId: string; loadNumber: string; status: string }[]; geofences: boolean; updates: boolean; lastUpload?: string; offReason?: string | null; regionsKey?: string }
+export interface Armed { loads: { loadId: string; loadNumber: string; status: string }[]; geofences: boolean; updates: boolean; lastUpload?: string; offReason?: string | null; regionsKey?: string; /** Plan 08: the load whose location is shared with the broker, and until when. */ sharing?: { loadId: string; loadNumber: string; until: string } | null; /** Updates run for 07's Android in-transit mode too (not only because of sharing). */ androidStops?: boolean }
 
 export type Perm = 'granted' | 'denied' | 'undetermined';
 export type Level = 'always' | 'while_using' | 'denied' | 'undetermined' | 'unsupported';
@@ -61,11 +66,13 @@ export interface TripDeps {
     active(): Promise<ActiveAnswer>;
     /** ok: stored. stop: the server won't take location for this load any more. drop: refused as bad. retry: no signal / server trouble. */
     upload(loadId: string, body: { deviceTime: string; events: Omit<QueuedEvent, 'loadId' | 'batch'>[] }, batchId: string): Promise<'ok' | 'stop' | 'drop' | 'retry'>;
+    /** Plan 08: tell the office this phone's location permission while a link is open ("location off on driver's phone"). */
+    level?(level: Level): Promise<void>;
   };
   now(): Date;
   newKey(): string;
-  /** Android's foreground service notification (shown while a load is in transit). */
-  notice(loadNumber: string): { title: string; body: string };
+  /** Android's foreground service notification (shown while a load is in transit, or while sharing with the broker). */
+  notice(loadNumber: string, mode?: 'stops' | 'share'): { title: string; body: string };
 }
 
 export const GEOFENCE_TASK = 'haulbook-geofence';
@@ -127,8 +134,11 @@ export function handleTaskEvent(d: Pick<TripDeps, 'storage' | 'consts' | 'now'>,
     return append(d, [{ loadId, kind, at: d.now().toISOString(), source: 'geofence', stopKey }]);
   }
   if (task === UPDATES_TASK) {
-    const moving = readArmed(d).loads.find((l) => l.status === 'in_transit');
+    const a = readArmed(d);
+    const moving = a.loads.find((l) => l.status === 'in_transit');
     if (!moving) return 0;
+    // Sharing ended (link expired) and this phone only sent updates because of it: record nothing more.
+    if (a.sharing && Date.parse(a.sharing.until) <= d.now().getTime() && !a.androidStops) return 0;
     const locs: Position[] = Array.isArray(body.data.locations) ? body.data.locations : [];
     return append(d, locs.filter((p) => p?.coords).map((p) => ({
       loadId: moving.loadId, kind: 'fix' as const, at: iso(p.timestamp), source: 'update' as const,
@@ -214,24 +224,32 @@ export async function arm(d: TripDeps, answer: ActiveAnswer): Promise<Armed> {
   const can = lv === 'always';
   const geofences = can && regions.length > 0;
   const moving = loads.find((l) => l.status === 'in_transit');
-  const updates = can && d.os === 'android' && !!moving;
+  // Plan 08: an open broker link on the in-transit load means live updates on any phone, until it ends.
+  const share = moving?.share && Date.parse(moving.share.until) > d.now().getTime() ? moving.share : null;
+  const androidStops = d.os === 'android' && !!moving;
+  const updates = can && !!moving && (androidStops || !!share);
+  const sharing = updates && share && moving ? { loadId: moving.loadId, loadNumber: moving.loadNumber, until: share.until } : null;
   // Same regions as last time and still running: leave the OS alone (re-arming can repeat "enter" events).
   const regionsKey = regions.map((r) => `${r.identifier}@${r.latitude},${r.longitude},${r.radius}`).join(';');
   const same = geofences && prev.geofences && prev.regionsKey === regionsKey && (await d.location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false));
   if (same) { /* already armed */ }
   else if (geofences) await d.location.startGeofencingAsync(GEOFENCE_TASK, regions.map((r) => ({ identifier: r.identifier, latitude: r.latitude, longitude: r.longitude, radius: r.radius, notifyOnEnter: true, notifyOnExit: true })));
   else if (await d.location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await d.location.stopGeofencingAsync(GEOFENCE_TASK);
-  const sameUpdates = updates && prev.updates && prev.loads.find((l) => l.status === 'in_transit')?.loadId === moving?.loadId && (await d.location.hasStartedLocationUpdatesAsync(UPDATES_TASK).catch(() => false));
+  const sameUpdates = updates && prev.updates && prev.loads.find((l) => l.status === 'in_transit')?.loadId === moving?.loadId
+    && (prev.sharing?.loadId ?? null) === (sharing?.loadId ?? null) && (await d.location.hasStartedLocationUpdatesAsync(UPDATES_TASK).catch(() => false));
   if (sameUpdates) { /* already running */ }
   else if (updates && moving) {
-    const n = d.notice(moving.loadNumber);
+    // Same task either way; starting it again swaps the options and the notification text.
+    const n = d.notice(moving.loadNumber, sharing ? 'share' : 'stops');
     await d.location.startLocationUpdatesAsync(UPDATES_TASK, {
-      accuracy: d.consts.balanced, distanceInterval: 200, deferredUpdatesInterval: 5 * 60e3, deferredUpdatesDistance: 1000, pausesUpdatesAutomatically: true,
+      // Sharing: batched every 3 minutes so the broker's page stays fresh; otherwise every 5. Both Balanced, ~200 m apart.
+      accuracy: d.consts.balanced, distanceInterval: 200, deferredUpdatesInterval: (sharing ? 3 : 5) * 60e3, deferredUpdatesDistance: sharing ? 500 : 1000, pausesUpdatesAutomatically: true,
+      activityType: 2, // CLActivityType.automotiveNavigation (iOS)
       showsBackgroundLocationIndicator: true,
       foregroundService: { notificationTitle: n.title, notificationBody: n.body, killServiceOnDestroy: false },
     });
   } else if (await d.location.hasStartedLocationUpdatesAsync(UPDATES_TASK).catch(() => false)) await d.location.stopLocationUpdatesAsync(UPDATES_TASK);
-  const next: Armed = { loads: loads.map(({ loadId, loadNumber, status }) => ({ loadId, loadNumber, status })), geofences, updates, lastUpload: prev.lastUpload, offReason: answer.on ? null : answer.reason, regionsKey: geofences ? regionsKey : undefined };
+  const next: Armed = { loads: loads.map(({ loadId, loadNumber, status }) => ({ loadId, loadNumber, status })), geofences, updates, lastUpload: prev.lastUpload, offReason: answer.on ? null : answer.reason, regionsKey: geofences ? regionsKey : undefined, sharing, androidStops: updates && androidStops };
   writeArmed(d, next);
   return next;
 }
@@ -246,6 +264,8 @@ export async function sync(d: TripDeps) {
     return readArmed(d); // no signal: keep what's armed (the server still checks every upload)
   }
   const a = await arm(d, answer);
+  // While a broker link is open, the office learns if this phone can't share (permission off or "while using" only).
+  if (answer.on && answer.loads.some((l) => l.share) && d.server.level) await d.server.level(await level(d)).catch(() => undefined);
   await flush(d);
   return a;
 }
@@ -281,4 +301,17 @@ export async function stopAll(d: TripDeps) {
 export async function status(d: TripDeps) {
   const a = readArmed(d);
   return { level: await level(d), armed: a, queued: readQueue(d).length };
+}
+
+/**
+ * Plan 08: the snapshot shows an open broker link on this driver's in-transit load. The server's list is the truth
+ * (it also knows about revoke and delivery), so this re-syncs and reports whether live sharing is running.
+ */
+export async function shareLive(d: TripDeps, loadId: string, until: string) {
+  if (d.os === 'web') return { started: false as const, reason: 'Live sharing needs the phone app.' };
+  if (Date.parse(until) <= d.now().getTime()) return { started: false as const, reason: 'The tracking link has ended.' };
+  const a = await sync(d);
+  if (a.sharing?.loadId === loadId) return { started: true as const, until: a.sharing.until };
+  const lv = await level(d);
+  return { started: false as const, reason: lv === 'always' ? 'The office stopped sharing for this load.' : 'Location is not allowed all the time on this phone.' };
 }

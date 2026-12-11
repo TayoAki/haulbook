@@ -54,6 +54,10 @@ const es: Record<string, string> = {
   "Pick \"Change to Always Allow\". Or keep tapping \"I'm here\" and \"Leaving\" at each stop.": "Elija \"Cambiar a Permitir siempre\". O siga tocando \"Ya llegué\" y \"Me voy\" en cada parada.",
   "Raw GPS points are deleted after 30 days.": "Los puntos de GPS se borran a los 30 días.",
   "Recording arrival and departure times at your stops.": "Registrando horas de llegada y salida en sus paradas.",
+  // Broker tracking link (plan 08)
+  "Sharing location with the broker for": "Compartiendo la ubicación con el bróker de la carga",
+  "Your office shared this load's location with the broker. It stops by itself at delivery.": "Su oficina compartió la ubicación de esta carga con el bróker. Se detiene sola al entregar.",
+  "Location is off on this phone, so the broker sees an old position. Turn it on to share.": "La ubicación está apagada en este teléfono, así que el bróker ve una posición vieja. Actívela para compartir.",
   "Report detention": "Reportar detención",
   "Save the time": "Guardar la hora",
   "Tap \"I'm here\" and \"Leaving\" at each stop. The time is recorded.": "Toque \"Ya llegué\" y \"Me voy\" en cada parada. Se registra la hora.",

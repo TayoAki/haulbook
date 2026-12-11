@@ -27,6 +27,13 @@ export default function Trip() {
   const [tapping, setTapping] = useState<string | null>(null);
   const [tapNote, setTapNote] = useState<string | null>(null);
   useEffect(() => { TripLocation.status().then((x) => setLevel(x.level)); }, [gps?.gps.on]);
+  // Plan 08: the office opened a broker tracking link for this load: live updates while it is in transit.
+  // (The server sends sharingUntil only while the link is open; the phone module checks the end time itself.)
+  const sharing = load?.status === 'in_transit' && !!load.sharingUntil;
+  const shareId = sharing ? load!.id : null, shareUntil = sharing ? load!.sharingUntil! : null;
+  useEffect(() => {
+    if (shareId && shareUntil) TripLocation.shareLive(shareId, shareUntil).catch(() => undefined);
+  }, [shareId, shareUntil]);
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
   const docs = data.documents.filter((d) => d.loadId === load.id && d.uploadedBy === 'driver');
@@ -96,6 +103,22 @@ export default function Trip() {
             {level === 'always' ? t('Arrival and departure at your stops are recorded by themselves. Only while this load is active.')
               : level === 'unsupported' ? t('Tap "I\'m here" and "Leaving" at each stop. The time is recorded.')
               : t('Tap "I\'m here" and "Leaving" at each stop. Your location is checked once, only when you tap.')}
+          </Body>
+          {level && level !== 'always' && level !== 'unsupported' ? <Button small variant="secondary" title={t('Location settings')} icon="settings-outline" onPress={() => router.push('/location')} style={{ alignSelf: 'flex-start' }} /> : null}
+        </Card>
+      ) : null}
+
+      {sharing ? (
+        // The driver always knows when, and for which load, the location goes to the broker.
+        <Card style={{ backgroundColor: colors.blueSoft, borderColor: colors.blueSoft, gap: 6 }}>
+          <HStack gap={8}>
+            <Icon name="share-social" size={18} color={colors.blue} />
+            <Body style={{ flex: 1, color: colors.blue, fontWeight: '700' }}>{`${t('Sharing location with the broker for')} #${load.loadNumber}`}</Body>
+          </HStack>
+          <Body style={{ color: colors.blue }}>
+            {level === 'denied' || level === 'undetermined' || level === 'while_using'
+              ? t('Location is off on this phone, so the broker sees an old position. Turn it on to share.')
+              : t("Your office shared this load's location with the broker. It stops by itself at delivery.")}
           </Body>
           {level && level !== 'always' && level !== 'unsupported' ? <Button small variant="secondary" title={t('Location settings')} icon="settings-outline" onPress={() => router.push('/location')} style={{ alignSelf: 'flex-start' }} /> : null}
         </Card>

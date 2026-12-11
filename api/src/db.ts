@@ -427,6 +427,7 @@ export async function migrate() {
   `);
   await migrateTrucksAndMileage();
   await migrateGps();
+  await migrateTracking();
 }
 
 /**
@@ -573,6 +574,58 @@ async function migrateGps() {
   );
   alter table accessorials add column if not exists "visitId" text;
   alter table accessorials add column if not exists evidence jsonb;
+  `);
+}
+
+/**
+ * Plan 08 (broker tracking link). A link is a long random token shown once; only its SHA-256 is stored. One active
+ * link per load; it expires 2 hours after delivery (7 days after scheduled delivery if never delivered) and the office
+ * can revoke it. tracking_events is the link history kept on the load (created, sent, opened, revoked, prompts).
+ */
+async function migrateTracking() {
+  await sql.unsafe(`
+  create table if not exists tracking_links (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "loadId" text not null references loads(id) on delete cascade,
+    "tokenHash" text not null unique,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    "sentTo" jsonb not null default '[]',
+    "expiresAt" timestamptz not null,
+    "revokedAt" timestamptz,
+    "revokedBy" text,
+    "lastViewedAt" timestamptz,
+    views integer not null default 0
+  );
+  create index if not exists tracking_links_load on tracking_links ("loadId", "createdAt");
+  create unique index if not exists tracking_links_one_active on tracking_links ("loadId") where "revokedAt" is null;
+  create table if not exists tracking_events (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "loadId" text not null references loads(id) on delete cascade,
+    "linkId" text references tracking_links(id) on delete cascade,
+    kind text not null check (kind in ('created', 'sent', 'opened', 'revoked', 'prompt', 'email_failed')),
+    at timestamptz not null default now(),
+    "userId" text,
+    detail jsonb not null default '{}'
+  );
+  create index if not exists tracking_events_load on tracking_events ("loadId", at);
+  -- ETA from Mapbox Directions, kept 10 minutes per load so a refreshing broker doesn't cost a route each time.
+  create table if not exists tracking_eta (
+    "loadId" text primary key references loads(id) on delete cascade,
+    "stopKey" text not null,
+    "fetchedAt" timestamptz not null,
+    "fixAt" timestamptz not null,
+    minutes integer not null,
+    "distanceM" integer not null,
+    source text not null,
+    geometry text
+  );
+  alter table brokers add column if not exists "autoTrackingLink" boolean not null default false;
+  -- What the driver's phone last said about location permission (the office card shows "location off").
+  alter table users add column if not exists "locationLevel" text;
+  alter table users add column if not exists "locationLevelAt" timestamptz;
   `);
 }
 

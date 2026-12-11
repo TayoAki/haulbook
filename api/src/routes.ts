@@ -27,6 +27,7 @@ import * as settle from './settlements';
 import { registerSettlements } from './settlementRoutes';
 import * as gps from './gps';
 import { linkLoadFacilities } from './facilities';
+import * as tracking from './tracking';
 
 export const api = new Hono<Env>();
 
@@ -46,6 +47,8 @@ api.onError((err, c) => {
   if (err instanceof settle.SettleError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
+  const ts = tracking.trackingErrorStatus(err);
+  if (ts) return c.json(bad((err as Error).message), ts);
   const gs = gps.gpsErrorStatus(err);
   if (gs) return c.json(gps.gpsErrorBody(err), gs);
   const ms = mileageErrorStatus(err);
@@ -150,7 +153,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), tracking: { map: has.mapbox() }, ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -261,6 +264,8 @@ api.get('/files/:key{.+}', async (c) => {
 
 // QuickBooks: OAuth callback, reconnect and disconnect pages, webhooks (api/src/qbo-sync.ts).
 qboSync.registerPublic(api);
+// Plan 08: the office's signed map picture URL.
+tracking.registerTrackingPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -542,6 +547,8 @@ app.patch('/loads/:id', async (c) => {
   if (s.role === 'office' && ('pickupAddress' in b || 'deliveryAddress' in b || 'stops' in b))
     await linkLoadFacilities(s.companyId, load.id, b, { geocode: (await gps.gpsState(s.companyId)).on });
   const after = await loadFor(s.companyId, load.id);
+  // Plan 08: tracking links follow delivery (expiry); pickup may send a broker its link.
+  await tracking.afterLoadChange(s.companyId, load, after, s.userId);
   if (s.role === 'office') {
     // Newly assigned drivers hear "new load"; drivers already on it hear what changed.
     const added = [after.driverId, after.coDriverId].filter((d) => d && d !== load.driverId && d !== load.coDriverId);
@@ -1130,6 +1137,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (next.quickbooksNumberPrefix !== undefined && (typeof next.quickbooksNumberPrefix !== 'string' || !/^[A-Za-z0-9-]{0,6}$/.test(next.quickbooksNumberPrefix))) return c.json(bad('The QuickBooks number prefix can be up to 6 letters, digits or dashes.'), 422);
   Object.assign(next, mileageSettings(b));
   Object.assign(next, await gps.gpsSettings(s.companyId, b));
+  Object.assign(next, await tracking.trackingSettings(s.companyId, b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1185,21 +1193,23 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
 
 app.post('/brokers', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email?: string; mc?: string }>();
+  const b = await c.req.json<{ name: string; email?: string; mc?: string; autoTrackingLink?: boolean }>();
   if (!b.name?.trim()) return c.json(bad('Broker name is required.'), 422);
   const bid = id('b');
-  await sql`insert into brokers (id, "companyId", name, email, mc) values (${bid}, ${s.companyId}, ${b.name.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''})`;
-  return c.json({ id: bid, name: b.name.trim(), email: b.email ?? '', mc: b.mc ?? '' }, 201);
+  await sql`insert into brokers (id, "companyId", name, email, mc, "autoTrackingLink") values (${bid}, ${s.companyId}, ${b.name.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${b.autoTrackingLink === true})`;
+  return c.json({ id: bid, name: b.name.trim(), email: b.email ?? '', mc: b.mc ?? '', autoTrackingLink: b.autoTrackingLink === true }, 201);
 });
 
 app.patch('/brokers/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; email?: string; mc?: string }>();
+  const b = await c.req.json<{ name?: string; email?: string; mc?: string; autoTrackingLink?: boolean }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
+  // Plan 08: "send tracking link at pickup" for this broker.
+  if (b.autoTrackingLink !== undefined) patch.autoTrackingLink = b.autoTrackingLink === true;
   // A new billing email clears the "bounced" flag.
   if (b.email !== undefined) patch.emailBouncedAt = null;
-  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc, "emailBouncedAt"`;
+  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning id, name, email, mc, "emailBouncedAt", "autoTrackingLink"`;
   if (!r) return c.json(bad('Not found'), 404);
   return c.json(row(r));
 });
@@ -1328,5 +1338,6 @@ async function sendEod(companyId: string) {
 emailIn.officeRoutes(app, demoRateCon);
 registerMileage(app);
 gps.registerGps(app, { once });
+tracking.registerTracking(app);
 
 api.route('/', app);

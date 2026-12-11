@@ -104,6 +104,8 @@ export interface Broker {
   mc: string;
   /** The last invoice email to this billing address bounced. Cleared when the email is changed. */
   emailBouncedAt?: string;
+  /** Plan 08: email this broker a tracking link when the driver picks up. */
+  autoTrackingLink?: boolean;
 }
 
 export interface Load {
@@ -131,6 +133,8 @@ export interface Load {
   status: LoadStatus;
   pickedUpAt?: string;
   deliveredAt?: string;
+  /** Plan 08, driver's view: this load's location is shared with the broker until then (open tracking link, in transit). */
+  sharingUntil?: string;
   invoiceId?: string;
   /** Where it was booked. DAT loads are booked on DAT and entered here by hand. */
   source?: LoadSource;
@@ -450,6 +454,9 @@ export interface Settings {
   /** Plan 07: "GPS arrival times" for the company (off by default), and the visit rules. */
   gpsArrival?: boolean;
   gps?: GpsSettings;
+  /** Plan 08: "Broker tracking links" (off by default). map / email: set up on the server. */
+  trackingLinks?: boolean;
+  tracking?: { map: boolean; email: boolean };
   /** Driver settlements: weekly statements (on unless turned off). */
   settlements?: SettlementSettings;
   integrations: {
@@ -566,3 +573,39 @@ export interface Deduction {
   createdAt: string;
 }
 export interface Escrow { balance: number; entries: { id: string; amount: number; kind: 'deposit' | 'withdrawal' | 'return'; note?: string; createdAt: string }[] }
+
+// ---- Broker tracking link (plan 08)
+
+export type TrackingEventKind = 'created' | 'sent' | 'opened' | 'revoked' | 'prompt' | 'email_failed';
+export interface TrackingLink {
+  id: string;
+  createdAt: string;
+  /** Office user's name, or "Automatic" (sent at pickup). */
+  createdBy: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  state: 'active' | 'expired' | 'revoked';
+  views: number;
+  lastViewedAt: string | null;
+  sentTo: string[];
+  events: { kind: TrackingEventKind; at: string; by: string | null; detail: Record<string, unknown> }[];
+}
+/** The office "Where's my truck" card. Never includes the link itself (it is shown once, when made). */
+export interface WhereIsTruck {
+  status: 'booked' | 'at_pickup' | 'on_the_way' | 'at_stop' | 'at_delivery' | 'delivered';
+  statusText: string;
+  fix: { at: string; lat: number; lng: number; stale: boolean } | null;
+  eta: { arriveAt: string; minutes: number; distanceM: number; source: 'route' | 'estimate'; place: string } | null;
+  etaNote: string | null;
+  /** Signed, expiring map picture URL (10 minutes). */
+  mapUrl: string | null;
+  driverLocation: 'on' | 'limited' | 'off' | 'unknown';
+  gpsOn: boolean;
+  trackingLinks: boolean;
+  map: boolean;
+  email: boolean;
+  links: TrackingLink[];
+  /** A broker set to get links at pickup couldn't be emailed one: the office shares it by hand. */
+  prompt: { at: string; reason: string } | null;
+}
+export interface NewTrackingLink { url: string; emailed: boolean; link: TrackingLink }
