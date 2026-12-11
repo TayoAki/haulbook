@@ -43,6 +43,8 @@ export default function RootLayout() {
             <Stack.Screen name="broker/[id]" options={{ title: 'Broker' }} />
             <Stack.Screen name="rates" options={{ title: 'Extra charge rates' }} />
             <Stack.Screen name="miles" options={{ title: 'Miles and rate per mile' }} />
+            <Stack.Screen name="routes" options={{ title: 'Routes' }} />
+            <Stack.Screen name="optimize/[loadId]" options={{ title: 'Stop order' }} />
             <Stack.Screen name="eld" options={{ title: 'ELD' }} />
             <Stack.Screen name="ifta" options={{ title: 'IFTA fuel tax' }} />
             <Stack.Screen name="fuel-cards" options={{ title: 'Fuel cards' }} />

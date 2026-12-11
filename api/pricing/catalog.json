@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-11.9",
+  "version": "2026-12-11.10",
   "note": "Launch pricing. To change pricing: edit this file and bump \"version\" (or POST it to /v1/admin/pricing). Existing customers keep the version they signed up on until moved.",
   "currency": "usd",
   "trial": { "days": 14, "plan": "fleet" },
@@ -29,6 +29,7 @@
     "eld": { "label": "ELD connection (Samsara, Motive)", "status": "live" },
     "ifta": { "label": "IFTA fuel-tax report", "status": "live" },
     "fuel_cards": { "label": "Fuel card import, driver fuel deductions", "status": "live" },
+    "route_optimization": { "label": "Route optimization: best stop order, daily multi-drop routes, fuel and toll costs", "status": "live" },
     "priority_support": { "label": "Priority support (4 business hours)", "status": "live" },
     "custom_integrations": { "label": "Custom factor and API integrations", "status": "live" },
     "route_optimization": { "label": "Route optimization", "status": "live" }

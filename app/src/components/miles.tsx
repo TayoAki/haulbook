@@ -8,6 +8,7 @@ import { colors } from '../theme';
 import type { Accessorial, Equipment, Load, MileageQuote, Settings } from '../types';
 import { EQUIPMENT_OPTIONS } from '../lib/equipment';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Muted, Toggle } from './ui';
+import { RouteCostLine } from './routing';
 
 /** Book a load: asks the server for truck miles, empty miles and RPM as the form changes (debounced; cached on the server). */
 export function useMilesQuote(input: MilesQuoteInput | null) {
@@ -115,6 +116,7 @@ export function LoadMilesCard({ load, extras, autoMiles, onChanged }: { load: Lo
         <Button small variant="secondary" title={load.miles ? 'Change miles' : 'Type miles'} icon="create-outline" onPress={() => { setTyped(load.miles ? String(load.miles) : ''); setEditing(true); }} style={{ alignSelf: 'flex-start' }} />
       ) : null}
       {msg ? <Muted style={{ color: colors.red }}>{msg}</Muted> : null}
+      <RouteCostLine load={load} />
     </Card>
   );
 }

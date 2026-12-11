@@ -45,6 +45,7 @@ export default function OfficeLayout() {
     { name: 'schedule', label: 'Loads', icon: 'calendar-outline', section: 'Work' },
     { name: 'dispatch', label: 'Dispatch', icon: 'grid-outline', section: 'Work' },
     ...(mapOn ? [{ name: 'map', label: 'Map', icon: 'map-outline' as const, section: 'Work' }] : []),
+    { name: 'routes', label: 'Routes', icon: 'git-network-outline', section: 'Work', href: '/routes' },
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
     { name: 'trucks', label: 'Trucks', icon: 'bus-outline', section: 'Company' },
