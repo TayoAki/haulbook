@@ -104,6 +104,19 @@ const es: Record<string, string> = {
   'Your office gives you a 4–8 digit PIN': 'Su oficina le da un PIN de 4 a 8 dígitos',
   'Sign in': 'Entrar',
   'You drive for more than one carrier. Pick one.': 'Usted maneja para más de una empresa. Elija una.',
+  // notifications and updates
+  'Turn on notifications': 'Active las notificaciones',
+  'Get a message when the office assigns a load, changes one, or needs paperwork. No pay amounts are shown.': 'Reciba un aviso cuando la oficina le asigne una carga, la cambie o necesite papeles. No se muestran montos.',
+  'Turn on': 'Activar',
+  'Not now': 'Ahora no',
+  'Notifications are off': 'Las notificaciones están apagadas',
+  'Turn them on in your phone settings to hear about new loads.': 'Actívelas en los ajustes del teléfono para saber de cargas nuevas.',
+  'Open settings': 'Abrir ajustes',
+  'Update HaulBook': 'Actualice HaulBook',
+  'This version is too old to work with the server. Update to keep scanning and getting loads.': 'Esta versión es muy antigua para el servidor. Actualice para seguir escaneando y recibiendo cargas.',
+  'Update': 'Actualizar',
+  'Open the App Store or Google Play and update HaulBook.': 'Abra App Store o Google Play y actualice HaulBook.',
+  'Version': 'Versión',
 };
 
 const listeners = new Set<() => void>();

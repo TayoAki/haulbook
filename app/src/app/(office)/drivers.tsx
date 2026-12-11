@@ -11,6 +11,12 @@ import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { Driver, Settlement } from '../../types';
 
+/** Can this driver's phone get pushes? If not, call them. */
+function PushPill({ d }: { d: Driver }) {
+  if (!d.push) return null;
+  return d.push === 'on' ? <Pill label="Push on" tone="green" icon="notifications-outline" /> : d.push === 'off' ? <Pill label="Push off" tone="amber" icon="notifications-off-outline" /> : <Pill label="Not set up" />;
+}
+
 const fmtPhone = (p: string) => (p.length === 10 ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : p);
 
 /** Drivers: who can sign in to the driver app, their truck and what they're on now. */
@@ -105,7 +111,7 @@ export default function Drivers() {
         {pinCard}
         <Card style={{ paddingVertical: 0 }}>
           {data.drivers.map((d, i) => (
-            <Row key={d.id} label={d.name} sub={`${d.truck} · ${fmtPhone(d.phone)}`} icon="person-outline" right={d.active === false ? <Pill label="Off" /> : undefined} onPress={() => setPinFor(d.id)} last={i === data.drivers.length - 1} />
+            <Row key={d.id} label={d.name} sub={`${d.truck} · ${fmtPhone(d.phone)}`} icon="person-outline" right={d.active === false ? <Pill label="Off" /> : <PushPill d={d} />} onPress={() => setPinFor(d.id)} last={i === data.drivers.length - 1} />
           ))}
         </Card>
         <Muted>Tap a driver to set a new PIN.</Muted>
@@ -127,6 +133,7 @@ export default function Drivers() {
           { key: 'name', title: 'Driver', flex: 1.4, render: (d) => <View><Body style={{ fontWeight: '700' }}>{d.name}</Body><Muted>{d.truck}</Muted></View> },
           { key: 'phone', title: 'Sign-in phone', flex: 1, render: (d) => fmtPhone(d.phone) },
           { key: 'now', title: 'Current / next load', flex: 1.8, render: (d) => { const l = current(d); return l ? <View><HStack gap={6}><Body style={{ fontWeight: '600' }}>#{l.loadNumber}</Body><StatusPill status={l.status} /></HStack><Muted>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Muted></View> : <Muted>Nothing assigned</Muted>; } },
+          { key: 'push', title: 'Notifications', width: 130, render: (d) => <PushPill d={d} /> },
           { key: 'paper', title: 'Missing PODs', width: 120, align: 'right', render: (d) => { const n = missing(d); return n ? <Pill label={String(n)} tone="red" /> : <Muted>—</Muted>; } },
           { key: 'active', title: 'Can sign in', width: 110, render: (d) => <Toggle value={d.active !== false} onChange={(v) => updateDriver(d.id, { active: v })} /> },
           { key: 'pin', title: '', width: 110, align: 'right', render: (d) => <Button small variant="secondary" title="New PIN" onPress={() => setPinFor(d.id)} /> },
@@ -134,7 +141,7 @@ export default function Drivers() {
       />
       {payCard}
       <SectionTitle title="Tip" />
-      <Muted>Assign drivers to loads from the load's page. They get a notification on their phone when the app is installed.</Muted>
+      <Muted>Assign drivers to loads from the load's page. They get a notification on their phone when the app is installed and notifications are on (see the Notifications column).</Muted>
       <Button small variant="ghost" title="Go to loads" onPress={() => router.push('/schedule')} style={{ alignSelf: 'flex-start' }} />
     </AdminPage>
   );

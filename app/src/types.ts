@@ -86,6 +86,8 @@ export interface Driver {
   phone: string;
   truck: string;
   active?: boolean;
+  /** Office view: can this driver's phone get pushes? never = no app / never allowed. */
+  push?: 'on' | 'off' | 'never';
 }
 
 export interface Broker {

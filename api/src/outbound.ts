@@ -41,20 +41,6 @@ export async function uploadBatch(cfg: FtpConfig, files: Attachment[]) {
   }
 }
 
-// ---------------------------------------------------------------- Expo push notifications
-
-export async function pushToDevices(messages: { to: string; title: string; body: string; data?: Record<string, unknown> }[]) {
-  const valid = messages.filter((m) => m.to?.startsWith('ExponentPushToken'));
-  if (!valid.length) return;
-  try {
-    await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(valid.map((m) => ({ ...m, sound: 'default' }))),
-    });
-  } catch {
-    // Notifications are best effort.
-  }
-}
+// Expo push notifications: see push.ts.
 
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

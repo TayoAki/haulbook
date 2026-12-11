@@ -4,6 +4,9 @@ import { getApi, mockApi, resetOfflineDemo, setApi, type AccessorialReport, type
 import { ApiError, httpApi, type AuthResult } from '../api/http';
 import { loadSession, saveSession, type StoredSession } from '../api/session';
 import { readiness, type Readiness } from '../lib/billing';
+import { useLang } from '../lib/i18n';
+import { pushFor } from '../lib/push';
+import type { PushStatus } from '../lib/pushCore';
 import { enqueue, newKey, noteFailure, readJobs, removeJob, type OutboxJob } from '../lib/outbox';
 import type { Accessorial, Broker, DocPage, DocType, Driver, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
 
@@ -23,6 +26,8 @@ interface Store {
   signInLive(r: AuthResult, opts?: { demo?: boolean }): Promise<void>;
   signInOffline(role: Role, driverId?: string): Promise<void>;
   signOut(): Promise<void>;
+  /** After the explainer card: ask the phone for permission and register it. */
+  enablePush(): Promise<PushStatus>;
   refresh(): Promise<void>;
   // selectors
   load(id: string): Load | undefined;
@@ -73,8 +78,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   sessionRef.current = session;
   const [outbox, setOutbox] = useState<OutboxJob[]>(() => readJobs());
   const flushing = useRef(false);
+  const { lang } = useLang();
 
   const signOut = useCallback(async () => {
+    // This phone stops getting this user's pushes (shared company phones).
+    const prev = sessionRef.current;
+    if (prev?.mode === 'live' && prev.token) await pushFor(prev.token).disable();
     setSession(null);
     setData(empty);
     setApi(mockApi);
@@ -114,6 +123,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setReady(true);
     })();
   }, [start]);
+
+  // Phones re-register on start and when the driver switches language, so pushes come in the right language.
+  useEffect(() => {
+    if (session?.mode === 'live' && session.token) pushFor(session.token).sync(lang);
+  }, [session?.mode, session?.token, lang]);
 
   // Send whatever the outbox is holding. Stops at the first "no signal"; a job the server refuses keeps its reason.
   const flushOutbox = useCallback(async () => {
@@ -198,6 +212,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         await start({ mode: 'offline', role: r, driverId, demo: true });
       },
       signOut,
+      enablePush: async () => {
+        const s = sessionRef.current;
+        return s?.mode === 'live' && s.token ? pushFor(s.token).enable(lang) : 'unsupported';
+      },
       refresh,
       load: (id) => data.loads.find((l) => l.id === id),
       readinessOf: (load) => readiness(load, data.documents, data.accessorials),
@@ -229,7 +247,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
       addBroker: after((input: { name: string; email?: string; mc?: string }) => getApi().addBroker(input)),
     }),
-    [ready, loading, error, data, session, start, signOut, refresh, after, orQueue, outbox, flushOutbox],
+    [ready, loading, error, data, session, start, signOut, refresh, after, orQueue, outbox, flushOutbox, lang],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

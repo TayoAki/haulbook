@@ -1,7 +1,9 @@
 import { t, useLang } from '../lib/i18n';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { PushRouter, UpdateGate } from '../components/PushAndUpdate';
 import { AppStoreProvider } from '../store/AppStore';
 import { colors } from '../theme';
 
@@ -11,34 +13,37 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AppStoreProvider>
         <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.bg },
-            headerShadowVisible: false,
-            headerTintColor: colors.ink,
-            headerTitleStyle: { fontWeight: '700' },
-            headerBackButtonDisplayMode: 'minimal',
-            contentStyle: { backgroundColor: colors.bg },
-          }}
-        >
-          <Stack.Screen name="index" options={{ headerShown: false }} />
-          <Stack.Screen name="(office)" options={{ headerShown: false }} />
-          <Stack.Screen name="(driver)" options={{ headerShown: false }} />
-          <Stack.Screen name="load/new" options={{ title: 'Book a load', presentation: 'modal' }} />
-          <Stack.Screen name="load/[id]" options={{ title: 'Load' }} />
-          <Stack.Screen name="extra/[id]" options={{ title: 'Review extra charge', presentation: 'modal' }} />
-          <Stack.Screen name="invoice/[loadId]" options={{ title: 'Invoice packet' }} />
-          <Stack.Screen name="send" options={{ title: 'Invoice packets', presentation: 'modal' }} />
-          <Stack.Screen name="submitted" options={{ title: 'Record submission', presentation: 'modal' }} />
-          <Stack.Screen name="plan" options={{ title: 'Plan and billing' }} />
-          <Stack.Screen name="request/[loadId]" options={{ title: 'Ask for paperwork', presentation: 'modal' }} />
-          <Stack.Screen name="eod" options={{ title: 'End of day' }} />
-          <Stack.Screen name="rates" options={{ title: 'Extra charge rates' }} />
-          <Stack.Screen name="doc/[id]" options={{ title: 'Document' }} />
-          <Stack.Screen name="trip/[id]" options={{ title: t('Load') }} />
-          <Stack.Screen name="scan/[loadId]" options={{ title: 'Scan paperwork', presentation: 'fullScreenModal', headerShown: false }} />
-          <Stack.Screen name="report/[loadId]" options={{ title: t('Report an extra'), presentation: 'modal' }} />
-        </Stack>
+        {Platform.OS !== 'web' ? <PushRouter /> : null}
+        <UpdateGate>
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: colors.bg },
+              headerShadowVisible: false,
+              headerTintColor: colors.ink,
+              headerTitleStyle: { fontWeight: '700' },
+              headerBackButtonDisplayMode: 'minimal',
+              contentStyle: { backgroundColor: colors.bg },
+            }}
+          >
+            <Stack.Screen name="index" options={{ headerShown: false }} />
+            <Stack.Screen name="(office)" options={{ headerShown: false }} />
+            <Stack.Screen name="(driver)" options={{ headerShown: false }} />
+            <Stack.Screen name="load/new" options={{ title: 'Book a load', presentation: 'modal' }} />
+            <Stack.Screen name="load/[id]" options={{ title: 'Load' }} />
+            <Stack.Screen name="extra/[id]" options={{ title: 'Review extra charge', presentation: 'modal' }} />
+            <Stack.Screen name="invoice/[loadId]" options={{ title: 'Invoice packet' }} />
+            <Stack.Screen name="send" options={{ title: 'Invoice packets', presentation: 'modal' }} />
+            <Stack.Screen name="submitted" options={{ title: 'Record submission', presentation: 'modal' }} />
+            <Stack.Screen name="plan" options={{ title: 'Plan and billing' }} />
+            <Stack.Screen name="request/[loadId]" options={{ title: 'Ask for paperwork', presentation: 'modal' }} />
+            <Stack.Screen name="eod" options={{ title: 'End of day' }} />
+            <Stack.Screen name="rates" options={{ title: 'Extra charge rates' }} />
+            <Stack.Screen name="doc/[id]" options={{ title: 'Document' }} />
+            <Stack.Screen name="trip/[id]" options={{ title: t('Load') }} />
+            <Stack.Screen name="scan/[loadId]" options={{ title: 'Scan paperwork', presentation: 'fullScreenModal', headerShown: false }} />
+            <Stack.Screen name="report/[loadId]" options={{ title: t('Report an extra'), presentation: 'modal' }} />
+          </Stack>
+        </UpdateGate>
       </AppStoreProvider>
     </SafeAreaProvider>
   );

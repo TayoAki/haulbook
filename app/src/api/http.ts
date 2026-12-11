@@ -102,7 +102,7 @@ export const auth = {
   resetDemo: () => request<{ ok: boolean }>(null, 'POST', '/auth/demo/reset'),
   setup: (b: { setupKey?: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean }) =>
     request<AuthResult>(null, 'POST', '/auth/setup', b),
-  health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean; signup?: boolean }>(null, 'GET', '/health'),
+  health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean; signup?: boolean; push?: boolean; minAppVersion?: string | null; storeUrls?: { ios: string | null; android: string | null } }>(null, 'GET', '/health'),
 };
 
 // ---------------------------------------------------------------- signed in
@@ -192,4 +192,23 @@ export function httpApi(token: string): HaulbookApi {
   };
 }
 
-export const registerPushToken = (token: string, pushToken: string) => request(token, 'POST', '/me/push-token', { token: pushToken });
+/** This phone's Expo push token, per signed-in user (live server only). */
+export const pushDevices = {
+  register: (token: string, b: { token: string; platform: string; appVersion: string; lang: 'en' | 'es' }) => request(token, 'POST', '/me/push-devices', b),
+  unregister: (token: string, pushToken: string) => request(token, 'DELETE', `/me/push-devices/${encodeURIComponent(pushToken)}`),
+  denied: (token: string) => request(token, 'POST', '/me/push-devices', { permission: 'denied' }),
+};
+
+export type OfficeEvent = 'extra_reported' | 'pod_arrived' | 'scan_unmatched' | 'load_delivered';
+export type NotifyPrefs = Record<OfficeEvent, boolean>;
+/** Office pushes this user gets on their phone. */
+export const notificationPrefs = {
+  get: (token: string) => request<{ prefs: NotifyPrefs; configured: boolean }>(token, 'GET', '/me/notifications'),
+  save: (token: string, patch: Partial<NotifyPrefs>) => request<{ prefs: NotifyPrefs; configured: boolean }>(token, 'PATCH', '/me/notifications', patch),
+};
+
+/** The owner deletes the company (App Store rule): every login stops at once, the data purge is queued. */
+export const companyDeletion = {
+  allowed: (token: string) => request<{ canDelete: boolean }>(token, 'GET', '/me/company/deletion'),
+  request: (token: string, confirm: string) => request<{ ok: boolean; purgeAfterDays: number }>(token, 'POST', '/me/company/delete', { confirm }),
+};

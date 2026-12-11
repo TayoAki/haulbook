@@ -235,6 +235,49 @@ export async function migrate() {
     "closedAt" timestamptz
   );
   create index if not exists paperwork_requests_open on paperwork_requests ("companyId", "closedAt");
+  -- Push notifications (plan 02). One row per phone; a token moves to whoever signs in on that phone.
+  -- Expand step: users."pushToken" stays (unused) until old builds are gone, then gets dropped.
+  create table if not exists push_devices (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "userId" text not null references users(id) on delete cascade,
+    token text not null unique,
+    platform text check (platform in ('ios', 'android')),
+    "appVersion" text,
+    lang text not null default 'en' check (lang in ('en', 'es')),
+    "createdAt" timestamptz not null default now(),
+    "lastSeenAt" timestamptz not null default now(),
+    "disabledAt" timestamptz,
+    "disabledReason" text
+  );
+  create index if not exists push_devices_user on push_devices ("userId") where "disabledAt" is null;
+  insert into push_devices (id, "companyId", "userId", token)
+    select 'pd_' || md5(u."pushToken"), u."companyId", u.id, u."pushToken" from users u
+    where u."pushToken" like 'ExponentPushToken[%' on conflict do nothing;
+  create table if not exists push_tickets (
+    id text primary key,
+    "ticketId" text,
+    "deviceId" text references push_devices(id) on delete cascade,
+    "companyId" text not null,
+    kind text not null,
+    status text not null default 'pending',
+    error text,
+    "sentAt" timestamptz not null default now(),
+    "checkedAt" timestamptz
+  );
+  create index if not exists push_tickets_pending on push_tickets ("sentAt") where status = 'pending';
+  alter table users add column if not exists "notifyPrefs" jsonb not null default '{}'::jsonb;
+  alter table users add column if not exists "pushDeniedAt" timestamptz;
+  -- Store readiness (plan 02): the owner asks for the company to be deleted; logins stop at once, the data purge is queued.
+  alter table companies add column if not exists "deletionRequestedAt" timestamptz;
+  create table if not exists company_deletions (
+    "companyId" text primary key,
+    "requestedBy" text not null,
+    "requestedAt" timestamptz not null default now(),
+    "purgeAfter" timestamptz not null,
+    status text not null default 'queued',
+    note text
+  );
   `);
 }
 
