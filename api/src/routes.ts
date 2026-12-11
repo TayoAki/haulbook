@@ -678,7 +678,7 @@ async function documentChecks(docId: string, type: string, pages: { key: string;
     const c = await classifyDocument(ocrText);
     if (c && c.type !== 'other') {
       docType = c.type;
-      await sql`update documents set type = ${docType}, fields = coalesce(fields, '{}'::jsonb) || ${json({ typeFrom: 'jev', typeConfidence: c.confidence })}::jsonb where id = ${docId}`;
+      await sql`update documents set type = ${docType}, fields = coalesce(case when jsonb_typeof(fields) = 'string' then (fields #>> '{}')::jsonb else fields end, '{}'::jsonb) || ${json({ typeFrom: 'jev', typeConfidence: c.confidence })}::jsonb where id = ${docId}`;
     }
   }
   // Lumper receipts and scale tickets: read the amount / weights (tickets.ts).
