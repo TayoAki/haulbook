@@ -106,7 +106,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     brokers: rows(brokers).map((b: any) => ({ ...b, email: '', mc: '' })),
     paperworkRequests: rows(requests as any[]),
     // Drivers get the rules (for detention free time) but none of the factoring setup.
-    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations },
+    settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations, ifta: !!(settings as any).ifta },
   };
 }
 

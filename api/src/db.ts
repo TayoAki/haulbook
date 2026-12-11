@@ -238,6 +238,7 @@ export async function migrate() {
   `);
   await migrateTrucksAndMileage();
   await migrateTelematics();
+  await migrateIfta();
 }
 
 /**
@@ -404,6 +405,106 @@ async function migrateTelematics() {
   -- Extra charges drafted from ELD times say so, and which stop they're for.
   alter table accessorials add column if not exists source text;
   alter table accessorials add column if not exists "stopIndex" integer;
+  `);
+}
+
+/**
+ * Plan 12 (IFTA): fuel purchases (receipt scans, typed, fuel card CSV; plan 16 card feeds write here too),
+ * trip sheets, office mileage adjustments, uploaded rate matrices and quarter status (lock, filed, snapshot).
+ */
+async function migrateIfta() {
+  await sql.unsafe(`
+  create table if not exists fuel_purchases (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "truckId" text references trucks(id) on delete set null,
+    "driverId" text references users(id) on delete set null,
+    "loadId" text references loads(id) on delete set null,
+    "purchasedAt" timestamptz not null,
+    jurisdiction text,
+    city text,
+    gallons numeric(10,3),
+    -- diesel, gasoline, propane... (IFTA fuels) or reefer, def, other (never on the IFTA return)
+    "fuelType" text,
+    "totalAmount" numeric(12,2),
+    "pricePerGallon" numeric(8,4),
+    seller text,
+    "sellerAddress" text,
+    "taxPaid" boolean not null default true,
+    -- scan | typed | card_csv | card_feed | eld
+    source text not null,
+    receipt jsonb,
+    "ocrText" text,
+    "cardRef" text,
+    -- card company (or file name) and its transaction id: re-importing the same line is a no-op
+    provider text,
+    "externalId" text,
+    status text not null default 'new' check (status in ('new', 'confirmed', 'rejected')),
+    "paidBy" text not null default 'company' check ("paidBy" in ('company', 'driver')),
+    note text,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    "reviewedAt" timestamptz,
+    -- set when the quarter is filed: filed + 4 years (IFTA P510). The receipt can't be deleted before then.
+    "keepUntil" date
+  );
+  create unique index if not exists fuel_purchases_ext on fuel_purchases ("companyId", provider, "externalId") where "externalId" is not null;
+  create index if not exists fuel_purchases_when on fuel_purchases ("companyId", "purchasedAt");
+  create index if not exists fuel_purchases_driver on fuel_purchases ("driverId", "purchasedAt");
+  create table if not exists ifta_trip_sheets (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    "truckId" text not null references trucks(id) on delete cascade,
+    "driverId" text references users(id) on delete set null,
+    "startedOn" date not null,
+    "endedOn" date not null,
+    "startOdometer" double precision not null,
+    "startJurisdiction" text not null,
+    crossings jsonb not null default '[]'::jsonb,
+    "endOdometer" double precision not null,
+    note text,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists ifta_trip_sheets_truck on ifta_trip_sheets ("companyId", "truckId", "startedOn");
+  -- Office changes to miles are stored as adjustments with a note; the ELD or trip sheet rows stay as they were.
+  create table if not exists ifta_adjustments (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    quarter text not null,
+    "truckId" text not null references trucks(id) on delete cascade,
+    jurisdiction text not null,
+    miles double precision not null,
+    note text not null,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists ifta_adjustments_q on ifta_adjustments ("companyId", quarter);
+  create table if not exists ifta_rates (
+    id text primary key,
+    "companyId" text not null references companies(id) on delete cascade,
+    quarter text not null,
+    jurisdiction text not null,
+    "fuelType" text not null,
+    rate numeric(8,4) not null,
+    kind text not null default 'base' check (kind in ('base', 'surcharge')),
+    note text,
+    "uploadedAt" timestamptz not null default now()
+  );
+  create unique index if not exists ifta_rates_one on ifta_rates ("companyId", quarter, jurisdiction, "fuelType", kind);
+  create table if not exists ifta_quarters (
+    "companyId" text not null references companies(id) on delete cascade,
+    quarter text not null,
+    status text not null default 'open' check (status in ('open', 'locked', 'filed')),
+    "lockedAt" timestamptz,
+    "lockedBy" text,
+    snapshot jsonb,
+    "filedAt" timestamptz,
+    "amountPaid" numeric(12,2),
+    confirmation text,
+    "keepUntil" date,
+    primary key ("companyId", quarter)
+  );
   `);
 }
 

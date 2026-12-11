@@ -1,0 +1,70 @@
+# IFTA fuel tax rates, Q3 2026 (July 1 to September 30, 2026). US dollars per US gallon.
+# Source: New York State Department of Taxation and Finance, IFTA-105 "IFTA Tax Rates and Instructions", 3rd quarter 2026:
+#   https://www.tax.ny.gov/forms/html-instructions/2026/motor/ifta105-926.htm (page updated 2026-09-17, read 2026-12-11).
+#   Canadian provinces are as that table lists them per US gallon.
+# Check every rate against the IFTA Inc. tax matrix (https://www.iftach.org/taxmatrix4/) before you rely on it.
+# To add a quarter: copy this file to <YEAR>Q<N>.csv, change the header and the rates, and add one line in api/src/ifta-rates.ts.
+# Offices can also upload a matrix CSV for a quarter on the IFTA page; an upload wins over this file for that company.
+# kind: base = the jurisdiction's rate; surcharge = its own surcharge line (Indiana, Kentucky, Virginia).
+# A blank rate = no IFTA rate for that fuel there (for example Oregon diesel, which is taxed by weight-mile).
+quarter,jurisdiction,kind,diesel,gasoline
+2026Q3,AL,base,0.31,0.30
+2026Q3,AB,base,0.3519,0.3519
+2026Q3,AZ,base,0.26,0.18
+2026Q3,AR,base,0.285,0.247
+2026Q3,BC,base,0.406,0.3924
+2026Q3,CA,base,0.979,
+2026Q3,CO,base,0.335,0.28
+2026Q3,CT,base,0.499,0.25
+2026Q3,DE,base,0.22,0.23
+2026Q3,FL,base,0.4097,0.411
+2026Q3,GA,base,0.373,0.333
+2026Q3,ID,base,0.32,
+2026Q3,IL,base,0.738,0.653
+2026Q3,IN,base,0.63,
+2026Q3,IA,base,0.325,0.30
+2026Q3,KS,base,0.26,0.24
+2026Q3,KY,base,0.22,0.25
+2026Q3,KY,surcharge,0.105,0.045
+2026Q3,LA,base,0.20,0.20
+2026Q3,ME,base,0.312,
+2026Q3,MB,base,0.3383,0.3383
+2026Q3,MD,base,0.4745,0.466
+2026Q3,MA,base,0.24,0.24
+2026Q3,MI,base,0.524,0.524
+2026Q3,MN,base,0.326,0.326
+2026Q3,MS,base,0.24,0.24
+2026Q3,MO,base,0.295,0.295
+2026Q3,MT,base,0.2975,
+2026Q3,NE,base,0.318,0.318
+2026Q3,NV,base,0.27,0.23
+2026Q3,NB,base,0.4182,0.2942
+2026Q3,NH,base,0.222,
+2026Q3,NJ,base,0.561,0.491
+2026Q3,NM,base,0.21,0.12
+2026Q3,NY,base,0.3805,0.398
+2026Q3,NL,base,0.2572,0.203
+2026Q3,NC,base,0.41,0.41
+2026Q3,ND,base,0.23,0.23
+2026Q3,NS,base,0.4168,0.4196
+2026Q3,OH,base,0.47,0.385
+2026Q3,OK,base,0.19,0.19
+2026Q3,ON,base,0.2436,0.2436
+2026Q3,OR,base,,
+2026Q3,PA,base,0.741,0.576
+2026Q3,PE,base,0.383,0.2293
+2026Q3,QC,base,0.5468,0.5197
+2026Q3,RI,base,0.40,0.40
+2026Q3,SK,base,0.406,0.406
+2026Q3,SC,base,0.28,0.28
+2026Q3,SD,base,0.28,0.28
+2026Q3,TN,base,0.27,0.26
+2026Q3,TX,base,0.20,0.20
+2026Q3,UT,base,0.379,0.319
+2026Q3,VT,base,0.31,
+2026Q3,VA,base,0.336,0.326
+2026Q3,VA,surcharge,0.143,0.153
+2026Q3,WA,base,0.595,0.565
+2026Q3,WV,base,0.357,0.357
+2026Q3,WI,base,0.329,0.329
+2026Q3,WY,base,0.24,0.24

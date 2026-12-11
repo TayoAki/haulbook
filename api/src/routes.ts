@@ -20,6 +20,9 @@ import { ROUTE_KEYS, afterLoadSaved, mileageErrorStatus, mileageSettings, mileag
 import { assignByText } from './trucks';
 import { registerTelematics, registerTelematicsPublic, telematicsErrorStatus } from './telematics-routes';
 import { eldSettings, sync as telematicsSync, telematicsStatus } from './telematics';
+import { iftaError, iftaSettings, registerIfta } from './ifta-routes';
+import { iftaReminder, iftaStatus } from './ifta';
+import { fuelPaidBack } from './fuel';
 
 export const api = new Hono<Env>();
 
@@ -41,6 +44,8 @@ api.onError((err, c) => {
   if (ms) return c.json(bad((err as Error).message), ms);
   const ts = telematicsErrorStatus(err);
   if (ts) return c.json(bad((err as Error).message), ts);
+  const ie = iftaError(err);
+  if (ie) return c.json(ie.body, ie.status);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -139,7 +144,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, mileage: mileageStatus(), eld: telematicsStatus() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, mileage: mileageStatus(), eld: telematicsStatus(), ifta: iftaStatus() }));
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
@@ -1119,7 +1124,7 @@ app.patch('/settings', officeOnly, async (c) => {
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
-  Object.assign(next, mileageSettings(b), eldSettings(b));
+  Object.assign(next, mileageSettings(b), eldSettings(b), iftaSettings(b));
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1261,11 +1266,19 @@ app.get('/reports/settlements', officeOnly, async (c) => {
   for (const l of loads) {
     const extras = Math.round(accs.filter((a) => a.loadId === l.id).reduce((t, a) => t + a.quantity * a.driverRate, 0) * 100) / 100;
     const d = by.get(l.driverId) ?? { driverId: l.driverId, name: l.driverName, loads: 0, linePay: 0, extrasPay: 0, total: 0, loadedMiles: 0, emptyMiles: 0, items: [] as any[] };
-    d.loads++; d.linePay += l.driverPay ?? 0; d.extrasPay += extras; d.total = Math.round((d.linePay + d.extrasPay) * 100) / 100;
+    d.loads++; d.linePay += l.driverPay ?? 0; d.extrasPay += extras; d.total = Math.round((d.linePay + d.extrasPay + (d.fuelBack ?? 0)) * 100) / 100;
     // Plan 11: miles per driver, so per-mile pay can be checked.
     d.loadedMiles += l.miles ?? 0; d.emptyMiles += l.deadheadMiles ?? 0;
     d.items.push({ loadId: l.id, loadNumber: l.loadNumber, deliveredAt: l.deliveredAt, route: `${l.pickupCity} → ${l.deliveryCity}`, pay: l.driverPay ?? 0, extras, miles: l.miles ?? null, emptyMiles: l.deadheadMiles ?? null });
     by.set(l.driverId, d);
+  }
+  // Plan 12: fuel the driver paid for, confirmed by the office, is paid back (a reimbursement line).
+  for (const f of await fuelPaidBack(s.companyId, from, to)) {
+    const d = by.get(f.driverId) ?? { driverId: f.driverId, name: f.driverName, loads: 0, linePay: 0, extrasPay: 0, total: 0, loadedMiles: 0, emptyMiles: 0, items: [] as any[] };
+    d.fuelBack = Math.round(((d.fuelBack ?? 0) + f.totalAmount) * 100) / 100;
+    d.total = Math.round((d.linePay + d.extrasPay + d.fuelBack) * 100) / 100;
+    (d.reimbursements ??= []).push({ fuelId: f.id, purchasedAt: f.purchasedAt, amount: f.totalAmount, gallons: f.gallons, jurisdiction: f.jurisdiction, label: 'Fuel paid by driver' });
+    by.set(f.driverId, d);
   }
   return c.json({ from, to, drivers: [...by.values()] });
 });
@@ -1337,6 +1350,7 @@ async function eodData(companyId: string) {
     missingPaperwork: rows<any>(missing).filter((m) => !m.types?.includes('pod') || !m.types?.includes('rate_con')).map((m) => ({ id: m.id, loadNumber: m.loadNumber, missing: ['rate_con', 'pod'].filter((t) => !m.types?.includes(t)) })),
     invoicesSent: rows<any>(sentToday),
     tomorrowPickups: rows<any>(tomorrow),
+    ifta: await iftaReminder(companyId),
   };
 }
 
@@ -1352,6 +1366,7 @@ async function sendEod(companyId: string) {
   const d = await eodData(companyId);
   const li = (items: string[], empty: string) => (items.length ? `<ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>` : `<p style="color:#888">${empty}</p>`);
   const html = `<h2>${escapeHtml(co.name)}: end of day</h2>
+  ${d.ifta ? `<p style="color:#b45309"><b>${escapeHtml(d.ifta.text)}</b></p>` : ''}
   <h3>Delivered today (${d.delivered.length})</h3>${li(d.delivered.map((l) => `#${l.loadNumber} ${l.deliveryCity} · ${l.driverName ?? ''}`), 'None')}
   <h3>Missing paperwork (${d.missingPaperwork.length})</h3>${li(d.missingPaperwork.map((m) => `#${m.loadNumber}: missing ${m.missing.join(', ').replace('rate_con', 'rate confirmation').replace('pod', 'POD')}`), 'All paperwork in')}
   <h3>Invoices sent today (${d.invoicesSent.length})</h3>${li(d.invoicesSent.map((i) => `${i.number} $${Number(i.total).toFixed(2)}`), 'None')}
@@ -1362,5 +1377,6 @@ async function sendEod(companyId: string) {
 
 registerMileage(app);
 registerTelematics(app);
+registerIfta(app);
 
 api.route('/', app);
