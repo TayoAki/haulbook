@@ -1,7 +1,15 @@
 {
-  "ref": "dist",
+  "prefix": "editors/",
   "web": [
-    { "dir": "docs", "repo": "TayoAki/haulbook-docs", "file": "haulbook-docs-web.tar.gz", "sha256": "1825196d163877cdabe7347e85def86ef95ed71b10b644b51d043ddeb87f37b8" },
-    { "dir": "pdf", "repo": "TayoAki/haulbook-pdf", "file": "haulbook-pdf-web.tar.gz", "sha256": "687605c5ff4340c6b2174f2185cc423ee19459d1bec02ae0c83082717444b1aa" }
+    {
+      "dir": "docs",
+      "file": "haulbook-docs-web.tar.gz",
+      "sha256": "1825196d163877cdabe7347e85def86ef95ed71b10b644b51d043ddeb87f37b8"
+    },
+    {
+      "dir": "pdf",
+      "file": "haulbook-pdf-web.tar.gz",
+      "sha256": "687605c5ff4340c6b2174f2185cc423ee19459d1bec02ae0c83082717444b1aa"
+    }
   ]
 }
