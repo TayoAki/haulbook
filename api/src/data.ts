@@ -9,6 +9,7 @@ import { invoiceEmailStates } from './mail';
 import { integrationInfo as quickbooksInfo } from './qbo';
 import { driverLoad, mileageSettingsOut, mileageStatus } from './mileage-routes';
 import { listTrucks } from './trucks';
+import { snapshotPart } from './settlements';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -68,7 +69,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
           and (l."pickupAt" > now() - interval '120 days' or (d."loadId" is null and d."uploadedAt" > now() - interval '60 days'))`,
       sql`select a.* from accessorials a join loads l on l.id = a."loadId" where a."companyId" = ${companyId} and l."pickupAt" > now() - interval '120 days'`,
       sql`select id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid" from invoices where "companyId" = ${companyId} order by "createdAt" desc limit 500`,
-      sql`select id, name, phone, truck, active from users where "companyId" = ${companyId} and role = 'driver' order by name`,
+      sql`select id, name, phone, truck, active, "payType", "payBasis" from users where "companyId" = ${companyId} and role = 'driver' order by name`,
       sql`select id, name, email, mc, "emailBouncedAt" from brokers where "companyId" = ${companyId} order by name`,
       settingsOut(companyId),
     ]);
@@ -90,6 +91,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
       paperworkRequests: rows(requests),
       plan,
       trucks,
+      ...(await snapshotPart(companyId, role, userId)),
     };
   }
   const loads = rows<any>(await sql`select * from loads where "companyId" = ${companyId} and ("driverId" = ${userId} or "coDriverId" = ${userId}) order by "pickupAt" desc limit 200`)
@@ -113,6 +115,7 @@ export async function snapshot(companyId: string, role: 'office' | 'driver', use
     drivers: rows(me),
     brokers: rows(brokers).map((b: any) => ({ ...b, email: '', mc: '' })),
     paperworkRequests: rows(requests as any[]),
+    ...(await snapshotPart(companyId, role, userId)),
     // Drivers get the rules (for detention free time) but none of the factoring setup.
     settings: settings && { companyName: settings.companyName, mcNumber: settings.mcNumber, rules: settings.rules, requireApproval: true, factorName: '', factorMethod: 'email', factorEmail: '', integrations: settings.integrations },
   };

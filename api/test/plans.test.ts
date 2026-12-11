@@ -178,6 +178,7 @@ describe.skipIf(!on)('pricing catalog and plans', () => {
     expect(exp.status).toBe(402);
     expect(exp.json.error).toContain('Fleet and Pro');
     expect((await call('GET', '/reports/eod', solo.token)).status).toBe(402);
+    expect((await call('POST', '/settlements/draft', solo.token, {})).status).toBe(402); // driver settlements: Fleet and up
     expect((await call('GET', '/reports/eod', fleet.token)).status).toBe(402); // Fleet: no end-of-day
     expect((await addDriver(solo.token)).status).toBe(201);
     expect((await addDriver(solo.token)).status).toBe(201);

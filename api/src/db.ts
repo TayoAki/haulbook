@@ -323,6 +323,64 @@ export async function migrate() {
   create index if not exists qbo_errors_company on qbo_errors ("companyId", at);
   alter table invoices add column if not exists "qboErrorCode" text;
   alter table invoices add column if not exists "qboDocNumber" text;
+  -- Driver settlements (plan 10): pay type and default pay basis per driver, team split on the load,
+  -- weekly statements, deductions (generic: office entries, recurring, escrow, later fuel card imports), escrow ledger.
+  alter table users add column if not exists "payType" text;
+  alter table users add column if not exists "payBasis" jsonb;
+  alter table loads add column if not exists "coDriverPay" numeric(12,2);
+  create table if not exists settlements (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "driverId" text not null references users(id),
+    number text not null,
+    "periodStart" date not null,
+    "periodEnd" date not null,
+    status text not null default 'draft' check (status in ('draft','approved','paid','void')),
+    lines jsonb not null default '[]'::jsonb,
+    held jsonb not null default '[]'::jsonb,
+    gross numeric(12,2) not null default 0,
+    reimbursements numeric(12,2) not null default 0,
+    deductions numeric(12,2) not null default 0,
+    net numeric(12,2) not null default 0,
+    "approvedBy" text,
+    "approvedAt" timestamptz,
+    "paidAt" timestamptz,
+    "paidMethod" text,
+    "paidRef" text,
+    "pdfKey" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists settlements_driver_period on settlements ("driverId", "periodStart") where status <> 'void';
+  create index if not exists settlements_company_period on settlements ("companyId", "periodStart");
+  create table if not exists deductions (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "driverId" text not null references users(id),
+    kind text not null check (kind in ('advance','escrow','chargeback','recurring','adjustment')),
+    amount numeric(12,2) not null,
+    note text,
+    receipt jsonb,
+    recurring jsonb,
+    active boolean not null default true,
+    "settlementId" text,
+    "refStatementId" text,
+    source text not null default 'office',
+    "sourceRef" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists deductions_driver on deductions ("companyId", "driverId");
+  create unique index if not exists deductions_source_ref on deductions ("companyId", source, "sourceRef") where "sourceRef" is not null;
+  create table if not exists escrow_ledger (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "driverId" text not null references users(id),
+    amount numeric(12,2) not null,
+    kind text not null check (kind in ('deposit','withdrawal','return')),
+    "settlementId" text,
+    note text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists escrow_ledger_driver on escrow_ledger ("companyId", "driverId");
   `);
   await migrateTrucksAndMileage();
 }
@@ -416,7 +474,7 @@ async function migrateTrucksAndMileage() {
   `);
 }
 
-const NUMERIC = new Set(['rate', 'driverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
+const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
 
 /** Normalise a row: numeric strings -> numbers, Dates -> ISO strings, null -> undefined. */
 export function row<T = any>(r: Record<string, unknown>): T {

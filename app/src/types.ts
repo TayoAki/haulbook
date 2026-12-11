@@ -86,6 +86,10 @@ export interface Driver {
   phone: string;
   truck: string;
   active?: boolean;
+  /** Settlements: how the carrier pays this driver (a label the carrier chooses, not advice). */
+  payType?: PayType;
+  /** Default driver pay on a new load. The load keeps its own pay. */
+  payBasis?: PayBasis;
 }
 
 export interface Broker {
@@ -105,6 +109,8 @@ export interface Load {
   driverId?: string;
   /** Team driving: the second driver on the truck can also scan and update the load. */
   coDriverId?: string;
+  /** Team load: the co-driver's pay. Empty = driver pay is split evenly between the two. */
+  coDriverPay?: number;
   /** Extra stops between the first pickup and the final delivery. */
   stops?: LoadStop[];
   pickupCity: string;
@@ -368,6 +374,8 @@ export interface Settings {
   autoMilesSetting?: boolean;
   /** How far back to look for the previous delivery (empty miles). */
   deadheadHours?: number;
+  /** Driver settlements: weekly statements (on unless turned off). */
+  settlements?: SettlementSettings;
   integrations: {
     mileage?: { provider: 'here' | 'fake' | 'off'; configured: boolean };
     quickbooks: boolean;
@@ -414,3 +422,71 @@ export interface QuickBooksMapping {
   incomeAccountId: string | null;
   itemId: string | null;
 }
+
+// ---------------------------------------------------------------- driver settlements (plan 10)
+
+export type PayType = 'employee' | 'contractor' | 'owner_operator';
+export interface PayBasis { kind: 'per_load' | 'per_mile' | 'percent'; rate: number }
+export interface SettlementSettings { enabled: boolean; podRequired: boolean; weekStartsOn: number }
+export type StatementLineKind = 'load' | 'extra' | 'reimbursement' | 'deduction' | 'adjustment';
+export interface StatementLine {
+  /** Ties the line to its load, extra or deduction. Missing on lines the office adds. */
+  key?: string;
+  kind: StatementLineKind;
+  label: string;
+  detail?: string;
+  /** What the line adds to net pay. Deductions are negative. */
+  amount: number;
+  loadId?: string;
+  loadNumber?: string;
+  date?: string;
+  refStatementId?: string;
+  receipt?: { key?: string; contentType?: string; sample?: string }[];
+  /** Owner-operators paid a percentage: the load's rated freight bill. */
+  rated?: { percent: number; lines: { label: string; detail?: string; amount: number }[]; total: number };
+  flag?: string;
+  manual?: boolean;
+  edited?: boolean;
+}
+export type StatementStatus = 'draft' | 'approved' | 'paid' | 'void';
+export type PaidMethod = 'direct_deposit' | 'check' | 'payroll' | 'other';
+export interface Statement {
+  id: string;
+  number: string;
+  driverId: string;
+  driverName: string;
+  payType?: PayType;
+  periodStart: string; // YYYY-MM-DD
+  periodEnd: string; // day after the last day
+  status: StatementStatus;
+  lines: StatementLine[];
+  gross: number;
+  reimbursements: number;
+  deductions: number;
+  net: number;
+  approvedAt?: string;
+  paidAt?: string;
+  paidMethod?: PaidMethod;
+  paidRef?: string;
+}
+export interface SettlementWeek {
+  weekStart: string;
+  weekEnd: string;
+  statements: Statement[];
+  waiting?: { driverId: string; loadId: string; loadNumber: string; reason: string }[];
+  warnings?: SettlementWarning[];
+}
+export interface SettlementWarning { statementId: string; number: string; driverId: string; driverName: string; days: number; dueIn: number; late: boolean; net: number }
+export type DeductionKind = 'advance' | 'escrow' | 'chargeback' | 'recurring' | 'adjustment';
+export interface Deduction {
+  id: string;
+  driverId: string;
+  kind: DeductionKind;
+  amount: number;
+  note?: string;
+  recurring?: { perWeek: number; target?: number };
+  active: boolean;
+  settlementId?: string;
+  createdAt: string;
+}
+export interface Escrow { balance: number; entries: { id: string; amount: number; kind: 'deposit' | 'withdrawal' | 'return'; note?: string; createdAt: string }[] }

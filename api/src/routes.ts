@@ -21,6 +21,8 @@ import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
 import { ROUTE_KEYS, afterLoadSaved, mileageErrorStatus, mileageSettings, mileageStatus, milesOnCreate, milesOnPatch, registerMileage, truckForLoad } from './mileage-routes';
 import { assignByText } from './trucks';
+import * as settle from './settlements';
+import { registerSettlements } from './settlementRoutes';
 
 export const api = new Hono<Env>();
 
@@ -37,6 +39,7 @@ class HttpError extends Error {
 api.onError((err, c) => {
   if (err instanceof HttpError) return c.json(bad(err.message), err.status);
   if (err instanceof qboSync.QboHttpError) return c.json(bad(err.message), err.status);
+  if (err instanceof settle.SettleError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   const ms = mileageErrorStatus(err);
@@ -262,6 +265,7 @@ api.post('/cron/:job', async (c) => {
       if (c.req.param('job') === 'eod') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'eod_reports')) ? 'not on plan' : await sendEod(cid);
       else if (c.req.param('job') === 'plans') out[cid] = await plansJob(cid);
       else if (c.req.param('job').startsWith('quickbooks-')) out[cid] = await qboSync.cronJob(c.req.param('job'), cid);
+      else if (c.req.param('job') === 'settlements') out[cid] = env.billingEnforce && !(await plans.allows(cid, 'settlements')) ? 'not on plan' : await settle.cronDraft(cid);
     } catch (e) {
       out[cid] = String(e);
     }
@@ -419,7 +423,7 @@ app.get('/snapshot', async (c) => {
 
 // ---- loads
 
-const LOAD_FIELDS = ['source', 'sourceRef', 'loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'coDriverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
+const LOAD_FIELDS = ['source', 'sourceRef', 'loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'coDriverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'coDriverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
 const UNDO_MS = 30 * 60 * 1000;
 const STATUSES = new Set(['booked', 'in_transit', 'delivered', 'invoiced', 'paid']);
 /** Where a load was booked. DAT bookings are made on DAT and entered here by hand. */
@@ -450,14 +454,15 @@ app.post('/loads', officeOnly, async (c) => {
   }
   // The driver can be a driver login or an office user who also drives (owner-operator).
   if (b.driverId && !(await sameCompanyUser(s.companyId, b.driverId))) return c.json(bad('Driver not found'), 422);
+  await settle.prefillPay(s.companyId, b);
   const loadId = id('l');
   const source = LOAD_SOURCES.has(b.source) ? b.source : null;
   // One transaction: booking a rate con that came by email closes its draft, and its pages become the load's rate con.
   const booked = await sql.begin(async (tx) => {
     const draftPages = b.draftId ? await emailIn.bookDraft(tx, s.companyId, String(b.draftId), loadId) : [];
     if (!draftPages) return false;
-    await tx`insert into loads (id, "companyId", source, "sourceRef", "loadNumber", "pickupNumber", "brokerId", "driverId", "coDriverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", miles, commodity, "weightLbs", notes, stops)
-      values (${loadId}, ${s.companyId}, ${source}, ${String(b.sourceRef ?? '').trim().slice(0, 60) || null}, ${String(b.loadNumber).trim()}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.coDriverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null}, ${json(stops)}::jsonb)`;
+    await tx`insert into loads (id, "companyId", source, "sourceRef", "loadNumber", "pickupNumber", "brokerId", "driverId", "coDriverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", "coDriverPay", miles, commodity, "weightLbs", notes, stops)
+      values (${loadId}, ${s.companyId}, ${source}, ${String(b.sourceRef ?? '').trim().slice(0, 60) || null}, ${String(b.loadNumber).trim()}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.coDriverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.coDriverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null}, ${json(stops)}::jsonb)`;
     // Pages already uploaded for AI reading can be attached as the rate confirmation.
     const keys: string[] = [...new Set<string>([...(b.rateConKeys ?? []), ...draftPages.map((p) => p.key)])].filter((k: string) => typeof k === 'string' && (k.startsWith(`${s.companyId}/`) || k.startsWith('sample:')));
     if (keys.length) {
@@ -504,6 +509,8 @@ app.patch('/loads/:id', async (c) => {
     if ('rate' in patch && !(Number(patch.rate) > 0)) return c.json(bad('Rate must be more than 0.'), 422);
     for (const k of ['pickupAt', 'deliveryAt', 'pickedUpAt', 'deliveredAt'] as const)
       if (k in patch && patch[k] !== null && !isDate(patch[k])) return c.json(bad(`${k} is not a date.`), 422);
+    for (const k of ['driverPay', 'coDriverPay'] as const) if (patch[k] === '') patch[k] = null;
+    await settle.prefillPay(s.companyId, patch, load);
     const pu = (patch.pickupAt as string) ?? load.pickupAt, de = (patch.deliveryAt as string) ?? load.deliveryAt;
     if (Date.parse(de) < Date.parse(pu)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
     // Plan 11: miles source and the truck (a new driver brings their truck unless one is picked).
@@ -1216,23 +1223,11 @@ app.get('/reports/settlements', officeOnly, async (c) => {
   const s = c.get('session');
   const to = isDate(c.req.query('to')) ? c.req.query('to')! : new Date().toISOString();
   const from = isDate(c.req.query('from')) ? c.req.query('from')! : new Date(Date.parse(to) - 7 * 864e5).toISOString();
-  const loads = rows<any>(await sql`select l.id, l."loadNumber", l."driverId", l."coDriverId", l."driverPay", l."deliveredAt", l."pickupCity", l."deliveryCity", l.miles, l."deadheadMiles", u.name as "driverName"
-    from loads l join users u on u.id = l."driverId"
-    where l."companyId" = ${s.companyId} and l."deliveredAt" >= ${from} and l."deliveredAt" < ${to} order by l."deliveredAt"`);
-  const ids = loads.map((l) => l.id);
-  const accs = ids.length ? rows<any>(await sql`select "loadId", type, quantity, "driverRate", status from accessorials where "loadId" in ${sql(ids)} and "payDriver" and status = 'approved'`) : [];
-  const by = new Map<string, any>();
-  for (const l of loads) {
-    const extras = Math.round(accs.filter((a) => a.loadId === l.id).reduce((t, a) => t + a.quantity * a.driverRate, 0) * 100) / 100;
-    const d = by.get(l.driverId) ?? { driverId: l.driverId, name: l.driverName, loads: 0, linePay: 0, extrasPay: 0, total: 0, loadedMiles: 0, emptyMiles: 0, items: [] as any[] };
-    d.loads++; d.linePay += l.driverPay ?? 0; d.extrasPay += extras; d.total = Math.round((d.linePay + d.extrasPay) * 100) / 100;
-    // Plan 11: miles per driver, so per-mile pay can be checked.
-    d.loadedMiles += l.miles ?? 0; d.emptyMiles += l.deadheadMiles ?? 0;
-    d.items.push({ loadId: l.id, loadNumber: l.loadNumber, deliveredAt: l.deliveredAt, route: `${l.pickupCity} → ${l.deliveryCity}`, pay: l.driverPay ?? 0, extras, miles: l.miles ?? null, emptyMiles: l.deadheadMiles ?? null });
-    by.set(l.driverId, d);
-  }
-  return c.json({ from, to, drivers: [...by.values()] });
+  return c.json(await settle.weekReport(s.companyId, from, to));
 });
+
+// ---- driver statements, deductions, escrow, export (plan 10): src/settlementRoutes.ts
+registerSettlements(app, { once, storeUploads });
 
 // ---- DAT
 // Today: "Open DAT" links to DAT One, the load is booked there, and entered here by hand or from the rate con
