@@ -4,6 +4,7 @@ import { planFor } from './plans';
 import { env, has } from './env';
 import { fileUrl, storageKind } from './storage';
 import { defaultSettings } from './billing';
+import { boardLinks } from './boards';
 
 export async function company(companyId: string) {
   const [c] = await sql`select * from companies where id = ${companyId}`;
@@ -30,6 +31,8 @@ export async function integrationsFor(companyId: string) {
     jev: has.jev(),
     /** DAT: link out to DAT One and book by hand. The licensed DAT API (in-app search) is not connected. */
     dat: { mode: 'link' as const, url: env.datUrl, api: false },
+    /** Every load board: link-out today ("Open board"). Settings.loadBoards says which ones the fleet uses. */
+    boards: boardLinks(),
     quickbooksWebhooks: !!env.qbo.webhookVerifier,
     storage: storageKind(),
   };

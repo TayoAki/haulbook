@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import type { LoadBoard, LoadSource } from '../types';
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const moneyRound = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -64,6 +65,22 @@ export const datUrl = (s?: { integrations?: { dat?: unknown } }) => {
   const d = s?.integrations?.dat;
   return d && typeof d === 'object' && 'url' in d && typeof d.url === 'string' ? d.url : 'https://one.dat.com/search-loads';
 };
+
+export const BOARD_NAMES: Record<LoadBoard, string> = { dat: 'DAT', truckstop: 'Truckstop', '123loadboard': '123Loadboard' };
+const BOARD_DEFAULT_URLS: Record<LoadBoard, string> = { dat: 'https://one.dat.com/search-loads', truckstop: 'https://truckstop.com/', '123loadboard': 'https://www.123loadboard.com/' };
+
+/** Where "Open <board>" goes: the server's link for that board, else the board's own site. */
+export const boardUrl = (s: { integrations?: { boards?: { board: string; url: string }[]; dat?: unknown } } | undefined, board: LoadBoard) =>
+  s?.integrations?.boards?.find((b) => b.board === board)?.url ?? (board === 'dat' ? datUrl(s) : BOARD_DEFAULT_URLS[board]);
+
+/** The boards this fleet uses (Settings). Older servers and new fleets: DAT only. */
+export const fleetBoards = (s?: { loadBoards?: LoadBoard[] }): LoadBoard[] => s?.loadBoards ?? ['dat'];
+
+export const isBoard = (v: unknown): v is LoadBoard => v === 'dat' || v === 'truckstop' || v === '123loadboard';
+
+/** "Booked on DAT", "Booked with the broker directly"... */
+export const bookedFromLabel = (source: LoadSource) =>
+  isBoard(source) ? `on ${BOARD_NAMES[source]}` : source === 'broker' ? 'with the broker directly' : 'elsewhere';
 
 /** Short label for how a rate con was read. */
 export const rateConSourceLabel = (source?: string) =>

@@ -1,15 +1,16 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
-import { datUrl, rateConSourceLabel } from '../../lib/format';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { BOARD_NAMES, isBoard, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad } from '../../api';
 import { DateStepper } from '../../components/DateStepper';
+import { OpenBoards, PostingBanner, SavedPostings } from '../../components/SavedPostings';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
 import { capturePage, samplePage } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import { ApiError } from '../../api/http';
-import type { DocPage, LoadSource, LoadStop } from '../../types';
+import type { DocPage, LoadSource, LoadStop, SavedPosting } from '../../types';
 
 const at = (days: number, h: number) => {
   const d = new Date();
@@ -47,6 +48,37 @@ export default function NewLoad() {
   const [readBy, setReadBy] = useState('');
   const [bookedFrom, setBookedFrom] = useState<LoadSource>('broker');
   const [sourceRef, setSourceRef] = useState('');
+
+  // Saved postings: "Book it" pre-fills the form; saving the load links the posting to it.
+  const [postings, setPostings] = useState<SavedPosting[]>([]);
+  const [posting, setPosting] = useState<SavedPosting | null>(null);
+  const [booking, setBooking] = useState<string | null>(null);
+  /** What the posting filled in, so a later rate con scan can highlight what it changed. */
+  const [prefill, setPrefill] = useState<{ pickupCity?: string; deliveryCity?: string; pickupAt?: string; brokerId?: string }>({});
+  const loadPostings = useCallback(() => { getApi().savedPostings().then(setPostings).catch(() => setPostings([])); }, []);
+  useEffect(loadPostings, [loadPostings, session?.token]);
+  async function bookIt(p: SavedPosting) {
+    setBooking(p.id);
+    try {
+      const d = await getApi().bookPosting(p.id);
+      const pickupAt = d.pickupDate ? new Date(`${d.pickupDate}T08:00:00`).toISOString() : undefined;
+      setF((x) => ({ ...x, pickupCity: d.pickupCity, deliveryCity: d.deliveryCity, pickupAt: pickupAt ?? x.pickupAt, brokerId: d.brokerId ?? x.brokerId }));
+      setPrefill({ pickupCity: d.pickupCity, deliveryCity: d.deliveryCity, pickupAt, brokerId: d.brokerId });
+      setBookedFrom(d.source);
+      setSourceRef(d.sourceRef);
+      setPosting(p);
+      setFlags(new Set());
+      setAiMsg(!d.brokerId && d.brokerName ? `Broker on the posting: ${d.brokerName}. Pick it below or add it under Brokers.` : null);
+    } catch (e) {
+      setAiMsg(e instanceof Error ? e.message : 'Could not open the posting');
+    } finally {
+      setBooking(null);
+    }
+  }
+  function clearPosting() {
+    setPosting(null);
+    setPrefill({});
+  }
   async function readRateCon(source: 'camera' | 'library' | 'sample') {
     const page = source === 'sample' ? samplePage('ratecon') : await capturePage(source);
     if (!page) return;
@@ -73,7 +105,14 @@ export default function NewLoad() {
         commodity: fields.commodity ?? p.commodity,
         weightLbs: fields.weightLbs != null ? String(fields.weightLbs) : p.weightLbs,
       }));
-      setFlags(new Set(lowConfidence as string[]));
+      // On a form filled from a saved posting, also highlight what the rate con changed.
+      const low = new Set<string>(lowConfidence as string[]);
+      const norm = (v?: string) => (v ?? '').trim().toLowerCase();
+      if (prefill.pickupCity && fields.pickupCity && norm(fields.pickupCity) !== norm(prefill.pickupCity)) low.add('pickupCity');
+      if (prefill.deliveryCity && fields.deliveryCity && norm(fields.deliveryCity) !== norm(prefill.deliveryCity)) low.add('deliveryCity');
+      if (prefill.pickupAt && fields.pickupAt && new Date(fields.pickupAt).toDateString() !== new Date(prefill.pickupAt).toDateString()) low.add('pickupAt');
+      if (prefill.brokerId && fields.brokerId && fields.brokerId !== prefill.brokerId) low.add('brokerId');
+      setFlags(low);
       if (!fields.brokerId && fields.brokerName) setAiMsg(`Broker on the rate con: ${fields.brokerName}. Pick it below or add it under Brokers.`);
     } catch (e) {
       setAiMsg(`${e instanceof Error ? e.message : 'Could not read it'} The page is still attached; fill in the details by hand.`);
@@ -109,6 +148,7 @@ export default function NewLoad() {
       allowDuplicate: allowDuplicate || undefined,
       source: bookedFrom,
       sourceRef: sourceRef.trim() || undefined,
+      postingId: posting?.id,
     };
     try {
       const load = await createLoad(input, rateCon);
@@ -135,6 +175,9 @@ export default function NewLoad() {
         </>
       }
     >
+      <SavedPostings settings={data.settings} postings={postings.filter((p) => p.id !== posting?.id)} onBook={bookIt} onChanged={loadPostings} booking={booking} />
+      {posting ? <PostingBanner postingRef={posting.ref} board={posting.board} onClear={clearPosting} /> : null}
+
       {/* AI prefill — read the rate con and fill the form for the dispatcher to check */}
       <Card style={st.ai}>
         {reading ? (
@@ -185,16 +228,18 @@ export default function NewLoad() {
         options={[
           { value: 'broker', label: 'Broker direct', icon: 'call-outline' },
           { value: 'dat', label: 'DAT', icon: 'cloud-outline' },
+          { value: 'truckstop', label: 'Truckstop', icon: 'cloud-outline' },
+          { value: '123loadboard', label: '123Loadboard', icon: 'cloud-outline' },
           { value: 'other', label: 'Other' },
         ]}
       />
-      {bookedFrom === 'dat' ? (
-        <HStack gap={10} style={{ alignItems: 'flex-end' }}>
-          <Field style={{ flex: 1 }} label="DAT reference (optional)" value={sourceRef} onChangeText={setSourceRef} autoCapitalize="characters" placeholder="Posting or reference #" />
-          <Button small variant="secondary" title="Open DAT" icon="open-outline" onPress={() => Linking.openURL(datUrl(data.settings))} style={{ marginBottom: 4 }} />
-        </HStack>
+      {isBoard(bookedFrom) ? (
+        <>
+          <Field label={`${BOARD_NAMES[bookedFrom]} reference (optional)`} value={sourceRef} onChangeText={setSourceRef} autoCapitalize="characters" placeholder="Posting or reference #" />
+          <OpenBoards settings={data.settings} only={bookedFrom} />
+          <Muted>Book the load on {BOARD_NAMES[bookedFrom]}, then scan the broker's rate con above to fill this form.</Muted>
+        </>
       ) : null}
-      {bookedFrom === 'dat' ? <Muted>Book the load on DAT, then scan the broker's rate con above to fill this form.</Muted> : null}
 
       <SectionTitle title="Load" />
       <HStack gap={10} style={{ alignItems: 'flex-start' }}>
@@ -203,6 +248,7 @@ export default function NewLoad() {
       </HStack>
       <Label style={{ marginTop: 4 }}>Broker</Label>
       <Chips value={f.brokerId} onChange={set('brokerId')} options={data.brokers.map((b) => ({ value: b.id, label: b.name }))} />
+      {flags.has('brokerId') ? <Muted style={{ color: colors.amber }}>The rate con names a different broker than the posting. Check it.</Muted> : null}
 
       <SectionTitle title="Pickup" />
       <Field label="City" value={f.pickupCity} onChangeText={set('pickupCity')} placeholder="Dallas, TX" flagged={flags.has('pickupCity')} hint={tried && errors.pickupCity ? 'Required' : undefined} />

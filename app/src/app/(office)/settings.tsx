@@ -1,4 +1,4 @@
-import { datUrl } from '../../lib/format';
+import { BOARD_NAMES, boardUrl, fleetBoards } from '../../lib/format';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
@@ -8,7 +8,9 @@ import { ApiError, auth } from '../../api/http';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
-import type { OfficeUser, SubmitMethod } from '../../types';
+import type { LoadBoard, OfficeUser, SubmitMethod } from '../../types';
+
+const BOARDS: LoadBoard[] = ['dat', 'truckstop', '123loadboard'];
 
 const ZONES = [
   { value: 'America/New_York', label: 'Eastern' }, { value: 'America/Chicago', label: 'Central' }, { value: 'America/Denver', label: 'Mountain' },
@@ -206,7 +208,23 @@ export default function Settings() {
           </>
         ) : null}
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
-        <Row label="DAT load board" sub="Find loads on DAT, book them there, then add them here" icon="cloud-download-outline" right={<Button small variant="secondary" title="Open DAT" onPress={() => Linking.openURL(datUrl(s))} />} />
+        {BOARDS.map((b) => {
+          const used = fleetBoards(s).includes(b);
+          return (
+            <Row
+              key={b}
+              label={`${BOARD_NAMES[b]} load board`}
+              sub={used ? 'Shown in Book a load. Book on the board, then add the load here' : 'Not used'}
+              icon="cloud-download-outline"
+              right={
+                <HStack gap={10}>
+                  {wide ? <Button small variant="ghost" title="Open" icon="open-outline" onPress={() => Linking.openURL(boardUrl(s, b))} /> : null}
+                  <Toggle value={used} onChange={(v) => run(`board-${b}`, () => updateSettings({ loadBoards: v ? [...fleetBoards(s), b] : fleetBoards(s).filter((x) => x !== b) }), v ? `${BOARD_NAMES[b]} added to Book a load.` : `${BOARD_NAMES[b]} hidden from Book a load.`)} />
+                </HStack>
+              }
+            />
+          );
+        })}
         <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} last />
       </Card>
 

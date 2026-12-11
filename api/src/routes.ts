@@ -16,6 +16,7 @@ import * as plans from './plans';
 import * as stripe from './stripe';
 import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
 import { extractFields, matchLoad, mentionsLoad } from './ocr';
+import { BoardError, LOAD_SOURCES, SOURCE_ERROR, checkPosting, cleanBoards, linkPosting, registerBoardRoutes } from './boards';
 
 export const api = new Hono<Env>();
 
@@ -438,8 +439,7 @@ app.get('/snapshot', async (c) => {
 const LOAD_FIELDS = ['source', 'sourceRef', 'loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'coDriverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
 const UNDO_MS = 30 * 60 * 1000;
 const STATUSES = new Set(['booked', 'in_transit', 'delivered', 'invoiced', 'paid']);
-/** Where a load was booked. DAT bookings are made on DAT and entered here by hand. */
-const LOAD_SOURCES = new Set(['dat', 'broker', 'other']);
+// Where a load was booked (LOAD_SOURCES, in boards.ts): a load board, the broker directly, or other.
 
 async function notifyAssigned(companyId: string, driverId: string | undefined, load: any) {
   if (!driverId) return;
@@ -455,6 +455,10 @@ app.post('/loads', officeOnly, async (c) => {
   if (!isDate(b.pickupAt) || !isDate(b.deliveryAt)) return c.json(bad('Pickup and delivery need real dates and times.'), 422);
   if (Date.parse(b.deliveryAt) < Date.parse(b.pickupAt)) return c.json(bad('Delivery is before pickup. Check the dates.'), 422);
   const stops = cleanStops(b.stops) ?? [];
+  if (b.source !== undefined && b.source !== null && b.source !== '' && !LOAD_SOURCES.has(b.source)) return c.json(bad(SOURCE_ERROR), 422);
+  // Booked from a saved posting: it must be this company's; it is linked once the load is written.
+  let postingId: string | null = null;
+  try { postingId = await checkPosting(s.companyId, b.postingId); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
   if (!b.allowDuplicate) {
     const [dup] = await sql`select "pickupAt" from loads where "companyId" = ${s.companyId} and lower("loadNumber") = lower(${String(b.loadNumber).trim()}) limit 1`;
     if (dup) return c.json({ error: `Load #${b.loadNumber} is already booked. Book it again only if the broker reused the number.`, duplicate: true }, 409);
@@ -467,7 +471,7 @@ app.post('/loads', officeOnly, async (c) => {
   // The driver can be a driver login or an office user who also drives (owner-operator).
   if (b.driverId && !(await sameCompanyUser(s.companyId, b.driverId))) return c.json(bad('Driver not found'), 422);
   const loadId = id('l');
-  const source = LOAD_SOURCES.has(b.source) ? b.source : null;
+  const source = b.source || null;
   await sql`insert into loads (id, "companyId", source, "sourceRef", "loadNumber", "pickupNumber", "brokerId", "driverId", "coDriverId", "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", rate, "driverPay", miles, commodity, "weightLbs", notes, stops)
     values (${loadId}, ${s.companyId}, ${source}, ${String(b.sourceRef ?? '').trim().slice(0, 60) || null}, ${String(b.loadNumber).trim()}, ${b.pickupNumber ?? ''}, ${b.brokerId ?? null}, ${b.driverId ?? null}, ${b.coDriverId ?? null}, ${b.pickupCity}, ${b.pickupAt}, ${b.deliveryCity}, ${b.deliveryAt}, ${Number(b.rate)}, ${b.driverPay ?? null}, ${b.miles ?? null}, ${b.commodity ?? null}, ${b.weightLbs ?? null}, ${b.notes ?? null}, ${json(stops)}::jsonb)`;
   // Pages already uploaded for AI reading can be attached as the rate confirmation.
@@ -476,6 +480,7 @@ app.post('/loads', officeOnly, async (c) => {
     const pg = keys.map((key) => (key.startsWith('sample:') ? { key: '', sample: key.slice(7) } : { key }));
     await sql`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "reviewStatus") values (${id('doc')}, ${s.companyId}, ${loadId}, 'rate_con', ${json(pg)}::jsonb, 'office', 'accepted')`;
   }
+  if (postingId) await linkPosting(s.companyId, postingId, loadId);
   const load = await loadFor(s.companyId, loadId);
   await notifyAssigned(s.companyId, b.driverId, load);
   return c.json(load, 201);
@@ -500,7 +505,7 @@ app.patch('/loads/:id', async (c) => {
     for (const k of LOAD_FIELDS) if (k in b) patch[k] = b[k] === '' && (k === 'driverId' || k === 'brokerId' || k === 'coDriverId') ? null : b[k];
     if ('stops' in b) patch.stops = json(cleanStops(b.stops) ?? []);
     if (patch.status && !STATUSES.has(patch.status as string)) return c.json(bad('Unknown status'), 422);
-    if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad('Booked from must be dat, broker or other'), 422);
+    if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad(SOURCE_ERROR), 422);
     if (patch.driverId && !(await sameCompanyUser(s.companyId, patch.driverId))) return c.json(bad('Driver not found'), 422);
     if (patch.coDriverId && !(await sameCompanyUser(s.companyId, patch.coDriverId))) return c.json(bad('Co-driver not found'), 422);
     if (patch.brokerId) {
@@ -1100,6 +1105,9 @@ app.patch('/settings', officeOnly, async (c) => {
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
+  if ('loadBoards' in b) {
+    try { next.loadBoards = cleanBoards(b.loadBoards); } catch (e) { if (e instanceof BoardError) return c.json(bad(e.message), 422); throw e; }
+  }
   await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
@@ -1296,6 +1304,9 @@ async function syncPayments(companyId: string) {
 
 app.get('/integrations/dat/loads', officeOnly, (c) =>
   c.json({ error: 'In-app DAT search is not available yet. Use Open DAT, then book the load here.', openUrl: env.datUrl }, 501));
+
+// Saved postings ("Save a posting", "Book it") for DAT, Truckstop and 123Loadboard: see boards.ts.
+registerBoardRoutes(app);
 
 // ---- end of day
 

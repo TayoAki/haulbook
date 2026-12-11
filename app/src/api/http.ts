@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, DocPage, Driver, Invoice, Load, LoadDocument, OfficeUser, PlanInfo, PlanView, PostingDraft, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import type { HaulbookApi, Snapshot } from './index';
 
@@ -175,6 +175,10 @@ export function httpApi(token: string): HaulbookApi {
     },
 
     updateSettings: (patch) => call<Settings>('PATCH', '/settings', patch),
+    savedPostings: () => call<SavedPosting[]>('GET', '/postings'),
+    savePosting: (input) => call<SavedPosting>('POST', '/postings', input),
+    dismissPosting: async (id) => void (await call('POST', `/postings/${id}/dismiss`)),
+    bookPosting: (id) => call<PostingDraft>('POST', `/postings/${id}/book`),
     saveFactorFtp: (cfg) => call<Settings>('PUT', '/settings/factor-ftp', cfg),
     quickBooksConnectUrl: async () => (await call<{ url: string }>('GET', '/integrations/quickbooks/connect')).url,
     addDriver: (input) => call<Driver>('POST', '/drivers', input),

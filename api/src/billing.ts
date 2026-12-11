@@ -49,6 +49,8 @@ export const defaultSettings = () => ({
   billingMode: 'factor' as 'factor' | 'direct',
   /** Used for the end-of-day report's "today". */
   timeZone: 'America/Chicago',
+  /** Load boards the fleet uses ("Open board" buttons). Existing fleets get DAT only, as before. */
+  loadBoards: ['dat'] as ('dat' | 'truckstop' | '123loadboard')[],
   rules: {
     detention: { type: 'detention', label: 'Detention', unit: 'hour', customerRate: 50, driverRate: 25, freeHours: 2, billCustomer: true, payDriver: true },
     layover: { type: 'layover', label: 'Layover', unit: 'day', customerRate: 250, driverRate: 150, billCustomer: true, payDriver: true },

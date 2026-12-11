@@ -163,7 +163,13 @@ export const settings: Settings = {
   quickbooksAutoSync: true,
   quickbooksAttachPacket: true,
   requireApproval: true,
-  integrations: { quickbooks: false, quickbooksAvailable: false, dat: { mode: 'link', url: 'https://one.dat.com/search-loads', api: false }, factorFtp: false, email: true, ai: true, storage: 'demo' },
+  integrations: { quickbooks: false, quickbooksAvailable: false, dat: { mode: 'link', url: 'https://one.dat.com/search-loads', api: false },
+    boards: [
+      { board: 'dat', name: 'DAT', url: 'https://one.dat.com/search-loads', mode: 'link', api: false },
+      { board: 'truckstop', name: 'Truckstop', url: 'https://truckstop.com/', mode: 'link', api: false },
+      { board: '123loadboard', name: '123Loadboard', url: 'https://www.123loadboard.com/', mode: 'link', api: false },
+    ],
+    factorFtp: false, email: true, ai: true, storage: 'demo' },
   rules: {
     detention: { type: 'detention', label: 'Detention', unit: 'hour', customerRate: 50, driverRate: 25, freeHours: 2, billCustomer: true, payDriver: true },
     layover: { type: 'layover', label: 'Layover', unit: 'day', customerRate: 250, driverRate: 150, billCustomer: true, payDriver: true },
@@ -175,4 +181,5 @@ export const settings: Settings = {
   },
   billingMode: 'factor',
   timeZone: 'America/Chicago',
+  loadBoards: ['dat'],
 };

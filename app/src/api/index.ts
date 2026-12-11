@@ -14,11 +14,14 @@ import type {
   Invoice,
   Load,
   LoadDocument,
+  NewPosting,
   OfficeUser,
   PaperworkRequest,
   PlanInfo,
   PlanView,
+  PostingDraft,
   Role,
+  SavedPosting,
   Settlement,
   Settings,
   SubmitMethod,
@@ -39,7 +42,8 @@ export interface Snapshot {
 
 export interface PacketExport { id: string; count: number; total: number; pdfUrl: string; csvUrl: string; invoices: Invoice[] }
 
-export type NewLoad = Omit<Load, 'id' | 'status'> & { allowDuplicate?: boolean };
+/** postingId: booked from a saved posting ("Book it"); the server links the posting to the new load. */
+export type NewLoad = Omit<Load, 'id' | 'status'> & { allowDuplicate?: boolean; postingId?: string };
 export type AccessorialReport = Omit<
   Accessorial,
   'id' | 'status' | 'unit' | 'quantity' | 'customerRate' | 'driverRate' | 'billCustomer' | 'payDriver' | 'reportedAt'
@@ -115,6 +119,13 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
+  /** Saved load board postings still open, newest first (office). */
+  savedPostings(): Promise<SavedPosting[]>;
+  /** Save a posting. The same board + reference again updates the one saved posting. */
+  savePosting(input: NewPosting): Promise<SavedPosting>;
+  dismissPosting(id: string): Promise<void>;
+  /** "Book it": a pre-filled Book a load draft. Nothing is booked until the load form is saved. */
+  bookPosting(id: string): Promise<PostingDraft>;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +148,7 @@ const fresh = (): Snapshot & { officeUsers: OfficeUser[] } =>
   });
 
 let db = fresh();
+let postings: SavedPosting[] = [];
 let invoiceSeq = 1042;
 
 function must<T>(x: T | undefined, what: string): T {
@@ -175,12 +187,14 @@ export const mockApi: HaulbookApi = {
 
   async createLoad(input, rateCon) {
     await wait();
-    const { allowDuplicate, ...fields } = input;
+    const { allowDuplicate, postingId, ...fields } = input;
     if (!allowDuplicate && db.loads.some((l) => l.loadNumber.toLowerCase() === fields.loadNumber.trim().toLowerCase()))
       throw Object.assign(new Error(`Load #${fields.loadNumber} is already booked. Book it again only if the broker reused the number.`), { status: 409, data: { duplicate: true } });
     if (new Date(fields.deliveryAt) < new Date(fields.pickupAt)) throw new Error('Delivery is before pickup. Check the dates.');
     const load: Load = { ...fields, id: uid('l'), status: 'booked' };
     db.loads.unshift(load);
+    const posting = postingId ? postings.find((p) => p.id === postingId) : undefined;
+    if (posting) posting.loadId = load.id;
     if (rateCon?.length) db.documents.push({ ...makeDoc(load.id, 'rate_con', rateCon, 'office'), reviewStatus: 'accepted' });
     return clone(load);
   },
@@ -449,10 +463,40 @@ export const mockApi: HaulbookApi = {
     }
     return { from, to, drivers };
   },
+
+  // Saved postings, in memory: same rules as the server (one per board + reference, 5 days, dismiss).
+  async savedPostings() {
+    const since = Date.now() - 5 * 864e5;
+    return clone(postings.filter((p) => !p.loadId && !(p as { dismissed?: boolean }).dismissed && Date.parse(p.savedAt) > since).sort((a, b) => b.savedAt.localeCompare(a.savedAt)));
+  },
+  async savePosting(input) {
+    await wait();
+    const ref = input.ref.trim(), origin = input.origin.trim(), destination = input.destination.trim();
+    if (!ref || !origin || !destination) throw new Error('The posting reference and both cities are required.');
+    const cur = postings.find((p) => p.board === input.board && p.ref === ref);
+    const fields = { ...input, ref, origin, destination, savedAt: new Date().toISOString(), savedByName: db.officeUsers[0]?.name };
+    if (cur) {
+      Object.assign(cur, fields, { dismissed: false });
+      return clone(cur);
+    }
+    const p: SavedPosting = { id: uid('pst'), ...fields };
+    postings.push(p);
+    return clone(p);
+  },
+  async dismissPosting(id) {
+    Object.assign(must(postings.find((p) => p.id === id), 'Saved posting'), { dismissed: true });
+  },
+  async bookPosting(id) {
+    const p = must(postings.find((x) => x.id === id), 'Saved posting');
+    const mc = (p.brokerMc ?? '').replace(/\D/g, '');
+    const broker = db.brokers.find((b) => (mc.length >= 4 && (b.mc ?? '').replace(/\D/g, '') === mc) || (!!p.brokerName && b.name.toLowerCase() === p.brokerName.trim().toLowerCase()));
+    return { postingId: p.id, source: p.board, sourceRef: p.ref, pickupCity: p.origin, deliveryCity: p.destination, pickupDate: p.pickupDate, brokerId: broker?.id, brokerName: p.brokerName, brokerMc: p.brokerMc, postedRate: p.postedRate, loadId: p.loadId };
+  },
 };
 
 export function resetOfflineDemo() {
   db = fresh();
+  postings = [];
 }
 
 // ---------------------------------------------------------------------------

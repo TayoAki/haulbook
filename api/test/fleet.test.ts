@@ -110,7 +110,8 @@ describe('one fleet: booked load to paid invoice', () => {
     expect(r.json.source).toBe('dat');
     expect(r.json.sourceRef).toBe('DAT 88231');
     loadId = r.json.id;
-    expect((await call('POST', '/loads', office, { source: 'craigslist', loadNumber: 'X1', pickupCity: 'A, TX', deliveryCity: 'B, TX', pickupAt: day(0), deliveryAt: day(1), rate: 9 })).json.source ?? null).toBeNull();
+    // Unknown "Booked from" is refused with a plain message (plan 14), not silently dropped.
+    expect((await call('POST', '/loads', office, { source: 'craigslist', loadNumber: 'X1', pickupCity: 'A, TX', deliveryCity: 'B, TX', pickupAt: day(0), deliveryAt: day(1), rate: 9 })).status).toBe(422);
   });
 
   test('driver runs it; office asks for the missing POD; driver scan closes the request', async () => {

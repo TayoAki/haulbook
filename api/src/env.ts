@@ -55,6 +55,9 @@ export const env = {
   },
   /** Where "Open DAT" goes. Booking happens on DAT; the load is entered here by hand (or from the rate con). */
   datUrl: e('DAT_URL', 'https://one.dat.com/search-loads'),
+  /** Where "Open Truckstop" and "Open 123Loadboard" go (link-out only; booking happens on the board). */
+  truckstopUrl: e('TRUCKSTOP_URL', 'https://truckstop.com/'),
+  lb123Url: e('LB123_URL', 'https://www.123loadboard.com/'),
 
   cronSecret: e('CRON_SECRET'),
   // HaulBook's own subscription billing (Stripe). Prices come from pricing/catalog.json, not from here.
