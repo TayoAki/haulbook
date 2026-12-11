@@ -523,6 +523,15 @@ export async function migrate() {
   create index if not exists statements_broker on statements ("companyId", "brokerId", "createdAt");
   `);
   await migrateTrucksAndMileage();
+  // Repair: an earlier Jev type merge turned document fields stored as a JSON string into a 2-item array
+  // ["<json text>", {typeFrom, typeConfidence}]. Fold such arrays back into one object. Safe to re-run.
+  await sql.unsafe(`
+    update documents set fields =
+      coalesce(case when jsonb_typeof(fields -> 0) = 'string' then (fields ->> 0)::jsonb when jsonb_typeof(fields -> 0) = 'object' then fields -> 0 end, '{}'::jsonb)
+      || coalesce(case when jsonb_typeof(fields -> 1) = 'object' then fields -> 1 end, '{}'::jsonb)
+    where jsonb_typeof(fields) = 'array' and jsonb_array_length(fields) = 2
+      and (jsonb_typeof(fields -> 0) in ('string', 'object')) and jsonb_typeof(fields -> 1) = 'object'
+      and (jsonb_typeof(fields -> 0) <> 'string' or left(fields ->> 0, 1) = '{')`);
   await migrateTelematics();
   await migrateGps();
   await migrateTracking();
