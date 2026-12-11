@@ -51,6 +51,8 @@ export const defaultSettings = () => ({
   timeZone: 'America/Chicago',
   /** Load boards the fleet uses ("Open board" buttons). Existing fleets get DAT only, as before. */
   loadBoards: ['dat'] as ('dat' | 'truckstop' | '123loadboard')[],
+  /** E-signed POD (plan 06): the receiver can sign on the driver's phone. Off until the owner checks with the factor and brokers. */
+  esignPod: false,
   rules: {
     detention: { type: 'detention', label: 'Detention', unit: 'hour', customerRate: 50, driverRate: 25, freeHours: 2, billCustomer: true, payDriver: true },
     layover: { type: 'layover', label: 'Layover', unit: 'day', customerRate: 250, driverRate: 150, billCustomer: true, payDriver: true },

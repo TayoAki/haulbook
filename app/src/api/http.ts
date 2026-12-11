@@ -1,7 +1,8 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Accessorial, Broker, BrokerStatement, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { Accessorial, Broker, BrokerStatement, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
+import { esignPart } from '../lib/esignCore';
 import type { HaulbookApi, Snapshot } from './index';
 
 /** Production API. Override with EXPO_PUBLIC_API_URL (e.g. a local server while developing). */
@@ -124,15 +125,19 @@ export function httpApi(token: string): HaulbookApi {
 
     updateLoad: (id, patch) => call<Load>('PATCH', `/loads/${id}`, patch),
 
-    addDocument(loadId, type, pages, _by, ocrText, key) {
+    addDocument(loadId, type, pages, _by, ocrText, key, esign) {
       return upload<LoadDocument>(token, `/loads/${loadId}/documents`, async () => {
         const fd = new FormData();
         fd.append('type', type);
         if (ocrText) fd.append('ocrText', ocrText);
         await appendPages(fd, pages);
+        // E-signed POD: the signature record, with this phone's clock at the moment of sending (every try).
+        if (esign) fd.append('esign', esignPart(esign));
         return fd;
       }, key);
     },
+
+    esignRecord: (id) => call<ESignRecord>('GET', `/documents/${id}/esign`),
 
     uploadScan(type, pages, _by, ocrText, key) {
       return upload<LoadDocument>(token, '/documents', async () => {

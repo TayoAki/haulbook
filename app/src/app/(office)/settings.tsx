@@ -118,8 +118,8 @@ export default function Settings() {
             : 'Off. Turn on to see how fast brokers paid other fleets. Only totals are shared, never your name, amounts or invoices.'}
           icon="people-outline"
           right={<Toggle value={!!s.shareDaysToPay?.on} onChange={(v) => run('share', async () => { await getApi().setShareDaysToPay(v); await refresh(); }, v ? 'Sharing is on.' : 'Sharing is off. Your history leaves the network figure now.')} />}
-          last
         />
+        <Row label="E-signed POD" sub="The receiver can sign on the driver's phone. Ask your factor and brokers first; mark brokers that need paper on the Brokers page." icon="create-outline" right={<Toggle value={!!s.esignPod} onChange={(v) => updateSettings({ esignPod: v })} />} last />
       </Card>
 
       <SectionTitle title="Truck miles" />

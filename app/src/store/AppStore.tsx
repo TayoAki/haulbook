@@ -8,7 +8,8 @@ import { useLang } from '../lib/i18n';
 import { pushFor } from '../lib/push';
 import type { PushStatus } from '../lib/pushCore';
 import { enqueue, newKey, noteFailure, readJobs, removeJob, type OutboxJob } from '../lib/outbox';
-import type { Accessorial, Broker, CreditStatus, DocPage, FmcsaCheck, DocType, Driver, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
+import { sendOrQueue, type EsignPayload } from '../lib/esignCore';
+import type { Accessorial, Broker, CreditStatus, DocPage, DocType, Driver, ESignRecord, FmcsaCheck, Load, LoadDocument, Role, Settings, SubmitMethod } from '../types';
 
 export type Session = StoredSession;
 /** An upload that had no signal: saved on the phone, sent later by the outbox. */
@@ -35,7 +36,10 @@ interface Store {
   // actions
   createLoad(input: NewLoad, rateCon?: DocPage[]): Promise<Load>;
   updateLoad(id: string, patch: Partial<Load>): Promise<void>;
-  addDocument(loadId: string, type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument | Queued>;
+  /** esign: the receiver signed on this phone (plan 06). Offline, it waits in the outbox like any scan. */
+  addDocument(loadId: string, type: DocType, pages: DocPage[], ocrText?: string, esign?: EsignPayload): Promise<LoadDocument | Queued>;
+  /** Office: the full e-sign record and its event log. */
+  esignRecord(documentId: string): Promise<ESignRecord>;
   uploadScan(type: DocType, pages: DocPage[], ocrText?: string): Promise<LoadDocument | Queued>;
   reviewDocument(id: string, review: DocumentReview): Promise<void>;
   reportAccessorial(r: AccessorialReport): Promise<'sent' | 'queued'>;
@@ -57,8 +61,8 @@ interface Store {
   saveFactorFtp(cfg: FtpSettings): Promise<void>;
   addDriver(input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }): Promise<Driver>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<void>;
-  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }): Promise<void>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }): Promise<void>;
   resendInvoice(invoiceId: string): Promise<void>;
   // Rate cons by email
   dismissRateConDraft(id: string): Promise<void>;
@@ -148,7 +152,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       for (const job of readJobs()) {
         try {
           const api = getApi();
-          if (job.kind === 'document') await api.addDocument(job.loadId, job.type, job.pages, 'driver', job.ocrText, job.id);
+          if (job.kind === 'document') await api.addDocument(job.loadId, job.type, job.pages, 'driver', job.ocrText, job.id, job.esign);
           else if (job.kind === 'scan') await api.uploadScan(job.type, job.pages, 'driver', job.ocrText, job.id);
           else await api.reportAccessorial(job.report, job.id);
           removeJob(job.id);
@@ -193,17 +197,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   /** Try now; with no signal, keep it in the outbox (same key, so a late success can't duplicate). */
   const orQueue = useCallback(
     async <R,>(send: (key: string) => Promise<R>, job: (key: string) => Omit<OutboxJob, 'createdAt' | 'tries'>): Promise<R | Queued> => {
-      const key = newKey();
-      try {
-        const r = await send(key);
-        await refresh();
-        return r;
-      } catch (e) {
-        if (!offline(e) || sessionRef.current?.mode !== 'live') throw e;
-        await enqueue(job(key) as any);
-        setOutbox(readJobs());
-        return { queued: true };
-      }
+      const r = await sendOrQueue(send, job, { newKey, enqueue: (j) => enqueue(j as any), isOffline: (e) => offline(e) && sessionRef.current?.mode === 'live' });
+      if (isQueued(r)) setOutbox(readJobs());
+      else await refresh();
+      return r;
     },
     [refresh],
   );
@@ -231,8 +228,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       readinessOf: (load) => readiness(load, data.documents, data.accessorials),
       createLoad: after((input: NewLoad, rateCon?: DocPage[]) => getApi().createLoad(input, rateCon)),
       updateLoad: after(async (id: string, patch: Partial<Load>) => void (await getApi().updateLoad(id, patch))),
-      addDocument: (loadId: string, type: DocType, pages: DocPage[], ocrText?: string) =>
-        orQueue((k) => getApi().addDocument(loadId, type, pages, role(), ocrText, k), (k) => ({ id: k, kind: 'document', loadId, type, pages, ocrText })),
+      addDocument: (loadId: string, type: DocType, pages: DocPage[], ocrText?: string, esign?: EsignPayload) =>
+        orQueue((k) => getApi().addDocument(loadId, type, pages, role(), ocrText, k, esign), (k) => ({ id: k, kind: 'document', loadId, type, pages, ocrText, ...(esign ? { esign } : {}) })),
+      esignRecord: (id: string) => getApi().esignRecord(id),
       uploadScan: (type: DocType, pages: DocPage[], ocrText?: string) =>
         orQueue((k) => getApi().uploadScan(type, pages, role(), ocrText, k), (k) => ({ id: k, kind: 'scan', type, pages, ocrText })),
       reviewDocument: after(async (id: string, r: DocumentReview) => void (await getApi().reviewDocument(id, r))),
@@ -255,8 +253,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       saveFactorFtp: after(async (cfg: FtpSettings) => void (await getApi().saveFactorFtp(cfg))),
       addDriver: after((input: { name: string; phone: string; pin: string; truck?: string; confirmExtraSeat?: boolean }) => getApi().addDriver(input)),
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
-      addBroker: after((input: { name: string; email?: string; mc?: string; termsDays?: number }) => getApi().addBroker(input)),
-      updateBroker: after(async (id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }) => void (await getApi().updateBroker(id, patch))),
+      addBroker: after((input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }) => getApi().addBroker(input)),
+      updateBroker: after(async (id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }) => void (await getApi().updateBroker(id, patch))),
       resendInvoice: after(async (id: string) => void (await getApi().resendInvoice(id))),
       dismissRateConDraft: after((id: string) => getApi().dismissRateConDraft(id)),
       attachRateConDraft: after((id: string, loadId?: string) => getApi().attachRateConDraft(id, loadId)),

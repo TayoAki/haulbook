@@ -31,6 +31,7 @@ import * as collections from './collections';
 import { brokerAuthority } from './brokerAuthority';
 import { registerTelematics, registerTelematicsPublic, telematicsErrorStatus } from './telematics-routes';
 import { eldSettings, sync as telematicsSync, telematicsStatus } from './telematics';
+import * as esign from './esign';
 
 export const api = new Hono<Env>();
 
@@ -48,6 +49,7 @@ api.onError((err, c) => {
   if (err instanceof HttpError) return c.json(bad(err.message), err.status);
   if (err instanceof qboSync.QboHttpError) return c.json(bad(err.message), err.status);
   if (err instanceof settle.SettleError) return c.json(bad(err.message), err.status);
+  if (err instanceof esign.EsignError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   const ms = mileageErrorStatus(err);
@@ -152,7 +154,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), ...versionInfo() }));
+api.get('/health', (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -571,9 +573,14 @@ app.delete('/loads/:id', officeOnly, async (c) => {
 // ---- documents
 
 /** Store a scan: pages + the text the phone read. Shared by "scan for this load" and "scan anything". */
-async function saveDocument(s: { companyId: string; userId: string; role: 'office' | 'driver' }, opts: { loadId: string | null; type: string; files: unknown[]; samples?: unknown[]; ocrText?: string; matchedBy?: string | null }) {
+async function saveDocument(s: { companyId: string; userId: string; role: 'office' | 'driver' }, opts: { loadId: string | null; type: string; files: unknown[]; samples?: unknown[]; ocrText?: string; matchedBy?: string | null; esign?: unknown }) {
   if (!DOC_TYPES.has(opts.type)) throw new HttpError(422, 'Unknown document type');
-  const pages = await storeUploads(s.companyId, opts.loadId ? `loads/${opts.loadId}` : 'inbox', opts.files, opts.samples);
+  // E-signed POD (plan 06): signed on the driver's phone. Without an esign part this is the paper scan, unchanged.
+  const co = opts.esign ? await company(s.companyId) : null;
+  const signed = opts.esign
+    ? await esign.accept(s, { load: opts.loadId ? await loadFor(s.companyId, opts.loadId) : null, type: opts.type, raw: opts.esign, files: opts.files, settings: co.settings, companyName: co.name }, storeUploads)
+    : null;
+  const pages: { key: string; contentType: string; sample?: string }[] = signed ? signed.pages : await storeUploads(s.companyId, opts.loadId ? `loads/${opts.loadId}` : 'inbox', opts.files, opts.samples);
   if (!pages.length) throw new HttpError(422, 'No pages uploaded');
   const ocrText = (opts.ocrText ?? '').slice(0, 20000);
   const fields: Record<string, unknown> = { ...extractFields(ocrText) };
@@ -592,17 +599,24 @@ async function saveDocument(s: { companyId: string; userId: string; role: 'offic
     fields.mentionsLoad = mentionsLoad(ocrText, l);
   }
 
-  // A new scan of the POD or rate con replaces the old one on that load.
-  if (loadId && (opts.type === 'pod' || opts.type === 'rate_con')) await sql`delete from documents where "loadId" = ${loadId} and type = ${opts.type}`;
+  // A new scan of the POD or rate con replaces the old one on that load, except: a refusal to sign never replaces a POD,
+  // and nothing silently replaces an accepted e-signed POD (the new one lands as "new" and the office picks).
   const docId = id('doc');
+  if (loadId && (opts.type === 'pod' || opts.type === 'rate_con') && !signed?.refused && !(opts.type === 'pod' && (await esign.keepsExistingPod(loadId)))) {
+    await esign.beforeRemove({ loadId, type: opts.type, keepId: docId }, s.userId, 'Replaced by a newer POD');
+    await sql`delete from documents where "loadId" = ${loadId} and type = ${opts.type}`;
+  }
   await sql`insert into documents (id, "companyId", "loadId", type, pages, "uploadedBy", "uploadedById", "check", "ocrText", fields, "matchedBy")
-    values (${docId}, ${s.companyId}, ${loadId}, ${opts.type}, ${json(pages)}::jsonb, ${s.role}, ${s.userId}, null::jsonb, ${ocrText || null}, ${json(fields)}::jsonb, ${matchedBy})`;
-  if (loadId) await closeRequests(loadId, opts.type);
+    values (${docId}, ${s.companyId}, ${loadId}, ${opts.type}, ${json(pages)}::jsonb, ${s.role}, ${s.userId}, ${signed ? json(signed.check) : null}::jsonb, ${ocrText || null}, ${json(fields)}::jsonb, ${matchedBy})`;
+  if (signed) await esign.record(s, docId, await loadFor(s.companyId, loadId!), signed, co);
+  // A refusal keeps the paperwork request open: the office still needs a signed POD.
+  if (loadId && !signed?.refused) await closeRequests(loadId, opts.type);
   if (!loadId) notify(s.companyId, { kind: 'scan_unmatched', documentId: docId, actorUserId: s.userId });
   else if (opts.type === 'pod' && ['delivered', 'invoiced', 'paid'].includes((await loadFor(s.companyId, loadId)).status))
     notify(s.companyId, { kind: 'pod_arrived', loadId, documentId: docId, actorUserId: s.userId });
   // AI checks run after the upload is saved, so the driver isn't kept waiting. The office sees the result on its next refresh.
-  if (has.ai() && pages.every((p) => !p.sample)) {
+  // An e-signed POD skips the AI "is it signed" check.
+  if (!signed && has.ai() && pages.every((p) => !p.sample)) {
     const work = documentChecks(docId, opts.type, pages, ocrText).catch((e) => console.error('document checks failed', e));
     pendingChecks.add(work);
     work.finally(() => pendingChecks.delete(work));
@@ -638,14 +652,14 @@ app.post('/loads/:id/documents', async (c) => {
   const load = await loadFor(s.companyId, c.req.param('id')!);
   if (s.role === 'driver' && !onLoad(load, s.userId)) return c.json(bad('Not your load'), 403);
   const body = await c.req.parseBody({ all: true });
-  return once(c, s.companyId, async () => ({ status: 201, body: await saveDocument(s, { loadId: load.id, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '' }) }));
+  return once(c, s.companyId, async () => ({ status: 201, body: await saveDocument(s, { loadId: load.id, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '', esign: typeof body.esign === 'string' ? body.esign : undefined }) }));
 });
 
 /** Scan anything: the server matches it to a load from the text, or it waits in the office inbox. */
 app.post('/documents', async (c) => {
   const s = c.get('session');
   const body = await c.req.parseBody({ all: true });
-  return once(c, s.companyId, async () => ({ status: 201, body: await saveDocument(s, { loadId: null, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '' }) }));
+  return once(c, s.companyId, async () => ({ status: 201, body: await saveDocument(s, { loadId: null, type: String(body.type ?? 'other'), files: asFiles(body.files), samples: asFiles(body.samples), ocrText: typeof body.ocrText === 'string' ? body.ocrText : '', esign: typeof body.esign === 'string' ? body.esign : undefined }) }));
 });
 
 /** Office review: accept, ask for a rescan, reject, move to another load or change the type. */
@@ -677,8 +691,11 @@ app.patch('/documents/:id', officeOnly, async (c) => {
   const type = (patch.type as string) ?? doc.type;
   const loadId = (patch.loadId as string | null | undefined) ?? doc.loadId;
   // Only one POD / rate con per load: accepting or attaching a new one replaces the old.
-  if (loadId && (type === 'pod' || type === 'rate_con') && (patch.loadId || patch.type || patch.reviewStatus === 'accepted'))
+  if (loadId && (type === 'pod' || type === 'rate_con') && (patch.loadId || patch.type || patch.reviewStatus === 'accepted')) {
+    await esign.beforeRemove({ loadId, type, keepId: doc.id }, s.userId, 'The office accepted another POD');
     await sql`delete from documents where "loadId" = ${loadId} and type = ${type} and id <> ${doc.id}`;
+  }
+  await esign.onReview(row(doc), b.reviewStatus, b.reviewNote, s.userId);
   if (patch.fields) {
     const f = patch.fields;
     delete patch.fields;
@@ -694,6 +711,8 @@ app.patch('/documents/:id', officeOnly, async (c) => {
 });
 
 app.delete('/documents/:id', officeOnly, async (c) => {
+  const [mine] = await sql`select id from documents where id = ${c.req.param('id')} and "companyId" = ${c.get('session').companyId}`;
+  if (mine) await esign.beforeRemove({ docId: mine.id }, c.get('session').userId, 'Deleted by the office');
   await sql`delete from documents where id = ${c.req.param('id')} and "companyId" = ${c.get('session').companyId}`;
   return c.json({ ok: true });
 });
@@ -817,9 +836,11 @@ async function draftInvoice(companyId: string, loadId: string) {
   return row<any>(r);
 }
 
-async function packetFor(companyId: string, loadId: string, inv: any) {
+/** sent: the packet leaves HaulBook (send, export, resend), so e-signed PODs log "sent in packet". */
+async function packetFor(companyId: string, loadId: string, inv: any, sent?: { userId: string }) {
   const co = await company(companyId);
-  const { load, docs, broker } = await loadContext(companyId, loadId);
+  const { load, docs: all, broker } = await loadContext(companyId, loadId);
+  const docs = esign.packetDocs(all);
   const ordered = ['rate_con', 'pod', 'bol', 'lumper', 'scale'].flatMap((t) => docs.filter((d) => d.type === t));
   const pdf = await buildPacket({
     company: { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.billingMode === 'direct' ? co.name : co.settings.factorName },
@@ -830,6 +851,7 @@ async function packetFor(companyId: string, loadId: string, inv: any) {
   });
   const key = `${companyId}/packets/${inv.number}-${load.loadNumber.replace(/[^\w-]/g, '')}.pdf`;
   await putFile(key, pdf, 'application/pdf');
+  if (sent) await esign.noteSent(companyId, docs, inv.number, sent.userId);
   return { key, pdf, filename: `${inv.number}_${load.loadNumber.replace(/[^\w-]/g, '')}.pdf`, load, broker };
 }
 
@@ -875,7 +897,7 @@ app.post('/packets/send', officeOnly, async (c) => {
   const problems: string[] = [];
   for (const lid of loadIds) {
     const { load, docs, accs } = await loadContext(s.companyId, lid);
-    const b = [...blockers(load, docs, accs), ...podChecking(docs)];
+    const b = [...blockers(load, esign.packetDocs(docs), accs), ...podChecking(esign.packetDocs(docs))];
     if (b.length) problems.push(`#${load.loadNumber}: ${b.join(', ')}`);
   }
   if (problems.length) return c.json(bad(`Not ready: ${problems.join('; ')}`), 422);
@@ -885,7 +907,7 @@ app.post('/packets/send', officeOnly, async (c) => {
   const csv = ['invoice_number,load_number,broker,broker_mc,amount,pickup_city,delivery_city,delivered'];
   for (const lid of loadIds) {
     const inv = await draftInvoice(s.companyId, lid);
-    const p = await packetFor(s.companyId, lid, inv);
+    const p = await packetFor(s.companyId, lid, inv, s);
     attachments.push({ filename: p.filename, content: p.pdf });
     csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', inv.total.toFixed(2), p.load.pickupCity, p.load.deliveryCity, (p.load.deliveredAt ?? '').slice(0, 10)]
       .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
@@ -958,7 +980,7 @@ app.post('/invoices/:id/resend', officeOnly, async (c) => {
   if (inv.sentVia !== 'broker_email' || inv.status === 'draft') return c.json(bad('Only invoices emailed to the broker can be resent here.'), 409);
   if (!has.email()) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
   const co = await company(s.companyId);
-  const p = await packetFor(s.companyId, inv.loadId, inv);
+  const p = await packetFor(s.companyId, inv.loadId, inv, s);
   if (!p.broker?.email) return c.json(bad("Add the broker's billing email first."), 422);
   try {
     await mail.send({
@@ -995,7 +1017,7 @@ app.post('/packets/export', officeOnly, async (c) => {
     const { load, docs, accs } = await loadContext(s.companyId, lid);
     // Already exported (a re-download) is fine; anything not delivered with its paperwork is not.
     const [prev] = await sql`select status from invoices where "loadId" = ${lid} and status = 'exported' limit 1`;
-    const b = prev ? [] : [...blockers(load, docs, accs), ...podChecking(docs)];
+    const b = prev ? [] : [...blockers(load, esign.packetDocs(docs), accs), ...podChecking(esign.packetDocs(docs))];
     if (b.length) problems.push(`#${load.loadNumber}: ${b.join(', ')}`);
   }
   if (problems.length) return c.json(bad(`Not ready: ${problems.join('; ')}`), 422);
@@ -1008,7 +1030,7 @@ app.post('/packets/export', officeOnly, async (c) => {
   for (const lid of loadIds) {
     const [prev] = await sql`select * from invoices where "loadId" = ${lid} and status = 'exported' order by "createdAt" desc limit 1`;
     const inv = prev ? row<any>(prev) : await draftInvoice(s.companyId, lid);
-    const p = await packetFor(s.companyId, lid, inv);
+    const p = await packetFor(s.companyId, lid, inv, s);
     const src = await PDFDocument.load(p.pdf);
     for (const pg of await merged.copyPages(src, src.getPageIndices())) merged.addPage(pg);
     csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', Number(inv.total).toFixed(2), p.load.pickupCity, p.load.deliveryCity, (p.load.deliveredAt ?? '').slice(0, 10)]
@@ -1130,12 +1152,13 @@ app.patch('/settings', officeOnly, async (c) => {
   const b = await c.req.json<any>();
   const co = await company(s.companyId);
   const next = { ...co.settings };
-  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket', 'quickbooksNumberPrefix']) if (k in b) next[k] = b[k];
+  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket', 'quickbooksNumberPrefix', 'esignPod']) if (k in b) next[k] = b[k];
   if ('brokerChecks' in b) {
     const bc = cleanBrokerChecks(b.brokerChecks);
     if (typeof bc === 'string') return c.json(bad(bc), 422);
     next.brokerChecks = { ...(co.settings.brokerChecks ?? {}), ...bc };
   }
+  if ('esignPod' in b) next.esignPod = b.esignPod === true;
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);
   if (next.timeZone && !TZ_OK(next.timeZone)) return c.json(bad('Unknown time zone'), 422);
@@ -1199,13 +1222,13 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
 
 app.post('/brokers', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number }>();
+  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }>();
   // With FMCSA on, an MC alone is enough: the legal name comes from FMCSA.
   if (!b.name?.trim() && !(b.mc?.trim() && fmcsaConfigured())) return c.json(bad('Broker name is required.'), 422);
   let terms: number | undefined;
   try { terms = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
   const bid = id('b');
-  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays") values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS})`;
+  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays", "needsPaperPod") values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS}, ${b.needsPaperPod === true})`;
   // FMCSA check (plan 15); it also stores the authority Collections shows.
   const check = b.mc?.trim() ? await checkCompanyBroker(s.companyId, bid, { fillName: !b.name?.trim() }) : null;
   const [saved] = await sql`select * from brokers where id = ${bid}`;
@@ -1214,10 +1237,12 @@ app.post('/brokers', officeOnly, async (c) => {
 
 app.patch('/brokers/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number }>();
+  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
   try { if (collections.cleanTerms(b.termsDays) !== undefined) patch.termsDays = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
+  // E-signed POD: this broker wants the receiver's own paper, so the phone doesn't offer e-signing on its loads.
+  if (b.needsPaperPod !== undefined) patch.needsPaperPod = b.needsPaperPod === true;
   if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
   // A new billing email clears the "bounced" flag.
   if (b.email !== undefined) patch.emailBouncedAt = null;
@@ -1299,6 +1324,7 @@ app.get('/reports/settlements', officeOnly, async (c) => {
 
 // ---- driver statements, deductions, escrow, export (plan 10): src/settlementRoutes.ts
 registerSettlements(app, { once, storeUploads });
+esign.registerEsign(app);
 
 // ---- DAT
 // Today: "Open DAT" links to DAT One, the load is booked there, and entered here by hand or from the rate con

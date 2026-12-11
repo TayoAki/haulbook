@@ -7,12 +7,14 @@
     "@expo/vector-icons": "^15.0.2",
     "expo": "~58.1.2",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-dev-client": "~58.0.22",
     "expo-device": "~58.0.5",
     "expo-file-system": "~58.0.17",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
     "expo-localization": "~58.0.5",
+    "expo-location": "~58.0.24",
     "expo-notifications": "~58.1.11",
     "expo-print": "~58.0.9",
     "expo-router": "~58.0.35",
@@ -28,6 +30,7 @@
     "react-native-document-scanner-plugin": "^2.0.4",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
     "react-native-web": "^0.21.4"
   },
   "devDependencies": {

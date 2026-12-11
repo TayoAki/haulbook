@@ -1,11 +1,13 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Icon, PaperThumb } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { capture, quickRefs, readText, sampleText, scanCapabilities, scanWithNativeScanner, textMentions } from '../../lib/scanner';
 import { samplePage } from '../../lib/capture';
+import { setSignDraft, takeSigned } from '../../lib/esign';
+import { canOfferEsign } from '../../lib/esignCore';
 import { useLang } from '../../lib/i18n';
 import { isQueued, useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
@@ -22,7 +24,7 @@ const TYPES: DocType[] = ['pod', 'bol', 'lumper', 'scale', 'other'];
  */
 export default function Scan() {
   const { loadId, type: initial } = useLocalSearchParams<{ loadId: string; type?: DocType }>();
-  const { load: getLoad, addDocument, uploadScan } = useStore();
+  const { load: getLoad, addDocument, uploadScan, data, session } = useStore();
   const { width, height } = useWindowDimensions();
   const anyLoad = loadId === 'any';
   const load = anyLoad ? undefined : getLoad(loadId);
@@ -37,6 +39,12 @@ export default function Scan() {
   const [phase, setPhase] = useState<'capture' | 'sending' | 'sent'>('capture');
   const [result, setResult] = useState<LoadDocument | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  // E-signed POD (plan 06): the receiver signs on this phone. Only when the company turned it on and the broker takes it.
+  const esignOn = canOfferEsign({ role: session?.role, platform: Platform.OS, type, esignPod: data.settings.esignPod, hasLoad: !!load, brokerNeedsPaper: !!data.brokers.find((b) => b.id === load?.brokerId)?.needsPaperPod });
+  const realPages = pages.filter((p) => !p.uri.startsWith('sample:'));
+  // Back from a finished signing: this scan is done too.
+  useFocusEffect(useCallback(() => { if (load && takeSigned(load.id)) router.back(); }, [load]));
 
   // Read the text whenever the pages change (on the phone, a second or two per page).
   useEffect(() => {
@@ -189,6 +197,22 @@ export default function Scan() {
       ) : null}
       {err ? <Text style={[st.dim, { color: '#FF9C8F', paddingHorizontal: 20 }]}>{err}</Text> : null}
 
+      {esignOn && load ? (
+        <View style={st.esign}>
+          {realPages.length ? (
+            <Pressable accessibilityRole="button" onPress={() => { setSignDraft(load.id, realPages); router.push(`/esign/${load.id}?mode=scan`); }} style={st.esignBtn}>
+              <Icon name="create-outline" color={colors.ink} size={18} />
+              <Text style={st.esignText}>{t('Receiver signs on this phone')}</Text>
+            </Pressable>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => router.push(`/esign/${load.id}?mode=receipt`)} style={[st.esignBtn, { backgroundColor: 'rgba(255,255,255,0.14)' }]}>
+              <Icon name="receipt-outline" color="#fff" size={18} />
+              <Text style={[st.esignText, { color: '#fff' }]}>{t('No paper: make a delivery receipt')}</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : null}
+
       <View style={st.bottom}>
         <View style={{ width: 84 }}>
           {pages.length ? (
@@ -252,6 +276,9 @@ const st = StyleSheet.create({
   ocrText: { color: 'rgba(255,255,255,0.75)', fontSize: 13 },
   tag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.16)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
   tagText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  esign: { paddingHorizontal: 16, paddingTop: 10 },
+  esignBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#fff', borderRadius: radius.md, paddingVertical: 12, paddingHorizontal: 14 },
+  esignText: { color: colors.ink, fontWeight: '800', fontSize: 15, flexShrink: 1 },
   bottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14 },
   side: { alignItems: 'center', gap: 4 },
   sideText: { color: '#fff', fontSize: 12, fontWeight: '600' },

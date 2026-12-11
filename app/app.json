@@ -51,6 +51,12 @@
           "color": "#E8590C",
           "defaultChannel": "loads"
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "HaulBook records where the receiver signs the proof of delivery, once, when they tap Sign."
+        }
       ]
     ],
     "scheme": "haulbook",

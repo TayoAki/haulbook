@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { getApi } from '../../api';
 import { Text, View } from 'react-native';
 import { Table } from '../../components/Table';
-import { AdminPage, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, useWide } from '../../components/ui';
+import { AdminPage, Body, Button, Card, Empty, Field, HStack, Muted, Pill, Row, Screen, Toggle, useWide } from '../../components/ui';
 import { CREDIT_LABELS, creditTone, fmcsaLabel, fmcsaTone, showCredit } from '../../lib/brokers';
 import { daysToPayLines } from '../../lib/collections';
 import { formatMoney } from '../../lib/format';
@@ -15,11 +15,11 @@ import type { Broker, DaysToPay } from '../../types';
 export default function Brokers() {
   const { data, addBroker, updateBroker } = useStore();
   const [editId, setEditId] = useState<string | null>(null);
-  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30) }); setAdding(true); };
+  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30), needsPaperPod: !!b.needsPaperPod }); setAdding(true); };
   const bounced = data.brokers.filter((b) => b.emailBouncedAt);
   const wide = useWide();
   const [adding, setAdding] = useState(false);
-  const blank = { name: '', email: '', mc: '', terms: '30' };
+  const blank = { name: '', email: '', mc: '', terms: '30', needsPaperPod: false };
   const [f, setF] = useState(blank);
   // Days-to-pay from this company's own history (and other fleets', when shared). Live server only.
   const [dtp, setDtp] = useState<Record<string, DaysToPay>>({});
@@ -43,7 +43,7 @@ export default function Brokers() {
     setBusy(true);
     setErr(null);
     try {
-      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms) };
+      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms), needsPaperPod: f.needsPaperPod };
       if (editId) await updateBroker(editId, input);
       else {
         const b = await addBroker(input);
@@ -69,6 +69,15 @@ export default function Brokers() {
         <Field style={wide ? { flex: 1 } : undefined} label="Pays within" suffix="days" value={f.terms} onChangeText={(v) => setF({ ...f, terms: v })} keyboardType="number-pad" hint={wide ? undefined : 'Payment terms. Invoices are late after this.'} />
       </View>
       {fmcsaOn ? <Muted>With an MC number, the legal name and DOT number come from FMCSA.</Muted> : null}
+      {data.settings.esignPod ? (
+        <HStack gap={10}>
+          <Toggle value={f.needsPaperPod} onChange={(v) => setF({ ...f, needsPaperPod: v })} />
+          <View style={{ flex: 1 }}>
+            <Body style={{ fontWeight: '700' }}>Needs paper POD</Body>
+            <Muted>This broker won't take a POD signed on the driver's phone. Drivers scan the receiver's paper on its loads.</Muted>
+          </View>
+        </HStack>
+      ) : null}
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
       <HStack gap={8}>
         <Button small variant="secondary" title="Cancel" onPress={() => { setAdding(false); setEditId(null); setF(blank); }} />
@@ -90,7 +99,7 @@ export default function Brokers() {
         {!adding && err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
         <Card style={{ paddingVertical: 0 }}>
           {data.brokers.map((b, i) => (
-            <Row key={b.id} label={b.name} sub={[b.mc, b.email, `${b.termsDays ?? 30}-day terms`, ...daysToPayLines(dtp[b.id]), fmcsaOn ? '' : authority(b), b.emailBouncedAt ? 'Billing email bounced' : ''].filter(Boolean).join(' · ')} icon="business-outline"
+            <Row key={b.id} label={b.name} sub={[b.mc, b.email, `${b.termsDays ?? 30}-day terms`, ...daysToPayLines(dtp[b.id]), fmcsaOn ? '' : authority(b), b.emailBouncedAt ? 'Billing email bounced' : '', data.settings.esignPod && b.needsPaperPod ? 'Needs paper POD' : ''].filter(Boolean).join(' · ')} icon="business-outline"
               right={<HStack gap={6}>{fmcsaPill(b) ?? (credit ? creditPill(b) : null)}<Button small variant="secondary" title="Edit" onPress={() => edit(b)} /></HStack>}
               onPress={() => router.push(`/broker/${b.id}`)} last={i === data.brokers.length - 1} />
           ))}
@@ -110,7 +119,7 @@ export default function Brokers() {
         keyOf={(b) => b.id}
         empty={<Empty icon="business-outline" title="No brokers yet" />}
         columns={[
-          { key: 'name', title: 'Broker', flex: 2, render: (b) => <View><Body style={{ fontWeight: '700' }}>{b.name}</Body>{b.legalName && b.legalName !== b.name ? <Muted style={{ fontSize: 12 }}>{b.legalName}</Muted> : null}</View> },
+          { key: 'name', title: 'Broker', flex: 2, render: (b) => <View>{data.settings.esignPod && b.needsPaperPod ? <HStack gap={6}><Body numberOfLines={1} style={{ fontWeight: '700', flexShrink: 1 }}>{b.name}</Body><Pill label="Paper POD" /></HStack> : <Body style={{ fontWeight: '700' }}>{b.name}</Body>}{b.legalName && b.legalName !== b.name ? <Muted style={{ fontSize: 12 }}>{b.legalName}</Muted> : null}</View> },
           // With FMCSA on, the FMCSA column (plan 15) shows authority; otherwise Collections' authority pill (plan 09).
           { key: 'mc', title: 'MC', flex: 1, render: (b) => (!fmcsaOn && b.fmcsa?.brokerAuthority === 'inactive' ? <HStack gap={6}><Body>{b.mc}</Body><Pill label="Authority not active" tone="red" /></HStack> : !fmcsaOn && b.fmcsa?.brokerAuthority === 'active' ? <HStack gap={6}><Body>{b.mc}</Body><Pill label="Active" tone="green" /></HStack> : b.mc || '—') },
           ...(fmcsaOn ? [{ key: 'fmcsa', title: 'FMCSA', width: 170, render: (b: Broker) => fmcsaPill(b) ?? '—' }] : []),

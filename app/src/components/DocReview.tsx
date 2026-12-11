@@ -7,6 +7,7 @@ import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
 import type { DocType, LoadDocument } from '../types';
 import { StatusPill } from './domain';
+import { EsignBadge, EsignCard } from './EsignCard';
 import { Banner, Body, Button, Card, Chips, Field, H2, HStack, Icon, Label, Muted, PaperThumb, Pill } from './ui';
 
 const TYPES: DocType[] = ['pod', 'bol', 'rate_con', 'lumper', 'scale', 'other'];
@@ -131,6 +132,9 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
         )}
       </Card>
 
+      {/* E-signed on the driver's phone (plan 06) */}
+      <EsignCard key={doc.id} doc={doc} />
+
       {/* What the phone read */}
       <Card style={{ gap: 8 }}>
         <HStack style={{ justifyContent: 'space-between' }}>
@@ -188,6 +192,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
           <HStack gap={8} style={{ flexWrap: 'wrap' }}>
             <H2>{DOC_LABELS[doc.type]}</H2>
             <Pill label={REVIEW[status].label} tone={REVIEW[status].tone} />
+            <EsignBadge doc={doc} />
           </HStack>
           <Muted>{load ? `Load #${load.loadNumber}` : 'No load yet'} · {doc.pages.length} {doc.pages.length === 1 ? 'page' : 'pages'}</Muted>
           {doc.reviewNote ? <Muted style={{ color: colors.red }}>Note to driver: {doc.reviewNote}</Muted> : null}

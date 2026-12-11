@@ -87,6 +87,8 @@ export function brokerOut(r: any, settings: any) {
   if (b.emailBouncedAt) out.emailBouncedAt = b.emailBouncedAt;
   // Collections (plan 09): payment terms, and authority as Collections shows it.
   out.termsDays = b.termsDays ?? 30;
+  // E-signed POD (plan 06): this broker wants the receiver's own paper POD.
+  out.needsPaperPod = !!b.needsPaperPod;
   if (b.fmcsa) out.fmcsa = typeof b.fmcsa === 'string' ? JSON.parse(b.fmcsa) : b.fmcsa;
   if (b.dot) out.dot = b.dot;
   if (b.legalName) out.legalName = b.legalName;

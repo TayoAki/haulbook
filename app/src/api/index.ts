@@ -5,6 +5,7 @@
 import * as seed from '../data/mock';
 import { buildInvoiceLines, priceFromRule, sumLines } from '../lib/billing';
 import { uid } from '../lib/format';
+import type { EsignPayload } from '../lib/esignCore';
 import type {
   Accessorial,
   Broker,
@@ -14,6 +15,7 @@ import type {
   DocPage,
   DocType,
   Driver,
+  ESignRecord,
   EmailStatus,
   EmailVerification,
   BrokerStatement,
@@ -145,7 +147,9 @@ export interface HaulbookApi {
   createLoad(input: NewLoad, rateCon?: DocPage[]): Promise<Load>;
   updateLoad(id: string, patch: Partial<Load>): Promise<Load>;
   /** Pages for a known load. ocrText is what the phone read from the pages. */
-  addDocument(loadId: string, type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string): Promise<LoadDocument>;
+  addDocument(loadId: string, type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string, esign?: EsignPayload): Promise<LoadDocument>;
+  /** Office: the full record of an e-signed POD with its event log (opening it is logged). */
+  esignRecord(documentId: string): Promise<ESignRecord>;
   /** A scan with no load picked: the server matches it from the OCR text, or it waits in the office inbox. */
   uploadScan(type: DocType, pages: DocPage[], by: Role, ocrText?: string, idempotencyKey?: string): Promise<LoadDocument>;
   reviewDocument(id: string, review: DocumentReview): Promise<LoadDocument>;
@@ -187,7 +191,7 @@ export interface HaulbookApi {
   /** Stripe's billing portal: card, invoices, cancel. */
   planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
-  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }): Promise<Broker>;
   /** Broker with its FMCSA and credit history, and the credit-check links. */
   brokerDetail(id: string): Promise<BrokerDetail>;
   /** "Check now" with FMCSA (live server only). */
@@ -200,7 +204,7 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean }): Promise<Broker>;
   /** Email a sent invoice again, to the broker's billing email as it is now. */
   resendInvoice(invoiceId: string): Promise<Invoice>;
   // Rate cons by email
@@ -382,10 +386,16 @@ export const mockApi: HaulbookApi = {
     return clone(load);
   },
 
-  async addDocument(loadId, type, pages, by, ocrText) {
+  async addDocument(loadId, type, pages, by, ocrText, _key, esign) {
     await wait(600);
-    if (type === 'pod' || type === 'rate_con') db.documents = db.documents.filter((d) => !(d.loadId === loadId && d.type === type));
+    if ((type === 'pod' || type === 'rate_con') && !esign?.refused) db.documents = db.documents.filter((d) => !(d.loadId === loadId && d.type === type));
     const doc = makeDoc(loadId, type, pages, by, ocrText);
+    // Offline demo: the e-sign summary is kept; the stamped document and certificate need the live server.
+    if (esign) {
+      doc.check = { legible: true, signed: !esign.refused, by: 'esign', note: esign.refused ? `Receiver refused to sign: ${esign.refused.reason}` : undefined };
+      doc.esign = { signerName: esign.signerName, signedAt: esign.signedAt, receivedAt: new Date().toISOString(), consentLang: esign.consentLang, gps: esign.gps, exceptions: esign.exceptions, refused: esign.refused, receipt: !!esign.receipt, flags: esign.gps ? [] : ['no_gps'], handedBy: 'driver' };
+      if (!pages.length) doc.pages = [{ uri: 'sample:pod' }];
+    }
     db.documents.push(doc);
     return clone(doc);
   },
@@ -397,6 +407,8 @@ export const mockApi: HaulbookApi = {
     db.documents.push(doc);
     return clone(doc);
   },
+
+  esignRecord: () => liveOnly(),
 
   async reviewDocument(id, r) {
     await wait();
@@ -593,7 +605,7 @@ export const mockApi: HaulbookApi = {
 
   async addBroker(input) {
     await wait();
-    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '', termsDays: input.termsDays ?? 30, creditStatus: 'unknown', creditNudge: 'unknown' };
+    const b: Broker = { id: uid('b'), name: input.name, email: input.email ?? '', mc: input.mc ?? '', termsDays: input.termsDays ?? 30, creditStatus: 'unknown', creditNudge: 'unknown', needsPaperPod: input.needsPaperPod };
     db.brokers.push(b);
     return clone(b);
   },

@@ -8,7 +8,7 @@ const grey = rgb(0.54, 0.56, 0.6);
 const rule = rgb(0.886, 0.871, 0.839);
 
 // pdf-lib's standard fonts are WinAnsi only: swap characters they can't draw.
-const safe = (s: string) => s.replace(/→/g, '->').replace(/×/g, 'x').replace(/[–—]/g, '-').replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
+export const safe = (s: string) => s.replace(/→/g, '->').replace(/×/g, 'x').replace(/[–—]/g, '-').replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/Chicago' }) : '-');
 
@@ -41,23 +41,7 @@ export async function buildPacket(p: PacketInput): Promise<Uint8Array> {
       if (!f) continue;
       const type = f.contentType || pg.contentType || '';
       try {
-        if (type.includes('pdf')) {
-          const src = await PDFDocument.load(f.data, { ignoreEncryption: true });
-          const copied = await pdf.copyPages(src, src.getPageIndices());
-          copied.forEach((c) => pdf.addPage(c));
-        } else {
-          const img = type.includes('png') ? await pdf.embedPng(f.data) : await pdf.embedJpg(f.data);
-          const page = pdf.addPage(LETTER);
-          const margin = 24;
-          const header = 22;
-          const maxW = LETTER[0] - margin * 2;
-          const maxH = LETTER[1] - margin * 2 - header;
-          const s = Math.min(maxW / img.width, maxH / img.height);
-          const w = img.width * s;
-          const h = img.height * s;
-          page.drawText(safe(`${DOC_LABELS[doc.type] ?? doc.type} - Load #${p.load.loadNumber}`), { x: margin, y: LETTER[1] - margin - 10, size: 9, font: bold, color: grey });
-          page.drawImage(img, { x: (LETTER[0] - w) / 2, y: margin + (maxH - h) / 2, width: w, height: h });
-        }
+        await placeFile(pdf, bold, f.data, type, `${DOC_LABELS[doc.type] ?? doc.type} - Load #${p.load.loadNumber}`);
       } catch {
         const page = pdf.addPage(LETTER);
         page.drawText(safe(`${DOC_LABELS[doc.type] ?? doc.type}: this page could not be embedded (${type}).`), { x: 48, y: 700, size: 12, font, color: ink });
@@ -65,6 +49,30 @@ export async function buildPacket(p: PacketInput): Promise<Uint8Array> {
     }
   }
   return pdf.save();
+}
+
+/**
+ * Add one uploaded file to a PDF: PDF pages are copied as they are, photos are fitted onto a Letter page under a small header.
+ * reserveBottom keeps a band free at the bottom of photo pages (the e-signature stamp goes there). Returns the pages added.
+ */
+export async function placeFile(pdf: PDFDocument, bold: PDFFont, data: Uint8Array, type: string, header: string, reserveBottom = 0): Promise<PDFPage[]> {
+  if (type.includes('pdf')) {
+    const src = await PDFDocument.load(data, { ignoreEncryption: true });
+    const copied = await pdf.copyPages(src, src.getPageIndices());
+    return copied.map((c) => pdf.addPage(c));
+  }
+  const img = type.includes('png') ? await pdf.embedPng(data) : await pdf.embedJpg(data);
+  const page = pdf.addPage(LETTER);
+  const margin = 24;
+  const head = 22;
+  const maxW = LETTER[0] - margin * 2;
+  const maxH = LETTER[1] - margin * 2 - head - reserveBottom;
+  const s = Math.min(maxW / img.width, maxH / img.height);
+  const w = img.width * s;
+  const h = img.height * s;
+  page.drawText(safe(header), { x: margin, y: LETTER[1] - margin - 10, size: 9, font: bold, color: grey });
+  page.drawImage(img, { x: (LETTER[0] - w) / 2, y: margin + reserveBottom + (maxH - h) / 2, width: w, height: h });
+  return [page];
 }
 
 function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput) {
