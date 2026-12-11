@@ -98,7 +98,7 @@ export async function board(companyId: string, opts: { from?: string; days?: num
   const [loadRows, drivers, trucks, brokers, eld] = await Promise.all([
     sql`select id, "loadNumber", status, "pickupCity", "pickupAt", "deliveryCity", "deliveryAt", "brokerId", "driverId", "coDriverId", "truckId", miles, "driverPay", "coDriverPay"
         from loads where "companyId" = ${companyId} and "pickupAt" < ${hi} and "deliveryAt" >= ${lo} order by "pickupAt"`,
-    sql`select u.id, u.name, u.active, u.role, (select a."truckId" from truck_assignments a where a."driverId" = u.id and a."endsAt" is null limit 1) as "truckId"
+    sql`select u.id, u.name, u.active, u.role, u.truck, (select a."truckId" from truck_assignments a where a."driverId" = u.id and a."endsAt" is null limit 1) as "truckId"
         from users u where u."companyId" = ${companyId} and u.role = 'driver' order by u.name`,
     listTrucks(companyId),
     sql`select id, name from brokers where "companyId" = ${companyId}`,
@@ -116,7 +116,7 @@ export async function board(companyId: string, opts: { from?: string; days?: num
   const driverList = rows<any>(drivers);
   const onBoard = new Set(loads.flatMap((l) => people(l)));
   const missing = [...onBoard].filter((d) => !driverList.some((x) => x.id === d));
-  if (missing.length) driverList.push(...rows<any>(await sql`select id, name, active, role, null as "truckId" from users where id in ${sql(missing)}`));
+  if (missing.length) driverList.push(...rows<any>(await sql`select id, name, active, role, truck, null as "truckId" from users where id in ${sql(missing)}`));
 
   // ELD hours: hidden on a vendor error, never blocking.
   let hours: Awaited<ReturnType<typeof hoursLeft>> = { hours: [], error: null };
@@ -158,7 +158,8 @@ export async function board(companyId: string, opts: { from?: string; days?: num
       const h = clock.get(d.id);
       return {
         id: d.id, name: d.name, active: d.active !== false, office: d.role !== 'driver',
-        truckId: d.truckId ?? null, truckUnit: d.truckId ? truckUnit.get(d.truckId) ?? null : null,
+        // No truck record yet: the truck the office typed on the driver (it becomes a record on the first assignment).
+        truckId: d.truckId ?? null, truckUnit: (d.truckId ? truckUnit.get(d.truckId) : null) ?? (String(d.truck ?? '').trim() || null),
         status: d.active === false ? 'off' : busy ? 'on_load' : 'available',
         hours: h ? { driveMin: h.driveMin, shiftMin: h.shiftMin, cycleMin: h.cycleMin, asOf: h.asOf } : null,
       };

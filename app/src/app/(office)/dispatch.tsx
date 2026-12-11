@@ -151,7 +151,7 @@ export default function Dispatch() {
         </View>
       </HStack>
       <Muted>
-        {wide && canDrag ? 'Drag a load onto a driver to assign it, or onto Unassigned to take it off. ' : 'Tap Move to assign a load. '}
+        {wide && canDrag ? `Drag a load onto a ${kind === 'driver' ? 'driver to assign it' : 'truck to put it on that truck'}, or onto Unassigned to take it off. ` : 'Tap Move to assign a load. '}
         Dates don't change here: open the load to change them.
       </Muted>
       {board?.eld.error ? <Banner tone="amber" title="Hours left are hidden" body={board.eld.error} /> : null}
@@ -249,7 +249,7 @@ export default function Dispatch() {
         {controls}
         {selection}
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>
-          <View style={[st.grid, { minWidth: HEAD_W + days * (days === 7 ? 150 : 220) }]}>
+          <View style={[st.grid, { minWidth: HEAD_W + days * (days === 7 ? 120 : 220) }]}>
             <View style={st.headRow}>
               <View style={[st.head, { width: HEAD_W }]}><Muted style={st.headText}>{kind === 'driver' ? 'Driver' : 'Truck'}</Muted></View>
               {dayList.map((d) => (
@@ -263,7 +263,7 @@ export default function Dispatch() {
               <BoardRow key={r.id ?? 'none'} row={r} loads={inRow(r)} dayList={dayList} tz={board?.timeZone ?? tz}
                 selected={selected} dragging={dragging}
                 onSelect={(id) => setSelected((s) => (s === id ? null : id))}
-                onDragStart={(id) => { setDragging(id); setSelected(id); }} onDragEnd={() => setDragging(null)}
+                onDragStart={setDragging} onDragEnd={() => setDragging(null)}
                 onDrop={dropOn(r)} />
             ))}
           </View>

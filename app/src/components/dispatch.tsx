@@ -132,7 +132,7 @@ export function WarningLine({ load }: { load: DispatchLoad }) {
 
 function Sheet({ visible, onClose, children, width = 440 }: { visible: boolean; onClose: () => void; children: ReactNode; width?: number }) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <Pressable style={st.backdrop} onPress={onClose} accessibilityLabel="Close">
         <Pressable style={[st.sheet, { maxWidth: width }]} onPress={() => undefined} accessibilityRole="none">
           {children}
