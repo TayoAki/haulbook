@@ -309,6 +309,9 @@ main{max-width:640px;margin:0 auto;padding:20px 16px 40px}h1{font-size:22px;marg
 .card{background:#fff;border:1px solid #E5E7EB;border-radius:14px;padding:14px 16px;margin:14px 0}.status{font-size:19px;font-weight:700}
 .row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid #F0F1F3}.row:first-child{border-top:0}
 .warn{color:#B45309;font-weight:600}img{width:100%;height:auto;border-radius:12px;display:block;background:#EEF0F3}a{color:#C2410C}
+.hero{font-size:26px;font-weight:800;margin:2px 0 4px;letter-spacing:-.01em}.steps{display:flex;gap:4px;margin:12px 0 4px}
+.steps div{flex:1;height:6px;border-radius:3px;background:#E5E7EB}.steps div.on{background:#1F2430}.labels{display:flex;font-size:12px;color:#9CA3AF;font-weight:600}
+.labels span{flex:1}.labels span.on{color:#1F2430}.link{width:100%;box-sizing:border-box;font:13px ui-monospace,monospace;padding:8px;border:1px solid #E5E7EB;border-radius:8px;background:#F9FAFB;color:#374151}
 .tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:#FEF3C7;color:#92400E;margin-left:6px}</style></head>
 <body><main>${body}<p class=muted style="margin-top:28px">Shared by the carrier through HaulBook. The link stops working after delivery.</p></main></body></html>`;
 
@@ -318,12 +321,31 @@ export const HEADERS = {
 };
 const html = (status: number, body: string) => new Response(body, { status, headers: { ...HEADERS, 'content-type': 'text/html; charset=utf-8' } });
 
+/**
+ * Mobbin MD §4 (DoorDash, sweetgreen, Uber Eats tracking): a window rather than one exact time,
+ * ±10% of the time left (15 min to 2 h each side), rounded to 15 minutes.
+ */
+export function etaWindow(arriveAt: string, minutesLeft: number): { from: string; to: string } {
+  const pad = Math.min(120, Math.max(15, Math.round(minutesLeft * 0.1))) * 60e3;
+  const q = 15 * 60e3, t = Date.parse(arriveAt);
+  return { from: new Date(Math.floor((t - pad) / q) * q).toISOString(), to: new Date(Math.ceil((t + pad) / q) * q).toISOString() };
+}
+const STEP_OF: Record<TrackView['status'], number> = { booked: 0, at_pickup: 1, on_the_way: 2, at_stop: 2, at_delivery: 3, delivered: 3 };
+const STEP_LABELS = ['Booked', 'At pickup', 'On the way', 'Delivered'];
+
 export function renderPage(v: TrackView, token: string) {
   const e = escapeHtml;
   const route = [v.pickupCity, ...v.stopCities, v.deliveryCity].map((x) => e(x)).join(' → ');
   const parts: string[] = [];
   parts.push(`<div class=muted>${e(v.carrier)}${v.mc ? ` · ${e(v.mc)}` : ''}</div><h1>Load #${e(v.loadNumber)}</h1><div class=muted>${route}</div>`);
-  parts.push(`<div class=card><div class=status>${e(v.statusText)}</div>`);
+  // Big headline: when it arrives (as a window) or what is happening, then a labelled stepper.
+  const minsLeft = v.eta ? Math.max(1, Math.round((Date.parse(v.eta.arriveAt) - Date.now()) / 60e3)) : 0;
+  const win = v.eta ? etaWindow(v.eta.arriveAt, minsLeft) : null;
+  const hero = v.status === 'delivered' ? 'Delivered' : win ? `Arriving ${at(win.from, v.tz)} – ${at(win.to, v.tz)}` : v.status === 'booked' ? 'Not picked up yet' : v.status === 'at_delivery' ? 'At delivery now' : v.status === 'at_pickup' ? 'Loading at pickup' : 'On the way';
+  const step = STEP_OF[v.status];
+  parts.push(`<div class=card><div class=hero>${e(hero)}</div><div class=status>${e(v.statusText)}</div>`);
+  parts.push(`<div class=steps aria-hidden=true>${STEP_LABELS.map((_, i) => `<div${i <= step ? ' class=on' : ''}></div>`).join('')}</div><div class=labels>${STEP_LABELS.map((l, i) => `<span${i === step ? ' class=on' : ''}>${e(l)}</span>`).join('')}</div>`);
+  if (v.eta && !v.fix?.stale) parts.push(`<p style="margin:10px 0 2px">Truck is ${Math.round(v.eta.distanceM / 1609.344)} mi from ${e(v.eta.place.replace(/^(delivery|pickup|stop) in /, ''))}.</p>`);
   if (v.eta) {
     parts.push(`<div class=row><span>ETA to ${e(v.eta.place)}</span><b>${e(at(v.eta.arriveAt, v.tz))}${v.eta.source === 'estimate' ? '<span class=tag>estimate</span>' : ''}</b></div>`);
     parts.push(`<div class=row><span>Time left</span><span>about ${duration(Math.max(1, Math.round((Date.parse(v.eta.arriveAt) - Date.now()) / 60e3)))} · ${Math.round(v.eta.distanceM / 1609.344)} mi</span></div>`);
@@ -338,6 +360,11 @@ export function renderPage(v: TrackView, token: string) {
   if (v.fix && v.status !== 'delivered') {
     parts.push(`<img src="/t/${e(token)}/map.png" alt="Map: truck${v.fix.stale ? ' (last known position)' : ''} and next stop" width=600 height=340>`);
     parts.push(`<p><a href="https://www.google.com/maps/search/?api=1&amp;query=${v.fix.lat.toFixed(4)},${v.fix.lng.toFixed(4)}" rel="noopener noreferrer" target=_blank>Open in Maps</a>${v.fix.stale ? ' <span class=muted>(last known position)</span>' : ''}</p>`);
+  }
+  if (v.status !== 'delivered') {
+    // No scripts are allowed on this page (CSP), so the link is shown ready to select and copy.
+    const url = `${env.publicUrl}/t/${token}`;
+    parts.push(`<div class=card><div class=muted style="margin-bottom:6px">Share this page with your team</div><input class=link readonly value="${e(url)}" aria-label="Tracking link"></div>`);
   }
   return page(`Load #${v.loadNumber}`, parts.join('\n'), v.status !== 'delivered');
 }

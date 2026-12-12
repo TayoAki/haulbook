@@ -12,15 +12,14 @@ import { LoadFuelCard } from '../../components/fuelCards';
 import { LoadEditorsCard } from '../../components/editors';
 import { ScaleWeight } from '../../components/tickets';
 import { DetentionTermsLine, LoadDetentionCard } from '../../components/detention';
-import { Banner, Body, Button, Card, Chips, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle, useWide } from '../../components/ui';
+import { Banner, Body, Button, Card, Chips, CopyValue, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle, useWide } from '../../components/ui';
+import { loadStages } from '../../lib/summaries';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
-import { bookedFromLabel, fmtDayTime, formatMoney } from '../../lib/format';
+import { bookedFromLabel, fmtDay, fmtDayTime, formatMoney } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 
-const STEPS = ['Booked', 'Picked up', 'Delivered', 'Invoiced'];
-const stepIndex = { booked: 0, in_transit: 1, delivered: 2, invoiced: 3, paid: 3 } as const;
 
 export default function LoadDetail() {
   const { id, notify } = useLocalSearchParams<{ id: string; notify?: string }>();
@@ -41,6 +40,12 @@ export default function LoadDetail() {
   const hasRateCon = data.documents.some((d) => d.loadId === load.id && d.type === 'rate_con');
   const eldOn = session?.mode === 'live' && session?.role === 'office' && !!data.settings?.integrations.eld?.connected.length;
 
+  // Mobbin MD §8 (ZARA stage tracker): every stage from booked to paid, dated where we know it.
+  const inv = data.invoices.find((i) => i.loadId === load.id && i.status !== 'draft');
+  const podDoc = data.documents.find((d) => d.loadId === load.id && d.type === 'pod');
+  const stages = loadStages(load, { paperworkAt: r.ready || inv ? podDoc?.uploadedAt ?? null : null, invoicedAt: inv?.sentAt ?? inv?.exportedAt ?? null, paidAt: inv?.paidAt ?? null });
+  const current = stages.reduce((n, s, i) => (s.done ? i : n), 0);
+
   async function uploadRateCon() {
     const page = await capturePage('library');
     if (!page) return;
@@ -56,7 +61,13 @@ export default function LoadDetail() {
         <H2>{formatMoney(load.rate)}</H2>
         <StatusPill status={load.status} />
       </HStack>
-      <Progress steps={STEPS} current={stepIndex[load.status]} />
+      <Progress steps={stages.map((s) => s.label)} current={current} dates={stages.map((s) => (s.at ? fmtDay(s.at) : null))} />
+      <HStack gap={16} style={{ flexWrap: 'wrap' }}>
+        <CopyValue label="Load" value={load.loadNumber} />
+        {load.pickupNumber ? <CopyValue label="Pickup #" value={load.pickupNumber} /> : null}
+        {load.sourceRef ? <CopyValue label="Ref" value={load.sourceRef} /> : null}
+        {inv ? <CopyValue label="Invoice" value={inv.number} /> : null}
+      </HStack>
 
       {load.status === 'delivered' ? (
         r.ready ? (

@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { ComponentProps, ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -331,7 +332,8 @@ export function Field({
 }
 
 /** Thin step progress bar, e.g. Booked → Picked up → Delivered → Paperwork. */
-export function Progress({ steps, current }: { steps: string[]; current: number }) {
+/** Step bar. `dates` (Mobbin MD §8, ZARA order tracker) puts the date under each finished step. */
+export function Progress({ steps, current, dates }: { steps: string[]; current: number; dates?: (string | null)[] }) {
   return (
     <View>
       <View style={{ flexDirection: 'row', gap: 4 }}>
@@ -341,9 +343,12 @@ export function Progress({ steps, current }: { steps: string[]; current: number 
       </View>
       <View style={{ flexDirection: 'row', marginTop: 6 }}>
         {steps.map((st, i) => (
-          <Text key={st} style={[s.progLabel, i <= current && { color: colors.ink }]} numberOfLines={1}>
-            {st}
-          </Text>
+          <View key={st} style={{ flex: 1 }}>
+            <Text style={[s.progLabelIn, i <= current && { color: colors.ink }]} numberOfLines={1}>
+              {st}
+            </Text>
+            {dates?.[i] && i <= current ? <Text style={[s.progLabelIn, { fontWeight: '400' }]} numberOfLines={1}>{dates[i]}</Text> : null}
+          </View>
         ))}
       </View>
     </View>
@@ -421,6 +426,7 @@ export const s = StyleSheet.create({
   affix: { fontSize: 16, color: colors.ink3, marginHorizontal: 2 },
   progSeg: { flex: 1, height: 4, borderRadius: 2, backgroundColor: colors.line },
   progLabel: { flex: 1, fontSize: 11, fontWeight: '600', color: colors.ink3 },
+  progLabelIn: { fontSize: 11, fontWeight: '600', color: colors.ink3 },
   paper: { backgroundColor: '#FCFCFA', borderRadius: 4, borderWidth: 1, borderColor: colors.line, padding: 6, gap: 4, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
   paperTitle: { fontWeight: '800', color: colors.ink, marginBottom: 2 },
   paperLine: { height: 2, backgroundColor: '#D9D6CF', borderRadius: 1 },
@@ -447,5 +453,26 @@ export function AdminPage({ children, title, actions, sub }: { children: ReactNo
       </View>
       {children}
     </ScrollView>
+  );
+}
+
+/**
+ * A value with a copy button (Mobbin MD §8: ZARA and H&M copy the order number).
+ * Web copies to the clipboard; phones show selectable text (long-press to copy) so no native module is needed.
+ */
+export function CopyValue({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const canCopy = Platform.OS === 'web' && typeof navigator !== 'undefined' && !!navigator.clipboard;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <Text style={{ color: colors.ink3, fontSize: 13 }}>{label}</Text>
+      <Text selectable style={{ color: colors.ink, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{value}</Text>
+      {canCopy ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Copy ${label}`} hitSlop={8}
+          onPress={() => navigator.clipboard.writeText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined)}>
+          <Icon name={copied ? 'checkmark' : 'copy-outline'} size={15} color={copied ? colors.green : colors.ink3} />
+        </Pressable>
+      ) : null}
+    </View>
   );
 }

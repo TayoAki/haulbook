@@ -8,6 +8,7 @@ import { hm, routingApi, usd, type CsvStop, type DayView, type PlanRoute, type R
 import { Banner, Body, Button, Card, Field, H3, HStack, Muted, Pill, Screen, SectionTitle, useWide } from '../components/ui';
 import { fmtDay, fmtTime } from '../lib/format';
 import { CheckRow } from '../components/routing';
+import { fmtDrive, legMinutes, planDiff, windowMissMin } from '../lib/summaries';
 import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
 
@@ -40,13 +41,15 @@ export default function Routes() {
   const [csvStops, setCsvStops] = useState<CsvStop[]>([]);
   const [csvProblems, setCsvProblems] = useState<string[]>([]);
   const [plan, setPlan] = useState<RoutePlan | null>(null);
+  // Mobbin MD §10 (komoot undo/redo): keep the plan before "Optimize again" so the dispatcher can compare and go back.
+  const [prevPlan, setPrevPlan] = useState<RoutePlan | null>(null);
   const [rates, setRates] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
-  const goTo = (d: string) => { setView(null); setPlan(null); setErr(null); setDone(null); setDay(d); };
+  const goTo = (d: string) => { setView(null); setPlan(null); setPrevPlan(null); setErr(null); setDone(null); setDay(d); };
   useEffect(() => {
     if (!session) return;
     api.day(day).then((v) => {
@@ -63,7 +66,7 @@ export default function Routes() {
   }
   async function optimize() {
     setBusy('plan'); setErr(null); setDone(null);
-    try { setPlan(await api.plan({ day, loadIds, stops: csvStops, truckIds })); } catch (e) { setErr(msg(e)); }
+    try { const next = await api.plan({ day, loadIds, stops: csvStops, truckIds }); setPrevPlan(plan && !plan.committedAt ? plan : null); setPlan(next); } catch (e) { setErr(msg(e)); }
     setBusy(null);
   }
   async function createLoads() {
@@ -135,6 +138,12 @@ export default function Routes() {
           </View>
 
           <View style={{ gap: 10, flex: wide ? 1 : undefined, width: wide ? undefined : '100%' }}>
+            {plan && prevPlan && !plan.committedAt ? (
+              <Card style={{ gap: 6, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                <Body style={{ flex: 1, fontWeight: '700' }}>{planDiff(prevPlan.totals, plan.totals)}</Body>
+                <Button small variant="secondary" icon="arrow-undo-outline" title="Use the previous plan" onPress={() => { setPlan(prevPlan); setPrevPlan(plan); }} />
+              </Card>
+            ) : null}
             {plan ? <PlanView plan={plan} wide={wide} rates={rates} setRates={setRates} track={track} /> : (
               <Card><Muted>Pick stops and trucks, then Optimize. Each truck gets a route that keeps time windows, truck capacity, the end of the day and the driver's hours.</Muted></Card>
             )}
@@ -249,6 +258,7 @@ function PlanView({ plan, wide, rates, setRates, track }: { plan: RoutePlan; wid
 function RouteCard({ r, wide, rate, setRate, committed }: { r: PlanRoute; wide: boolean; rate: string; setRate: (v: string) => void; committed: boolean }) {
   const csv = r.stops.some((s) => s.source === 'csv');
   const csvRate = r.stops.reduce((a, s) => a + (s.csv?.rate ?? 0), 0);
+  const legs = legMinutes(r.stops, r.startAt);
   return (
     <Card style={{ gap: 8, width: wide ? '49%' : '100%', borderLeftWidth: 4, borderLeftColor: `#${r.color}` }}>
       <HStack style={{ justifyContent: 'space-between' }}>
@@ -258,7 +268,9 @@ function RouteCard({ r, wide, rate, setRate, committed }: { r: PlanRoute; wide: 
       <Muted>{r.stops.length} stops · {r.miles} mi · {hm(r.driveMin)} driving{r.waitMin ? ` · ${hm(r.waitMin)} waiting` : ''} · fuel {usd(r.fuel)}{r.load.pallets ? ` · ${r.load.pallets}${r.capacity.pallets ? `/${r.capacity.pallets}` : ''} pallets` : ''}</Muted>
       <Muted>Start: {r.start?.label ?? '—'}{r.returnsToYard ? ' · back to the yard' : ''}</Muted>
       {r.stops.map((s, i) => (
-        <HStack key={`${s.ref}-${s.kind}`} gap={10} style={{ alignItems: 'flex-start' }}>
+        <View key={`${s.ref}-${s.kind}`} style={{ gap: 4 }}>
+        {legs[i] ? <Muted style={{ marginLeft: 6, fontSize: 12 }}>{`↓ ${fmtDrive(legs[i])} drive`}</Muted> : null}
+        <HStack gap={10} style={{ alignItems: 'flex-start' }}>
           <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: `#${r.color}`, alignItems: 'center', justifyContent: 'center' }}>
             <Body style={{ color: '#fff', fontWeight: '800', fontSize: 11 }}>{i + 1}</Body>
           </View>
@@ -267,8 +279,10 @@ function RouteCard({ r, wide, rate, setRate, committed }: { r: PlanRoute; wide: 
             <Muted numberOfLines={1}>
               {fmtTime(s.startAt)}{s.startAt > s.eta ? ' (early, waits)' : ''}{s.windowStart || s.windowEnd ? ` · window ${s.windowStart ? fmtTime(s.windowStart) : ''}–${s.windowEnd ? fmtTime(s.windowEnd) : ''}` : ''}{s.source === 'csv' ? ` · ${s.address ?? s.city}` : ` · ${s.city}`}
             </Muted>
+            {windowMissMin(s) ? <Pill tone="red" label={`Misses window by ${fmtDrive(windowMissMin(s))}`} /> : null}
           </View>
         </HStack>
+        </View>
       ))}
       {csv && !committed ? <Field label="Rate for this route" prefix="$" value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder={csvRate ? String(csvRate) : 'Needed'} /> : null}
     </Card>

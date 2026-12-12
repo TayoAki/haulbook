@@ -11,6 +11,7 @@ import type { Invoice } from '../../types';
 import { factorApi } from '../../api/http';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { dueText } from '../../lib/collections';
+import { billingHeadline } from '../../lib/summaries';
 import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
 import { useFeedbackTab } from '../../components/Feedback';
@@ -52,6 +53,11 @@ export default function Billing() {
     () => Object.fromEntries(ready.map((l) => [l.id, sumLines(buildInvoiceLines(l, data.accessorials))])),
     [ready, data.accessorials],
   );
+  // Mobbin MD §2 (Stripe status cards, Square "Paid last 30 days", Xero tab counts): money first, tap to filter.
+  const head = useMemo(
+    () => billingHeadline(ready.map((l) => totals[l.id] ?? 0), notReady.map((l) => sumLines(buildInvoiceLines(l, data.accessorials))), data.invoices),
+    [ready, notReady, totals, data.invoices, data.accessorials],
+  );
   const [picked, setPicked] = useState<Set<string>>(new Set());
   useEffect(() => setPicked(new Set(ready.map((l) => l.id))), [ready.length]);
   const pickedTotal = [...picked].reduce((s, id) => s + (totals[id] ?? 0), 0);
@@ -75,6 +81,20 @@ export default function Billing() {
   return (
     <Screen safeTop footer={footer}>
       <H1 style={{ marginTop: 4 }}>Billing</H1>
+      <View style={[st.tiles, !wide && { flexWrap: 'wrap' }]}>
+        {([
+          ['ready', 'Ready to bill', head.ready, colors.green],
+          ['missing', 'Waiting on paperwork', head.needsWork, colors.amber],
+          ['sent', 'Outstanding', head.outstanding, colors.ink],
+          ['collections', head.overdueCount ? `Overdue · ${head.overdueCount}` : 'Overdue', head.overdue, head.overdue > 0 ? colors.red : colors.ink3],
+        ] as const).map(([k, label, amt, c]) => (
+          <Pressable key={k} accessibilityRole="button" accessibilityLabel={`${label} ${formatMoney(amt)}`} onPress={() => setTab(k as Tab)}
+            style={[st.tile, !wide && { minWidth: '46%' }, tab === k && st.tileOn]}>
+            <Muted>{label}</Muted>
+            <Body style={{ fontSize: 20, fontWeight: '800', color: c, fontVariant: ['tabular-nums'] }}>{formatMoney(amt)}</Body>
+          </Pressable>
+        ))}
+      </View>
       <Segmented<Tab>
         value={tab}
         onChange={setTab}
@@ -250,5 +270,8 @@ function invoiceTimeline(inv: Invoice) {
 }
 
 const st = StyleSheet.create({
+  tiles: { flexDirection: 'row', gap: 8 },
+  tile: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, gap: 2, backgroundColor: colors.surface },
+  tileOn: { borderColor: colors.accent, borderWidth: 2, padding: 11 },
   readyCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
 });

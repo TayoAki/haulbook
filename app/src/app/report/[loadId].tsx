@@ -21,11 +21,11 @@ const AMOUNT: AccessorialType[] = ['fuel', 'lumper', 'tonu'];
 /** Driver reports something that changes the final amount. Driver sees time, not dollars; the office prices it. */
 export default function ReportExtra() {
   // Plan 07: opened from a GPS visit, detention comes filled in with the recorded times.
-  const { loadId, visitId, arrivedAt: gpsIn, departedAt: gpsOut, place } = useLocalSearchParams<{ loadId: string; visitId?: string; arrivedAt?: string; departedAt?: string; place?: string }>();
+  const { loadId, visitId, arrivedAt: gpsIn, departedAt: gpsOut, place, type: startType } = useLocalSearchParams<{ loadId: string; visitId?: string; arrivedAt?: string; departedAt?: string; place?: string; type?: AccessorialType }>();
   const { data, load: getLoad, reportAccessorial } = useStore();
   const load = getLoad(loadId);
   const fromGps = !!(visitId && gpsIn && gpsOut);
-  const [type, setType] = useState<AccessorialType>('detention');
+  const [type, setType] = useState<AccessorialType>(startType ?? 'detention');
   const [arrivedAt, setArrived] = useState(fromGps ? gpsIn! : load?.deliveryAt ?? new Date().toISOString());
   const [departedAt, setDeparted] = useState(() => {
     if (fromGps) return gpsOut!;

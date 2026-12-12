@@ -2,7 +2,7 @@
 // that the API hands out; it is URL-restricted to HaulBook's domains in production). Native and "no token" use the
 // static map picture from the API instead (see the Map screen).
 import { useEffect, useRef } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import type { TruckOnMap, TruckState } from '../api/track';
 
 const GL_VERSION = '3.9.4';
@@ -41,11 +41,11 @@ const trailFeature = (trail: { lat: number; lng: number }[]) => ({
 });
 
 /** Zoom to show every truck. False when there's nothing to show yet. */
-function fit(gl: any, m: any, t: TruckOnMap[]) {
+function fit(gl: any, m: any, t: TruckOnMap[], duration = 0) {
   const pts = t.filter((x) => x.position).map((x) => [x.position!.lng, x.position!.lat]);
   if (!pts.length) return false;
   const b = pts.reduce((acc, p) => acc.extend(p), new gl.LngLatBounds(pts[0], pts[0]));
-  m.fitBounds(b, { padding: 60, maxZoom: 10, duration: 0 });
+  m.fitBounds(b, { padding: 60, maxZoom: 10, duration });
   return true;
 }
 
@@ -99,5 +99,17 @@ export function LiveMap({ token, style, trucks, selected, trail, onSelect, onFai
     if (t?.position) m.easeTo({ center: [t.position.lng, t.position.lat], zoom: Math.max(m.getZoom(), 8) });
   }, [trucks, selected, trail]);
 
-  return <View ref={box} style={{ height, borderRadius: 14, overflow: 'hidden' }} />;
+  // Mobbin MD §3 (Felt "Zoom to all drivers"): one tap back to the whole fleet after zooming into one truck.
+  const zoomAll = () => { const gl = (globalThis as any).mapboxgl; if (gl && map.current) fit(gl, map.current, latest.current.trucks, 600); };
+  return (
+    <View style={{ height }}>
+      <View ref={box} style={{ height, borderRadius: 14, overflow: 'hidden' }} />
+      {trucks.some((t) => t.position) ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom to all trucks" onPress={zoomAll}
+          style={{ position: 'absolute', left: 10, top: 10, backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: '#E2DED6' }}>
+          <Text style={{ fontWeight: '700', fontSize: 13, color: '#16181D' }}>Zoom to all trucks</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
 }

@@ -6,9 +6,10 @@ import { ApiError } from '../../api/http';
 import { ConfirmDialog, DispatchCard, MoveMenu, Toast, WarningLine, canDrag, isToday, rangeLabel, useDropTarget, type Dialog, type ToastMsg } from '../../components/dispatch';
 import { StatusPill } from '../../components/domain';
 import { SuggestPreview, SuggestionsPanel, SuggestionsSheet, hiddenError, hintText } from '../../components/truckMatch';
-import { Banner, Body, Button, Card, Empty, H1, HStack, Icon, Muted, Pill, Screen, Segmented, SectionTitle, useWide } from '../../components/ui';
+import { Banner, Body, Button, Card, Chips, Empty, H1, HStack, Icon, Muted, Pill, Screen, Segmented, SectionTitle, useWide } from '../../components/ui';
 import { addDay, dayIn, dayLabel, hoursText, layoutRow, mondayOf, precheck, whenIn, type RowKind, type Target } from '../../lib/dispatch';
-import { shortCity } from '../../lib/format';
+import { formatMoneyShort, shortCity } from '../../lib/format';
+import { boardDayTotals, boardRowTotals, countBy } from '../../lib/summaries';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import type { AppliedSuggestion, DispatchBoard, DispatchLoad, DispatchMove, DispatchOverlap, TruckCandidate, TruckMatchHint } from '../../types';
@@ -19,7 +20,7 @@ const HEAD_W = 210;
 const STATUS_TEXT = { off: 'Off', on_load: 'On load', available: 'Available' } as const;
 const STATUS_TONE = { off: 'neutral', on_load: 'accent', available: 'green' } as const;
 
-interface Row { id: string | null; label: string; sub: string; extra?: string; status?: keyof typeof STATUS_TEXT; dim?: boolean }
+interface Row { id: string | null; label: string; sub: string; extra?: string; status?: keyof typeof STATUS_TEXT; dim?: boolean; totals?: string }
 
 /** Dispatch board: rows = drivers (or trucks) plus Unassigned, columns = days. Drag a card to (re)assign on web. */
 export default function Dispatch() {
@@ -93,6 +94,15 @@ export default function Dispatch() {
       })),
     ];
   }, [board, kind]);
+  // Mobbin MD §1 (7shifts / Square totals, Deputy legend): money per day and per driver, status counts that filter.
+  const rateOf = (id: string) => data.loads.find((l) => l.id === id)?.rate ?? 0;
+  const [rowFilter, setRowFilter] = useState<'all' | keyof typeof STATUS_TEXT>('all');
+  const statusCounts = countBy(rows.filter((r) => r.status), (r) => r.status!);
+  const shownRows = rowFilter === 'all' ? rows : rows.filter((r) => !r.id || r.status === rowFilter);
+  const totalsText = (r: Row) => {
+    const t = boardRowTotals((board?.loads ?? []).filter((l) => (kind === 'driver' ? l.driverId : l.truckId) === r.id), rateOf);
+    return t.loads ? `${formatMoneyShort(t.revenue)} · ${t.miles.toLocaleString()} mi${t.rpm ? ` · $${t.rpm.toFixed(2)}/mi` : ''}` : undefined;
+  };
   const targets: Target[] = rows.map((r) => ({ kind, id: r.id, label: r.id ? r.label : kind === 'driver' ? 'Unassigned (no driver)' : 'No truck' }));
   const inRow = (r: Row) => (board?.loads ?? []).filter((l) => (kind === 'driver' ? l.driverId : l.truckId) === r.id || (kind === 'driver' && r.id !== null && l.coDriverId === r.id));
 
@@ -300,6 +310,12 @@ export default function Dispatch() {
           <Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} />
         </View>
         {controls}
+        {kind === 'driver' && board ? (
+          <Chips<'all' | keyof typeof STATUS_TEXT> value={rowFilter} onChange={setRowFilter} options={[
+            { value: 'all', label: `All drivers ${rows.length - 1}` },
+            ...(Object.keys(STATUS_TEXT) as (keyof typeof STATUS_TEXT)[]).map((k) => ({ value: k, label: `${STATUS_TEXT[k]} ${statusCounts[k] ?? 0}` })),
+          ]} />
+        ) : null}
         {selection}
         {suggestions}
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>
@@ -309,12 +325,13 @@ export default function Dispatch() {
               {dayList.map((d) => (
                 <View key={d} style={[st.dayHead, board && isToday(d, board.timeZone) && st.todayHead]}>
                   <Text style={[st.headText, board && isToday(d, board.timeZone) && { color: colors.accent }]}>{dayLabel(d)}</Text>
+                  {board ? (() => { const t = boardDayTotals(board.loads, d, rateOf); return t.loads ? <Text style={st.headSub} numberOfLines={1}>{`${t.loads} ${t.loads === 1 ? 'load' : 'loads'} · ${formatMoneyShort(t.revenue)}`}</Text> : <Text style={st.headSub}>—</Text>; })() : null}
                 </View>
               ))}
             </View>
             {board && rows.length === 1 && !board.loads.length ? <Empty icon="people-outline" title="No drivers yet" body="Add drivers in Drivers, then book loads." /> : null}
-            {rows.map((r) => (
-              <BoardRow key={r.id ?? 'none'} row={r} loads={inRow(r)} dayList={dayList} tz={board?.timeZone ?? tz} hints={hints}
+            {shownRows.map((r) => (
+              <BoardRow key={r.id ?? 'none'} row={{ ...r, totals: r.id ? totalsText(r) : undefined }} loads={inRow(r)} dayList={dayList} tz={board?.timeZone ?? tz} hints={hints}
                 selected={selected} dragging={dragging}
                 onSelect={(id) => setSelected((s) => (s === id ? null : id))}
                 onDragStart={setDragging} onDragEnd={() => setDragging(null)}
@@ -341,6 +358,7 @@ function BoardRow({ row, loads, dayList, tz, hints, selected, dragging, onSelect
       <View style={[st.rowHead, { width: HEAD_W }, row.dim && { opacity: 0.55 }]}>
         <Text style={st.rowName} numberOfLines={1}>{row.label}</Text>
         <Muted numberOfLines={1}>{row.sub}</Muted>
+        {row.totals ? <Text style={st.rowTotals} numberOfLines={1}>{row.totals}</Text> : null}
         <HStack gap={6} style={{ flexWrap: 'wrap' }}>
           {row.status ? <Pill label={STATUS_TEXT[row.status]} tone={STATUS_TONE[row.status]} /> : null}
           {row.extra ? <Muted style={{ fontSize: 11 }}>{row.extra}</Muted> : null}
@@ -373,6 +391,8 @@ const st = StyleSheet.create({
   head: { paddingHorizontal: 12, paddingVertical: 8, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.line },
   dayHead: { flex: 1, paddingHorizontal: 8, paddingVertical: 8, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line },
   todayHead: { backgroundColor: colors.accentSoft },
+  headSub: { fontSize: 11, fontWeight: '600', color: colors.ink3, marginTop: 2, fontVariant: ['tabular-nums'] },
+  rowTotals: { fontSize: 12, fontWeight: '700', color: colors.ink2, fontVariant: ['tabular-nums'] },
   headText: { fontSize: 12, fontWeight: '700', color: colors.ink2, textTransform: 'uppercase', letterSpacing: 0.5 },
   row: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   rowHover: { backgroundColor: colors.accentSoft },

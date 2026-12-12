@@ -7,6 +7,8 @@ import { trackApi, type MapData, type TruckCard as Card_, type TruckOnMap, type 
 import { LiveMap, STATE_COLOR } from '../../components/truckMap';
 import { Banner, Body, Button, Card, Chips, Empty, Field, H1, H2, HStack, Icon, Muted, Pill, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
+import { isTrackOffice } from '../../api/track';
+import { SetupChecklist } from '../../components/SetupChecklist';
 import { colors, radius } from '../../theme';
 
 type Filter = 'all' | TruckState;
@@ -115,6 +117,7 @@ export default function MapScreen() {
 
   const notes = d ? (
     <>
+      {isTrackOffice(data.plan) ? <SetupChecklist /> : null}
       {!d.sources.eldConnected && !d.sources.shareOnDuty ? <Banner tone="amber" title="No location source yet" body="Connect your ELD in Settings, or turn on “Share location while on duty” so drivers' phones send their location." /> : null}
       {err ? <Banner tone="red" title="Map not updated" body={err} /> : null}
     </>

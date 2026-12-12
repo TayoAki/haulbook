@@ -13,6 +13,7 @@ import { colors } from '../../theme';
 import { IftaReminderBanner } from '../../components/ifta';
 import { TodayDetentionAndPages } from '../../components/detention';
 import { TodayBilling } from '../../components/TodayBilling';
+import { SetupChecklist } from '../../components/SetupChecklist';
 
 export default function Today() {
   const { data, readinessOf, session } = useStore();
@@ -97,6 +98,7 @@ export default function Today() {
         actions={<><Button small variant="secondary" title="End-of-day summary" icon="mail-unread-outline" onPress={() => router.push('/eod')} /><Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} /></>}
       >
         {payWarnings}
+        <SetupChecklist />
         <IftaReminderBanner />
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Stat icon="file-tray-full-outline" tone={scans.length ? 'accent' : 'neutral'} value={String(scans.length)} style={{ minWidth: 0 }} label="Scans to review" onPress={() => router.push('/inbox')} />
@@ -164,6 +166,7 @@ export default function Today() {
         </Pressable>
       </HStack>
 
+      <SetupChecklist />
       <IftaReminderBanner />
       {(data.plan?.notices ?? []).map((n) => (
         <Banner key={n.kind} tone={n.kind === 'payment' || data.plan?.status === 'expired' ? 'red' : 'amber'} title={n.text} action="See plan" onAction={() => router.push('/plan')} />

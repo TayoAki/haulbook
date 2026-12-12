@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { AccessorialSummary, StatusPill } from '../../components/domain';
 import { DetentionOffers, VisitBadges, openInMaps, useLoadStops, visitText } from '../../components/gps';
-import { Banner, Body, Button, Card, Empty, HStack, Icon, Muted, Progress, Screen, SectionTitle } from '../../components/ui';
+import { Banner, Body, Button, Card, Empty, HStack, Icon, Muted, Pill, Progress, Screen, SectionTitle } from '../../components/ui';
 import { t } from '../../lib/i18n';
 import { TripLocation } from '../../lib/tripLocation';
 import type { Level } from '../../lib/tripLocationCore';
@@ -15,6 +15,7 @@ import { getApi } from '../../api';
 import { colors, radius } from '../../theme';
 import type { DocType } from '../../types';
 import { canOfferEsign } from '../../lib/esignCore';
+import { missingDocs, nextAction, nextAppointment, requiredDocs, stopCounter } from '../../lib/tripFlow';
 
 const STEPS = ['Assigned', 'Picked up', 'Delivered', 'Paperwork'];
 
@@ -72,18 +73,30 @@ export default function Trip() {
     TripLocation.watchStops(true).catch(() => undefined);
     if (bolEsign && !hasBol) scan('bol');
   };
+  // Mobbin MD §5/§6: one button walks the load; the paperwork list says what's still needed.
+  const visitAt = (key: string) => gps?.visits.filter((x) => x.stopKey === key).pop();
+  const extraTypes = extras.map((a) => a.type as string);
+  const needed = requiredDocs(extraTypes, { bolRequired: bolEsign });
+  const haveTypes = data.documents.filter((d) => d.loadId === load.id).map((d) => d.type);
+  const missing = missingDocs(needed, haveTypes);
+  const action = nextAction({ status: load.status, recording, arrivedPickup: !!visitAt('pickup')?.arrivedAt, arrivedDelivery: !!visitAt('delivery')?.arrivedAt, hasPod: !!pod, podBad: !!podBad, missing });
+  const appt = nextAppointment(load, fmtDayTime, shortCity);
+  const counter = stopCounter(load.status, (load.stops ?? []).length);
+  const onAction = () => {
+    if (action.kind === 'arrive') return tap(action.stopKey, 'arrive', action.stopKey === 'pickup' ? load.pickupCity : load.deliveryCity);
+    if (action.kind === 'picked_up') return pickedUp();
+    if (action.kind === 'delivered') { delivered(); return scan('pod'); }
+    if (action.kind === 'scan') return scan(action.doc);
+  };
   const delivered = async () => { await updateLoad(load.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); TripLocation.watchStops(true).catch(() => undefined); };
 
   return (
     <Screen
       footer={
-        load.status === 'booked' ? (
-          <Button title={t("I've picked up")} icon="cube-outline" variant="dark" onPress={pickedUp} />
-        ) : load.status === 'in_transit' ? (
-          <Button title={t("I've delivered")} icon="flag-outline" onPress={() => { delivered(); scan('pod'); }} />
-        ) : !pod || podBad ? (
-          <Button title={podBad ? 'Rescan the POD' : 'Scan the signed POD'} icon="camera" onPress={() => scan('pod')} />
-        ) : undefined
+        action.kind === 'done' ? undefined : (
+          <Button title={t(action.label)} icon={action.icon as never} variant={action.kind === 'picked_up' ? 'dark' : undefined}
+            loading={action.kind === 'arrive' && tapping === `${action.stopKey}:arrive`} onPress={onAction} />
+        )
       }
     >
       <Stack.Screen options={{ title: `#${load.loadNumber}` }} />
@@ -91,6 +104,12 @@ export default function Trip() {
         <Muted>{data.brokers.find((b) => b.id === load.brokerId)?.name}</Muted>
         <StatusPill status={load.status} />
       </HStack>
+      {appt ? (
+        <View style={st.appt}>
+          <Text style={st.apptText}>{appt.when ? `${t(appt.verb)} by ${appt.when}` : t(appt.verb)}</Text>
+          <Text style={st.apptSub}>{`${appt.where} · ${t('Stop')} ${counter.at} ${t('of')} ${counter.of}`}</Text>
+        </View>
+      ) : null}
       <Progress steps={STEPS} current={step} />
 
       {bolEsign && !hasBol && load.status === 'in_transit' ? (
@@ -195,6 +214,9 @@ export default function Trip() {
       {load.notes ? <Card><Muted>From dispatch</Muted><Body>{load.notes}</Body></Card> : null}
 
       <SectionTitle title="My paperwork" />
+      {missing.length && load.status !== 'booked' ? (
+        <Muted>{`${t('Still needed')}: ${missing.map((m) => DOC_LABELS[m]).join(', ')}`}</Muted>
+      ) : load.status === 'delivered' ? <Muted>{t('All paperwork is in. Nothing else needed.')}</Muted> : null}
       <Card style={{ paddingVertical: 4 }}>
         {(['pod', 'bol', 'lumper', 'scale'] as DocType[]).map((t, i, arr) => {
           const d = docs.find((x) => x.type === t);
@@ -202,7 +224,7 @@ export default function Trip() {
             <View key={t} style={[st.doc, i < arr.length - 1 && st.line]}>
               <Icon name={d ? 'checkmark-circle' : t === 'pod' ? 'alert-circle-outline' : 'ellipse-outline'} size={20} color={d ? colors.green : t === 'pod' && load.status === 'delivered' ? colors.red : colors.ink3} />
               <View style={{ flex: 1 }}>
-                <Body style={{ fontWeight: '600' }}>{DOC_LABELS[t]}</Body>
+                <HStack gap={6}><Body style={{ fontWeight: '600' }}>{DOC_LABELS[t]}</Body>{!d && needed.includes(t) && load.status === 'delivered' ? <Pill label="Missing" tone="red" /> : null}</HStack>
                 <Muted>{d ? `${d.pages.length} ${d.pages.length === 1 ? 'page' : 'pages'} sent` : t === 'pod' ? 'Needed to get paid' : 'Only if you have one'}</Muted>
               </View>
               <Button small variant={d ? 'ghost' : 'secondary'} title={d ? 'Add' : 'Scan'} icon="camera-outline" onPress={() => scan(t)} />
@@ -211,6 +233,17 @@ export default function Trip() {
         })}
       </Card>
 
+      {load.status === 'delivered' ? (
+        // Mobbin MD §5 Grab rating chips: quick taps that open the report form filled in.
+        <Card style={{ gap: 8 }}>
+          <Body style={{ fontWeight: '700' }}>{t('Anything to report on this load?')}</Body>
+          <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+            {([['detention', 'Waited too long'], ['lumper', 'Paid a lumper'], ['layover', 'Layover'], ['extra_stop', 'Extra stop'], ['early_late', 'Early or late']] as const).map(([type, label]) => (
+              <Button key={type} small variant="secondary" title={t(label)} onPress={() => router.push({ pathname: '/report/[loadId]', params: { loadId: load.id, type } })} />
+            ))}
+          </HStack>
+        </Card>
+      ) : null}
       <SectionTitle title="Extras on this load" />
       {extras.map((a) => (
         <Card key={a.id}><AccessorialSummary a={a} showMoney={false} /></Card>
@@ -222,6 +255,9 @@ export default function Trip() {
 }
 
 const st = StyleSheet.create({
+  appt: { gap: 2 },
+  apptText: { fontSize: 22, fontWeight: '800', color: colors.ink },
+  apptSub: { fontSize: 14, color: colors.ink2, fontWeight: '600' },
   pu: { backgroundColor: colors.navy, borderRadius: radius.lg, padding: 14 },
   puText: { fontSize: 30, fontWeight: '800', color: '#fff', letterSpacing: 1.5, fontVariant: ['tabular-nums'] },
   stop: { gap: 10, paddingVertical: 12 },

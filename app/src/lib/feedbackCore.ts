@@ -51,6 +51,8 @@ const ES: Record<string, string> = {
   'your screenshot': 'su captura',
   'your name and company': 'su nombre y empresa',
   'Thanks! We got it.': '¡Gracias! Lo recibimos.',
+  'Thanks! We got it. We read every one.': '¡Gracias! Lo recibimos. Leemos cada mensaje.',
+  "Thanks! We got it. We read every one, and replies show in Settings › Feedback you've sent.": '¡Gracias! Lo recibimos. Leemos cada mensaje y las respuestas aparecen en Ajustes › Comentarios enviados.',
   'Sent (demo)': 'Enviado (demo)',
   'Saved on this phone. It sends by itself when you have signal.': 'Guardado en este teléfono. Se envía solo cuando tenga señal.',
   'Tell us what you would like to see or change.': 'Díganos qué le gustaría ver o cambiar.',

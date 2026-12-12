@@ -204,7 +204,8 @@ function FeedbackSheet({ publicForm, context, onClose }: { publicForm: boolean; 
         const r = await feedbackApi.send(session, payload, shot);
         if (r.demo) return setDone({ text: ft('Sent (demo)', L), tone: 'green' });
       }
-      setDone({ text: ft('Thanks! We got it.', L), tone: 'green' });
+      // Mobbin MD §11 (Klaviyo, Dropbox Dash): say what happens next.
+      setDone({ text: session?.role === 'office' && !publicForm ? ft("Thanks! We got it. We read every one, and replies show in Settings › Feedback you've sent.", L) : ft('Thanks! We got it. We read every one.', L), tone: 'green' });
     } catch (e) {
       // No signal: the phone keeps it in the outbox and sends it later (same key, so no duplicates).
       if (e instanceof ApiError && e.status === 0 && session?.mode === 'live' && !publicForm) {

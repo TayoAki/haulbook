@@ -9,7 +9,18 @@ import type { DocPage } from '../types';
  */
 export async function capturePage(source: 'camera' | 'library'): Promise<DocPage | null> {
   if (source === 'camera' && Platform.OS !== 'web') {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    // Mobbin MD §6 (Expensify "Take a photo — camera access is required"): explain before the phone's own prompt, once.
+    const now = await ImagePicker.getCameraPermissionsAsync();
+    if (!now.granted && now.canAskAgain && now.status === 'undetermined') {
+      const go = await new Promise<boolean>((resolve) => Alert.alert(
+        'Scan paperwork with your camera',
+        'HaulBook uses the camera only when you tap Scan, to photograph a POD, BOL or receipt for this load. Next, your phone will ask to allow it.',
+        [{ text: 'Not now', style: 'cancel', onPress: () => resolve(false) }, { text: 'Continue', onPress: () => resolve(true) }],
+        { cancelable: true, onDismiss: () => resolve(false) },
+      ));
+      if (!go) return null;
+    }
+    const perm = now.granted ? now : await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
       Alert.alert('Camera access needed', 'Turn on camera access in Settings to scan paperwork.');
       return null;

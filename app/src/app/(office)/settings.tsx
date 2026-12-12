@@ -1,3 +1,4 @@
+import type { Settings as SettingsT } from '../../types';
 import { BOARD_NAMES, boardUrl, fleetBoards } from '../../lib/format';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -308,17 +309,30 @@ export default function Settings() {
       </Card>
 
       <SectionTitle title="Connections" />
+      {/* Mobbin MD §9 (Mintlify "Enabled / Available", Dropbox Dash "My apps (4)"): what's connected first, then the rest grouped by job. */}
+      <Card style={{ gap: 8 }}>
+        <HStack gap={6} style={{ flexWrap: 'wrap' }}>
+          <Body style={{ fontWeight: '700' }}>Connected</Body>
+          {connectedNames(s).length ? connectedNames(s).map((n) => <Pill key={n} label={n} tone="green" icon="checkmark-circle" />) : <Muted>Nothing yet</Muted>}
+        </HStack>
+        <Muted>Everything below is optional. Grouped by what it helps with.</Muted>
+      </Card>
       <Card style={{ paddingVertical: 0 }}>
-        <QuickBooksRows s={s} live={live} wide={wide} />
+        <GroupLabel text="Location and hours" />
         <Row
           label="ELD (Samsara, Motive, Geotab)"
           sub={s.integrations.eld?.connected.length ? `Connected: ${s.integrations.eld.connected.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Truck location, detention times, hours and IFTA miles` : 'Optional. Truck location, detention times, hours left and IFTA miles'}
           icon="hardware-chip-outline"
           onPress={() => router.push('/eld')}
         />
+        <GroupLabel text="Accounting" />
+        <QuickBooksRows s={s} live={live} wide={wide} />
+        <GroupLabel text="Fuel and routing" />
         <Row label="Fuel cards" sub="Link cards to drivers, import statements, fuel off owner-operator pay" icon="card-outline" onPress={() => router.push('/fuel-cards')} />
         <Row label="Routes" sub="Daily multi-drop routes, stop order, fuel and toll costs" icon="git-network-outline" onPress={() => router.push('/routes')} />
+ <GroupLabel text="Paperwork" />
         <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
+        <GroupLabel text="Load boards" />
         {BOARDS.map((b) => {
           const used = fleetBoards(s).includes(b);
           return (
@@ -336,6 +350,7 @@ export default function Settings() {
             />
           );
         })}
+        <GroupLabel text="Reports and tax" />
         <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} />
         <Row label="IFTA fuel tax" sub={s.ifta ? 'Drivers scan fuel receipts. Quarterly worksheet, gaps and audit pack. You file with your base state.' : 'Off. Turn on to collect fuel receipts and build the quarterly worksheet.'} icon="calculator-outline"
           right={<Toggle value={!!s.ifta} onChange={(v) => updateSettings({ ifta: v })} />} />
@@ -377,4 +392,20 @@ export default function Settings() {
       {body}
     </Screen>
   );
+}
+
+function GroupLabel({ text }: { text: string }) {
+  return <Muted style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase', paddingTop: 14, paddingBottom: 2 }}>{text}</Muted>;
+}
+
+/** Names for the "Connected" line: only things that are switched on or linked. */
+function connectedNames(s: SettingsT): string[] {
+  const out: string[] = [];
+  for (const p of s.integrations.eld?.connected ?? []) out.push(p[0].toUpperCase() + p.slice(1));
+  if (s.integrations.quickbooks) out.push('QuickBooks');
+  if (s.integrations.ai) out.push('AI reading');
+  for (const b of fleetBoards(s)) out.push(BOARD_NAMES[b]);
+  if (s.ifta) out.push('IFTA');
+  if (s.shareOnDuty) out.push('Phone location');
+  return out;
 }
