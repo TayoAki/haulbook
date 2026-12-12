@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -27,6 +27,12 @@ export const Icon = ({ name, size = 20, color = colors.ink }: { name: IconName; 
 
 // ---------------------------------------------------------------- layout
 
+/**
+ * Something a phone layout wants at the top of every tab's content (the Feedback link), in the page flow so it
+ * scrolls with the page and never covers a button. Wide screens and pushed screens don't provide it.
+ */
+export const ScreenTopContext = createContext<ReactNode>(null);
+
 export function Screen({
   children,
   footer,
@@ -44,12 +50,15 @@ export function Screen({
   maxWidth?: number;
 }) {
   const cap = { maxWidth, width: '100%' as const, alignSelf: 'center' as const };
+  const top = useContext(ScreenTopContext);
+  const topRow = top ? <View style={s.topRow}>{top}</View> : null;
   const body = scroll ? (
     <ScrollView contentContainerStyle={[s.content, cap, contentStyle]} keyboardShouldPersistTaps="handled">
+      {topRow}
       {children}
     </ScrollView>
   ) : (
-    <View style={[s.content, cap, { flex: 1 }, contentStyle]}>{children}</View>
+    <View style={[s.content, cap, { flex: 1 }, contentStyle]}>{topRow}{children}</View>
   );
   return (
     <SafeAreaView style={s.screen} edges={safeTop ? ['top'] : []}>
@@ -425,6 +434,7 @@ export const s = StyleSheet.create({
   inputText: { flex: 1, fontSize: 16, color: colors.ink, paddingVertical: 12 },
   affix: { fontSize: 16, color: colors.ink3, marginHorizontal: 2 },
   progSeg: { flex: 1, height: 4, borderRadius: 2, backgroundColor: colors.line },
+  topRow: { alignItems: 'flex-end', marginBottom: -6 },
   progLabel: { flex: 1, fontSize: 11, fontWeight: '600', color: colors.ink3 },
   progLabelIn: { fontSize: 11, fontWeight: '600', color: colors.ink3 },
   paper: { backgroundColor: '#FCFCFA', borderRadius: 4, borderWidth: 1, borderColor: colors.line, padding: 6, gap: 4, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },

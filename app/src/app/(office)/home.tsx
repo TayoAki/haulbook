@@ -22,6 +22,8 @@ export default function Today() {
   const now = new Date();
   const delivered = data.loads.filter((l) => l.status === 'delivered');
   const ready = delivered.filter((l) => readinessOf(l).ready);
+  // One number in the tile (dollars), the count in the label, so it doesn't wrap on a phone.
+  const readyTotal = ready.reduce((sum, l) => sum + sumLines(buildInvoiceLines(l, data.accessorials)), 0);
   const missing = delivered.filter((l) => readinessOf(l).missingDocs.length > 0);
   const pending = data.accessorials.filter((a) => a.status === 'pending');
   const rolling = data.loads.filter((l) => l.status === 'in_transit');
@@ -104,7 +106,7 @@ export default function Today() {
         <IftaReminderBanner />
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Stat icon="file-tray-full-outline" tone={scans.length ? 'accent' : 'neutral'} value={String(scans.length)} style={{ minWidth: 0 }} label="Scans to review" onPress={() => router.push('/inbox')} />
-        <Stat icon="checkmark-done" tone="green" value={ready.length ? `${ready.length} · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}` : '0'} style={{ minWidth: 0 }} label="Ready to invoice" onPress={() => router.push('/billing')} />
+        <Stat icon="checkmark-done" tone="green" value={ready.length ? formatMoneyShort(readyTotal) : '0'} style={{ minWidth: 0 }} label={ready.length ? `${ready.length} ready to invoice` : 'Ready to invoice'} onPress={() => router.push('/billing')} />
           <Stat icon="document-outline" tone={missing.length ? 'red' : 'neutral'} value={String(missing.length)} style={{ minWidth: 0 }} label="Missing paperwork" onPress={() => router.push({ pathname: '/billing', params: { tab: 'missing' } })} />
           <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} style={{ minWidth: 0 }} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
           <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} style={{ minWidth: 0 }} label="On the road" onPress={() => router.push('/schedule')} />
@@ -178,7 +180,7 @@ export default function Today() {
 
       <View style={st.grid}>
         {scans.length ? <Stat icon="file-tray-full-outline" tone="accent" value={String(scans.length)} label="Scans to review" onPress={() => router.push('/inbox')} /> : null}
-        <Stat icon="checkmark-done" tone="green" value={ready.length ? `${ready.length} · ${formatMoneyShort(ready.reduce((s, l) => s + sumLines(buildInvoiceLines(l, data.accessorials)), 0))}` : '0'} label="Ready to invoice" onPress={() => router.push('/billing')} />
+        <Stat icon="checkmark-done" tone="green" value={ready.length ? formatMoneyShort(readyTotal) : '0'} label={ready.length ? `${ready.length} ready to invoice` : 'Ready to invoice'} onPress={() => router.push('/billing')} />
         <Stat icon="document-outline" tone={missing.length ? 'red' : 'neutral'} value={String(missing.length)} label="Missing paperwork" onPress={() => router.push({ pathname: '/billing', params: { tab: 'missing' } })} />
         <Stat icon="time-outline" tone={pending.length ? 'amber' : 'neutral'} value={String(pending.length)} label="Extras to review" onPress={pending.length ? () => router.push(`/extra/${pending[0].id}`) : undefined} />
         <Stat icon="navigate-outline" tone="accent" value={String(rolling.length)} label="On the road" onPress={() => router.push('/schedule')} />

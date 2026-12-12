@@ -73,7 +73,15 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
 
   const actions = (
     <HStack gap={8} style={{ flexWrap: 'wrap' }}>
-      <Button small title="Accept" icon="checkmark" disabled={!doc.loadId} loading={busy === 'accept'} onPress={() => act('accept', { reviewStatus: 'accepted' })} />
+      {/* Not matched yet: say what to do instead of showing a faded Accept that looks broken. */}
+      {doc.loadId ? (
+        <Button small title="Accept" icon="checkmark" loading={busy === 'accept'} onPress={() => act('accept', { reviewStatus: 'accepted' })} />
+      ) : (
+        <View accessibilityRole="text" accessibilityLabel="Pick a load to accept this scan" style={st.pickFirst}>
+          <Icon name={wide ? 'arrow-forward' : 'arrow-down'} size={15} color={colors.amber} />
+          <Text style={st.pickFirstText}>{wide ? 'Pick a load on the right to accept' : 'Pick a load below to accept'}</Text>
+        </View>
+      )}
       <Button small variant="secondary" title="Ask for rescan" icon="camera-reverse-outline" onPress={() => setMode('rescan')} />
       <Button small variant="danger" title="Reject" onPress={() => setMode('reject')} />
     </HStack>
@@ -261,6 +269,8 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
 const st = StyleSheet.create({
   head: { gap: 10 },
   viewerPane: { backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, padding: 16 },
+  pickFirst: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 36, borderRadius: radius.md, backgroundColor: colors.amberSoft },
+  pickFirstText: { fontSize: 13, fontWeight: '700', color: colors.ink },
   pageBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.line },
   link: { color: colors.accent, fontWeight: '700', fontSize: 14 },
   ocr: { fontFamily: 'monospace', fontSize: 12, color: colors.ink2, backgroundColor: colors.surfaceAlt, padding: 10, borderRadius: 8 },

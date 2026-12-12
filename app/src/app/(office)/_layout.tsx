@@ -1,11 +1,10 @@
 import { Redirect, usePathname } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackButton } from '../../components/Feedback';
 import { isTrackOffice } from '../../api/track';
 import { Sidebar, type NavItem } from '../../components/Sidebar';
-import { Icon, type IconName } from '../../components/ui';
+import { Icon, ScreenTopContext, type IconName } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { WIDE, colors } from '../../theme';
 
@@ -23,7 +22,6 @@ export default function OfficeLayout() {
   const { ready: loaded, session, data, readinessOf } = useStore();
   const { width } = useWindowDimensions();
   const path = usePathname();
-  const insets = useSafeAreaInsets();
   // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
   if (!loaded) return null;
   if (session?.role !== 'office') return <Redirect href="/" />;
@@ -61,7 +59,14 @@ export default function OfficeLayout() {
     { name: 'editor-pdf', label: 'HaulBook PDF', icon: 'document-attach-outline', section: 'Tools', href: '/editor/pdf' },
   ];
 
+  // A hidden tab button still gets a stretching wrapper, so the 5 phone tabs were squeezed into 11 slots
+  // ("To…", "Inb…"). Hiding the wrapper too gives them the full width.
+  const phoneHidden = wide ? {} : { tabBarButton: () => null, tabBarItemStyle: { display: 'none' as const } };
+
   return (
+    // Phones: the Feedback link sits at the top of each tab's content (in the page flow), so it never covers the
+    // screen's own buttons like Today's "+". Wide screens have it in the sidebar footer.
+    <ScreenTopContext.Provider value={wide ? null : <FeedbackButton variant="icon" />}>
     <View style={{ flex: 1 }}>
     <Tabs
       tabBar={wide ? (props) => <Sidebar {...props} items={items} cta={track ? { label: 'Add a truck', href: '/trucks?add=1' } : undefined} /> : undefined}
@@ -71,27 +76,29 @@ export default function OfficeLayout() {
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.ink3,
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.line },
-        tabBarLabelStyle: { fontWeight: '600' },
+        // Label under the icon on phones: beside it, five tabs cut the labels to "To…", "Inb…".
+        tabBarLabelPosition: wide ? undefined : 'below-icon',
+        tabBarLabelStyle: { fontWeight: '600', fontSize: 11 },
+        tabBarBadgeStyle: { fontSize: 10, minWidth: 16, height: 16, lineHeight: 16, borderRadius: 8 },
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >
       {/* Track plan: Map and Trucks are its first tabs; the full office's screens are hidden (href null). */}
-      <Tabs.Screen name="map" options={{ title: 'Map', tabBarIcon: tab('map-outline'), ...(track ? {} : { tabBarButton: wide && mapOn ? undefined : () => null }) }} />
-      <Tabs.Screen name="trucks" options={{ title: 'Trucks', tabBarIcon: tab('bus-outline'), ...(track ? {} : { tabBarButton: wide ? undefined : () => null }) }} />
+      <Tabs.Screen name="map" options={{ title: 'Map', tabBarIcon: tab('map-outline'), ...(track ? {} : (wide && mapOn ? {} : phoneHidden)) }} />
+      <Tabs.Screen name="trucks" options={{ title: 'Trucks', tabBarIcon: tab('bus-outline'), ...(track ? {} : { ...phoneHidden }) }} />
       <Tabs.Screen name="home" options={{ title: 'Today', tabBarIcon: tab('today-outline'), tabBarBadge: toReview || undefined, ...(track ? { href: null } : {}) }} />
       <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tab('file-tray-full-outline'), tabBarBadge: inbox || undefined, ...(track ? { href: null } : {}) }} />
       <Tabs.Screen name="schedule" options={{ title: 'Loads', tabBarIcon: tab('calendar-outline'), ...(track ? { href: null } : {}) }} />
       <Tabs.Screen name="billing" options={{ title: 'Billing', tabBarIcon: tab('receipt-outline'), tabBarBadge: ready || undefined, ...(track ? { href: null } : {}) }} />
-      <Tabs.Screen name="drivers" options={{ title: 'Drivers', tabBarIcon: tab('people-outline'), ...(track ? {} : { tabBarButton: wide ? undefined : () => null }) }} />
+      <Tabs.Screen name="drivers" options={{ title: 'Drivers', tabBarIcon: tab('people-outline'), ...(track ? {} : { ...phoneHidden }) }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: tab('settings-outline') }} />
       {/* Reached from Settings on phones (no tab button there), from the sidebar on wide screens. A null href would make
           the route unreachable on phones, so only the button is hidden. */}
-      <Tabs.Screen name="brokers" options={track ? { title: 'Brokers', href: null } : { title: 'Brokers', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('business-outline') }} />
-      <Tabs.Screen name="dispatch" options={track ? { title: 'Dispatch', href: null } : { title: 'Dispatch', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('grid-outline') }} />
-      <Tabs.Screen name="documents" options={track ? { title: 'Documents', href: null } : { title: 'Documents', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('folder-open-outline') }} />
+      <Tabs.Screen name="brokers" options={track ? { title: 'Brokers', href: null } : { title: 'Brokers', ...phoneHidden, tabBarIcon: tab('business-outline') }} />
+      <Tabs.Screen name="dispatch" options={track ? { title: 'Dispatch', href: null } : { title: 'Dispatch', ...phoneHidden, tabBarIcon: tab('grid-outline') }} />
+      <Tabs.Screen name="documents" options={track ? { title: 'Documents', href: null } : { title: 'Documents', ...phoneHidden, tabBarIcon: tab('folder-open-outline') }} />
     </Tabs>
-    {/* Phones: Feedback in the top-right of every office tab (wide screens have it in the sidebar footer). */}
-    {!wide ? <View style={{ position: 'absolute', top: insets.top + 10, right: 14 }}><FeedbackButton variant="icon" /></View> : null}
     </View>
+    </ScreenTopContext.Provider>
   );
 }

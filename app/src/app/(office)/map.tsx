@@ -1,11 +1,11 @@
 // Map (Track plan, and Fleet and up): every truck, where it is, from which source and how fresh. Click a truck for
 // its card: driver, last position, speed, today's trail (or another day's), and a tracking link to share.
 // Web with MAPBOX_PUBLIC_TOKEN: live Mapbox GL map. Otherwise (native, or no token): the API's map picture + the list.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Image, Linking, Platform, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import { trackApi, type MapData, type TruckCard as Card_, type TruckOnMap, type TruckState } from '../../api/track';
 import { LiveMap, STATE_COLOR } from '../../components/truckMap';
-import { Banner, Body, Button, Card, Chips, Empty, Field, H1, H2, HStack, Icon, Muted, Pill, useWide } from '../../components/ui';
+import { Banner, Body, Button, Card, Chips, Empty, Field, H1, H2, HStack, Icon, Muted, Pill, ScreenTopContext, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { isTrackOffice } from '../../api/track';
 import { SetupChecklist } from '../../components/SetupChecklist';
@@ -29,6 +29,7 @@ function nearText(p: TruckOnMap['position']) {
 export default function MapScreen() {
   const { session, data } = useStore();
   const wide = useWide();
+  const topLink = useContext(ScreenTopContext);
   const token = session?.mode === 'live' ? session.token ?? null : null;
   const [d, setD] = useState<MapData | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -143,7 +144,8 @@ export default function MapScreen() {
     );
   }
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 56, gap: 12 }}>
+    <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+      {topLink ? <View style={{ alignItems: 'flex-end', marginBottom: -6 }}>{topLink}</View> : null}
       {header}
       {notes}
       {mapBox}

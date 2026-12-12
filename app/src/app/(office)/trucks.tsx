@@ -10,6 +10,19 @@ import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 
 type Truck = Awaited<ReturnType<typeof trackApi.trucks>>['trucks'][number];
+/**
+ * Offline demo: the sample company's trucks, made from its drivers' trucks plus a spare out of service,
+ * so the screen shows what it does instead of a dead end. Changes stay on this screen only.
+ */
+function demoTrucks(drivers: { id: string; truck?: string }[]): Truck[] {
+  const out: Truck[] = drivers.filter((d) => d.truck).map((d, i) => {
+    const [unit, model] = (d.truck ?? '').split(' · ');
+    return { id: `demo-t${i + 1}`, unit, plate: model, active: true, driverIds: [d.id], eldProvider: i < 2 ? 'motive' : null };
+  });
+  out.push({ id: 'demo-spare', unit: 'Truck 21', plate: 'Spare · Peterbilt 579', active: false, driverIds: [], eldProvider: null });
+  return out;
+}
+
 const money = (c: number) => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
 
 export default function Trucks() {
@@ -17,7 +30,8 @@ export default function Trucks() {
   const wide = useWide();
   const params = useLocalSearchParams<{ add?: string }>();
   const token = session?.mode === 'live' ? session.token ?? null : null;
-  const [list, setList] = useState<Truck[] | null>(null);
+  const demo = !token;
+  const [list, setList] = useState<Truck[] | null>(() => (token ? null : demoTrucks(data.drivers)));
   const [adding, setAdding] = useState(params.add === '1');
   const [f, setF] = useState({ unit: '', vin: '', plate: '' });
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,13 +59,16 @@ export default function Trucks() {
       setBusy(null);
     }
   }
-  const add = () => run('add', (c) => trackApi.addTruck(token!, { unit: f.unit, vin: f.vin || undefined, plate: f.plate || undefined, confirmExtraTruck: c }), () => { setAdding(false); setF({ unit: '', vin: '', plate: '' }); });
+  // Offline demo: the same actions on this screen's own list.
+  const demoAdd = () => { setList((l) => [...(l ?? []), { id: `demo-${Date.now()}`, unit: f.unit.trim(), vin: f.vin || undefined, plate: f.plate || undefined, active: true, driverIds: [], eldProvider: null }]); setAdding(false); setF({ unit: '', vin: '', plate: '' }); };
+  const demoToggle = (id: string) => setList((l) => (l ?? []).map((t) => (t.id === id ? { ...t, active: !t.active } : t)));
+  const add = () => demo ? demoAdd() : run('add', (c) => trackApi.addTruck(token!, { unit: f.unit, vin: f.vin || undefined, plate: f.plate || undefined, confirmExtraTruck: c }), () => { setAdding(false); setF({ unit: '', vin: '', plate: '' }); });
   const nameOf = (id: string) => data.drivers.find((d) => d.id === id)?.name ?? 'Driver';
   const active = (list ?? []).filter((t) => t.active);
 
-  if (!token) return <Screen><Banner tone="blue" title="Trucks need the live server." /></Screen>;
   const body = (
     <>
+      {demo ? <Banner tone="blue" icon="flask-outline" title="Sample trucks" body="This is the offline demo. Adding a truck or taking one out of service works here but isn't saved. On the live server, trucks show on the map from your ELD or drivers' phones." /> : null}
       {perTruck ? <Muted>{active.length} active {active.length === 1 ? 'truck' : 'trucks'} × {money(perTruck)} a month = {money(active.length * perTruck)} a month. Trucks out of service aren't billed.</Muted> : null}
       {confirm ? (
         <Banner tone="amber" icon="card-outline" title={confirm.text} body="It's added to your subscription now, prorated." action="Add the truck" onAction={async () => { const c = confirm; setConfirm(null); setBusy('add'); try { await c.run(); } catch (e) { setErr(e instanceof Error ? e.message : 'Not saved'); } finally { setBusy(null); } }} />
@@ -86,7 +103,7 @@ export default function Trucks() {
               <HStack gap={6}>
                 {t.active ? <Button small variant="ghost" title="On the map" icon="map-outline" onPress={() => router.push('/map')} /> : null}
                 <Button small variant="secondary" title={t.active ? 'Take out of service' : 'Back in service'} loading={busy === t.id}
-                  onPress={() => run(t.id, (c) => trackApi.setTruckActive(token, t.id, !t.active, c))} />
+                  onPress={() => (demo ? demoToggle(t.id) : run(t.id, (c) => trackApi.setTruckActive(token!, t.id, !t.active, c)))} />
               </HStack>
             </View>
           ))}
