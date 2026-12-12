@@ -1,6 +1,8 @@
 import { Redirect, usePathname } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
-import { useWindowDimensions } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackButton } from '../../components/Feedback';
 import { isTrackOffice } from '../../api/track';
 import { Sidebar, type NavItem } from '../../components/Sidebar';
 import { Icon, type IconName } from '../../components/ui';
@@ -21,6 +23,7 @@ export default function OfficeLayout() {
   const { ready: loaded, session, data, readinessOf } = useStore();
   const { width } = useWindowDimensions();
   const path = usePathname();
+  const insets = useSafeAreaInsets();
   // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
   if (!loaded) return null;
   if (session?.role !== 'office') return <Redirect href="/" />;
@@ -59,6 +62,7 @@ export default function OfficeLayout() {
   ];
 
   return (
+    <View style={{ flex: 1 }}>
     <Tabs
       tabBar={wide ? (props) => <Sidebar {...props} items={items} cta={track ? { label: 'Add a truck', href: '/trucks?add=1' } : undefined} /> : undefined}
       screenOptions={{
@@ -86,5 +90,8 @@ export default function OfficeLayout() {
       <Tabs.Screen name="dispatch" options={track ? { title: 'Dispatch', href: null } : { title: 'Dispatch', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('grid-outline') }} />
       <Tabs.Screen name="documents" options={track ? { title: 'Documents', href: null } : { title: 'Documents', tabBarButton: wide ? undefined : () => null, tabBarIcon: tab('folder-open-outline') }} />
     </Tabs>
+    {/* Phones: Feedback in the top-right of every office tab (wide screens have it in the sidebar footer). */}
+    {!wide ? <View style={{ position: 'absolute', top: insets.top + 10, right: 14 }}><FeedbackButton variant="icon" /></View> : null}
+    </View>
   );
 }

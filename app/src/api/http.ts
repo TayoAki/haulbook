@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
+import { noteApiError } from '../lib/feedbackCore';
 import type { HaulbookApi, Snapshot } from './index';
 
 /** Production API. Override with EXPO_PUBLIC_API_URL (e.g. a local server while developing). */
@@ -39,6 +40,7 @@ export async function request<T>(token: string | null, method: string, path: str
       body: isForm ? (body as FormData) : body ? JSON.stringify(body) : undefined,
     });
   } catch {
+    noteApiError("Can't reach the HaulBook server. Check your connection.", path, 0);
     throw new ApiError(0, "Can't reach the HaulBook server. Check your connection.");
   }
   const text = await res.text();
@@ -48,7 +50,11 @@ export async function request<T>(token: string | null, method: string, path: str
   } catch {
     data = text;
   }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data);
+  if (!res.ok) {
+    // In-app feedback includes the last error the user saw (message, path, status; never the query or body).
+    noteApiError(data?.error ?? `Request failed (${res.status})`, path, res.status);
+    throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data);
+  }
   return data as T;
 }
 

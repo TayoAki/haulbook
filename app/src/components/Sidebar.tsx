@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
 import { Icon, type IconName } from './ui';
+import { FeedbackButton } from './Feedback';
 
 /** href: a stack screen outside the tabs (e.g. the stand-alone editors). */
 export interface NavItem { name: string; label: string; icon: IconName; badge?: number; section?: string; href?: string }
@@ -55,6 +56,7 @@ export function Sidebar({ state, navigateToTab, items, cta }: BottomTabBarProps 
       </View>
 
       <View style={{ flex: 1 }} />
+      <FeedbackButton variant="sidebar" />
       {session?.demo ? (
         <View style={st.demo}>
           <Icon name="flask-outline" size={14} color={colors.amber} />

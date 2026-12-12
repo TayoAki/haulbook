@@ -546,6 +546,7 @@ export async function migrate() {
   `);
   await migrateTrackPlan();
   await migrateRouting();
+  await migrateFeedback();
 }
 
 /**
@@ -1391,5 +1392,50 @@ async function migrateRouting() {
   alter table trucks add column if not exists mpg numeric(5,2);
   alter table trucks add column if not exists "capacityPallets" integer;
   alter table trucks add column if not exists "capacityLbs" integer;
+  `);
+}
+
+/** In-app feedback (api/src/feedback.ts): one row per item; companyId null = sent from the sign-in screen. */
+async function migrateFeedback() {
+  await sql.unsafe(`
+  create table if not exists feedback (
+    id text primary key,
+    "companyId" text references companies(id) on delete cascade,
+    "companyName" text,
+    "planKey" text,
+    "planStatus" text,
+    "userId" text,
+    "userName" text,
+    "userEmail" text,
+    role text not null,
+    email text,
+    type text not null check (type in ('bug', 'idea', 'change', 'question', 'praise')),
+    message text not null,
+    trying text,
+    impact text check (impact in ('nice', 'slows', 'blocks')),
+    "contactOk" boolean not null default false,
+    route text,
+    screen text,
+    tab text,
+    context jsonb not null default '{}'::jsonb,
+    "screenshotKey" text,
+    "clientKey" text,
+    "ipHash" text,
+    demo boolean not null default false,
+    status text not null default 'new' check (status in ('new', 'triaged', 'planned', 'done', 'wont_do')),
+    notes text,
+    reply text,
+    "statusChangedAt" timestamptz,
+    "emailedAt" timestamptz,
+    "notifiedAt" timestamptz,
+    "notifiedStatus" text,
+    "createdAt" timestamptz not null default now(),
+    "updatedAt" timestamptz not null default now()
+  );
+  create index if not exists feedback_company on feedback ("companyId", "createdAt");
+  create index if not exists feedback_user on feedback ("userId", "createdAt");
+  create index if not exists feedback_status on feedback (status, "createdAt");
+  create index if not exists feedback_ip on feedback ("ipHash", "createdAt");
+  create unique index if not exists feedback_client_key on feedback ("companyId", "userId", "clientKey") where "clientKey" is not null;
   `);
 }

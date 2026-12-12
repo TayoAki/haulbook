@@ -361,6 +361,7 @@ export default function Settings() {
         {session?.demo && live ? (
           <Row label="Reset the demo" sub="Puts the demo company back to its starting data" icon="refresh-outline" onPress={() => run('reset', async () => { await auth.resetDemo(); await refresh(); }, 'Demo data reset.')} />
         ) : null}
+        <Row label="Feedback you've sent" sub="What you asked for and where it stands" icon="chatbubble-ellipses-outline" onPress={() => router.push('/feedback')} />
         <Row label="Sign out" icon="log-out-outline" onPress={async () => { await signOut(); router.replace('/'); }} last />
       </Card>
       {session?.demo ? <Text style={{ color: colors.ink3, fontSize: 12 }}>The demo company is shared by everyone trying the demo.</Text> : null}

@@ -8,6 +8,8 @@ import { ApiError } from '../api/http';
 import { getLang, setLang, t, useLang } from '../lib/i18n';
 const setLangToggle = () => setLang(getLang() === 'es' ? 'en' : 'es');
 import { useStore } from '../store/AppStore';
+import { FeedbackButton, useFeedbackTab } from '../components/Feedback';
+import { ft } from '../lib/feedbackCore';
 import { colors, radius } from '../theme';
 
 type Tab = 'office' | 'driver';
@@ -37,7 +39,8 @@ export default function SignIn() {
   const [demoOn, setDemoOn] = useState<boolean | null>(null);
   const [choices, setChoices] = useState<{ companyId: string; companyName: string }[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  useLang();
+  const { lang } = useLang();
+  useFeedbackTab(tab === 'driver' ? 'Driver' : 'Office');
 
   useEffect(() => {
     auth.health().then((h) => setDemoOn(!!h.demo)).catch(() => setDemoOn(false));
@@ -117,6 +120,8 @@ export default function SignIn() {
       <Pressable accessibilityRole="button" onPress={() => router.push('/setup')} hitSlop={6}>
         <Muted style={{ textAlign: 'center', marginTop: 4 }}>New carrier? <Text style={{ color: colors.accent, fontWeight: '700' }}>Set up your company</Text></Muted>
       </Pressable>
+      {/* No account needed: email required, rate-limited on the server. */}
+      <FeedbackButton variant="link" publicForm label={ft("Can't sign in? Tell us", tab === 'driver' ? lang : 'en')} />
     </View>
   );
 

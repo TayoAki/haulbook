@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { getApi, mockApi, resetOfflineDemo, setApi, type AccessorialReport, type DocumentReview, type FtpSettings, type NewLoad, type PacketExport, type Snapshot } from '../api';
 import { ApiError, httpApi, type AuthResult } from '../api/http';
+import { feedbackApi } from '../api/feedback';
 import { loadSession, saveSession, type StoredSession } from '../api/session';
 import { readiness, type Readiness } from '../lib/billing';
 import { useLang } from '../lib/i18n';
@@ -168,6 +169,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (job.kind === 'document') await api.addDocument(job.loadId, job.type, job.pages, 'driver', job.ocrText, job.id, job.esign);
           else if (job.kind === 'scan') await api.uploadScan(job.type, job.pages, 'driver', job.ocrText, job.id);
           else if (job.kind === 'fuel') await api.addFuel(job.entry, job.pages, job.ocrText, job.id);
+          else if (job.kind === 'feedback') await feedbackApi.send(sessionRef.current!, job.payload, job.pages[0]?.uri);
           else await api.reportAccessorial(job.report, job.id);
           removeJob(job.id);
           sent++;

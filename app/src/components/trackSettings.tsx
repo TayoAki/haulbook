@@ -75,6 +75,7 @@ export function TrackOfficeSettings() {
       <SectionTitle title="Account" />
       <Card style={{ paddingVertical: 0 }}>
         <Row label={session?.name ?? 'Office'} sub="Signed in to the HaulBook server" icon="person-circle-outline" />
+        <Row label="Feedback you've sent" sub="What you asked for and where it stands" icon="chatbubble-ellipses-outline" onPress={() => router.push('/feedback')} />
         <Row label="Sign out" icon="log-out-outline" onPress={async () => { await signOut(); router.replace('/'); }} last />
       </Card>
       <DeleteCompany />

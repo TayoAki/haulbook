@@ -376,3 +376,24 @@ describe.skipIf(!on)('Track plan with billing on', () => {
     expect((await addTruck('K6')).status).toBe(201);
   });
 });
+
+// In-app feedback works for every plan and state: the Track plan's tracking-only office (402 elsewhere), a trial that ran
+// out (read-only office), and its drivers. Same 402 guards as above, so it runs here with BILLING_ENFORCE on.
+describe.skipIf(!on)('feedback on every plan', () => {
+  const fb = (t: string, screen: string) => call('POST', '/feedback', t, { type: 'idea', message: `From ${screen}`, context: { route: '/map', screen } });
+  test('Track office: POST and GET /feedback answer, /loads is still 402', async () => {
+    const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Track fb ${rnd()} (safe to delete)`, name: 'Owner', email: `trkfb-${rnd()}-${Date.now()}@example.com`, password: 'password123', use: 'track' });
+    const sent = await fb(r.json.token, 'Map');
+    expect(sent.status).toBe(201);
+    expect((await call('GET', '/feedback', r.json.token)).json.items.map((x: any) => x.id)).toEqual([sent.json.id]);
+    expect((await call('GET', '/loads', r.json.token)).status).toBe(402);
+    expect((await call('GET', `/admin/feedback?company=${JSON.parse(atob(r.json.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid}`, '', undefined, ADMIN)).json.items[0].planKey).toBe('track');
+  });
+  test('expired trial: the read-only office can still send feedback (other writes are 402)', async () => {
+    const c = await newCompany();
+    await setPlan(c.cid, { trialEndsAt: new Date(Date.now() - 864e5).toISOString() });
+    expect((await addLoad(c.token)).status).toBe(402);
+    expect((await fb(c.token, 'Plan and billing')).status).toBe(201);
+    expect((await call('GET', '/feedback', c.token)).json.items[0].message).toBe('From Plan and billing');
+  });
+});

@@ -68,7 +68,7 @@ export async function trackSettings(companyId: string, b: any): Promise<Record<s
 
 /** Before routes register: the tracking-only office (402 outside Map, Trucks, Drivers, Settings, Plan, Routes), and trucks as billed quantity. */
 const TRACK_OK = [
-  /^\/(plan|me|snapshot|drivers|users|trucks|truck-links|map)(\/|$)/,
+  /^\/(plan|me|snapshot|drivers|users|trucks|truck-links|map|feedback)(\/|$)/,
   /^\/settings$/,
   /^\/eld(\/(connect|disconnect)\/[a-z]+|\/(geotab|match|sync|positions))?$/,
   /^\/postings(\/[^/]+\/dismiss)?$/,

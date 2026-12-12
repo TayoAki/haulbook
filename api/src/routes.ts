@@ -54,6 +54,7 @@ import { priceDetention, ruleForLoad } from './detention-terms';
 import * as pagecheck from './pagecheck';
 import * as truckMap from './truck-map';
 import { registerRouting, registerRoutingPublic, routingErrorOf, routingStatus } from './routing';
+import { feedbackErrorOf, feedbackStatus, registerFeedback, registerFeedbackAdmin, registerFeedbackPublic } from './feedback';
 
 export const api = new Hono<Env>();
 
@@ -92,6 +93,8 @@ api.onError((err, c) => {
   if (tm) return c.json(tm.body, tm.status);
   const ro = routingErrorOf(err);
   if (ro) return c.json(ro.body, ro.status);
+  const fb = feedbackErrorOf(err);
+  if (fb) return c.json(fb.body, fb.status);
   console.error(err);
   return c.json(bad('Something went wrong on the server.'), 500);
 });
@@ -192,7 +195,7 @@ const demoRateCon = () => {
   };
 };
 
-api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, truckMap: { webMap: !!env.mapbox.publicToken, picture: has.mapbox() }, routing: routingStatus(), ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...driverEmail.status(), ...versionInfo() }));
+api.get('/health', async (c) => c.json({ ok: true, ai: has.ai(), email: has.email(), quickbooks: has.qbo(), quickbooksEnvironment: env.qbo.environment, demo: demoEnabled(), signup: env.openSignup, billing: has.stripe(), billingEnforced: env.billingEnforce, inboundEmail: has.inbound(), emailWebhooks: !!env.resendWebhookSecret, mileage: mileageStatus(), gps: { geocoder: has.mileage() }, push: has.push(), fmcsa: fmcsaConfigured(), collections: { reminders: has.email(), brokerAuthority: brokerAuthority().configured(), networkDaysToPay: env.networkDaysToPay }, eld: telematicsStatus(), esignPod: 'per_company', esignBol: 'per_company', tracking: { map: has.mapbox() }, truckMap: { webMap: !!env.mapbox.publicToken, picture: has.mapbox() }, routing: routingStatus(), ifta: iftaStatus(), fuelCards: { feeds: feedStatus() }, editors: await editorsStatus(), tickets: tickets.ticketsStatus(), ...driverEmail.status(), feedback: feedbackStatus(), ...versionInfo() }));
 publicAccountRoutes(api);
 
 
@@ -313,6 +316,8 @@ truckMap.registerTruckMapPublic(api);
 // Plan 16: live fuel card feed webhooks (AtoB, Standard Webhooks signature).
 registerFuelCardsPublic(api);
 registerRoutingPublic(api);
+// In-app feedback from the sign-in screen (no account: email required, rate-limited).
+registerFeedbackPublic(api);
 
 /** Scheduled jobs. Call with header x-cron-secret (a Railway cron function does this). */
 api.post('/cron/:job', async (c) => {
@@ -428,6 +433,7 @@ admin.patch('/companies/:id/plan', async (c) => {
   return c.json(view);
 });
 qboSync.registerAdmin(admin);
+registerFeedbackAdmin(admin);
 api.route('/admin', admin);
 
 // ---------------------------------------------------------------- signed in
@@ -436,7 +442,7 @@ const app = new Hono<Env>();
 app.use('*', requireAuth);
 // An ended trial or canceled plan makes the office read-only (with BILLING_ENFORCE on). Drivers are never
 // blocked, and the office can still pick a plan, download packets and export its data.
-const READ_ONLY_OK = /^\/(v1\/)?(plan|me|exports|loads\/[^/]+\/packet|packets\/export)(\/|$)/;
+const READ_ONLY_OK = /^\/(v1\/)?(plan|me|exports|loads\/[^/]+\/packet|packets\/export|feedback)(\/|$)/;
 app.use('*', async (c, next) => {
   const s = c.get('session');
   if (s.role === 'office' && c.req.method !== 'GET' && !READ_ONLY_OK.test(new URL(c.req.url).pathname.replace(/^\/v1/, '')) && !(await plans.canWrite(s.companyId)))
@@ -445,6 +451,8 @@ app.use('*', async (c, next) => {
 });
 // Track plan: tracking-only office (402 upgrade elsewhere) and trucks as billed quantity.
 truckMap.registerTrackGuards(app);
+// In-app feedback: every role and plan (allowed by READ_ONLY_OK and the Track allowlist).
+registerFeedback(app);
 
 // ---- your HaulBook plan
 app.get('/plan', officeOnly, async (c) => {

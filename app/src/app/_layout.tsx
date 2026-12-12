@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PushRouter, UpdateGate } from '../components/PushAndUpdate';
+import { FeedbackButton, FeedbackProvider } from '../components/Feedback';
 import { AppStoreProvider } from '../store/AppStore';
 // Plan 07: defines the background location tasks at the top level (the OS may start the app just to run them).
 import '../lib/tripLocation';
@@ -16,6 +17,8 @@ export default function RootLayout() {
       <AppStoreProvider>
         <StatusBar style="dark" />
         {Platform.OS !== 'web' ? <PushRouter /> : null}
+        {/* In-app feedback: knows the current screen; the form opens from the Feedback buttons. */}
+        <FeedbackProvider>
         <UpdateGate>
           <Stack
             screenOptions={{
@@ -25,6 +28,8 @@ export default function RootLayout() {
               headerTitleStyle: { fontWeight: '700' },
               headerBackButtonDisplayMode: 'minimal',
               contentStyle: { backgroundColor: colors.bg },
+              // Feedback from any screen with a header (screens without one, e.g. the scanner, don't get it).
+              headerRight: () => <FeedbackButton variant="icon" />,
             }}
           >
             <Stack.Screen name="index" options={{ headerShown: false }} />
@@ -62,8 +67,10 @@ export default function RootLayout() {
             <Stack.Screen name="report/[loadId]" options={{ title: t('Report an extra'), presentation: 'modal' }} />
             <Stack.Screen name="location" options={{ title: t('Location'), presentation: 'modal' }} />
             <Stack.Screen name="visit/[loadId]" options={{ title: t('Fix time'), presentation: 'modal' }} />
+            <Stack.Screen name="feedback" options={{ title: "Feedback you've sent", headerRight: () => null }} />
           </Stack>
         </UpdateGate>
+        </FeedbackProvider>
       </AppStoreProvider>
     </SafeAreaProvider>
   );

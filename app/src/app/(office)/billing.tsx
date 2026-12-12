@@ -13,9 +13,12 @@ import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { dueText } from '../../lib/collections';
 import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
+import { useFeedbackTab } from '../../components/Feedback';
 import { colors } from '../../theme';
 
 type Tab = 'ready' | 'missing' | 'sent' | 'collections' | 'speed';
+/** In-app feedback says which tab: "Billing › Needs work". */
+const TAB_NAMES: Record<Tab, string> = { ready: 'Ready', missing: 'Needs work', sent: 'Invoiced', collections: 'Collections', speed: 'Billing speed' };
 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
@@ -35,6 +38,7 @@ export default function Billing() {
     try { await fn(); } catch (e) { setRowErr(e instanceof Error ? e.message : 'Failed'); } finally { setRowBusy(null); }
   };
   const [tab, setTab] = useState<Tab>(params.tab ?? 'ready');
+  useFeedbackTab(TAB_NAMES[tab]);
   useEffect(() => {
     if (params.tab) setTab(params.tab);
   }, [params.tab]);
