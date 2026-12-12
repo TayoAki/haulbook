@@ -1,12 +1,20 @@
 // Mobbin comparison improvements (see "HaulBook Mobbin comparison.md"): the pure logic behind the driver's
 // one-button flow, the paperwork checklist, Billing headline, board totals, load stages, route legs,
 // setup checklist and the tracking page's ETA window. No server needed: `bun test test/app-ux.test.ts`.
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { missingDocs, nextAction, nextAppointment, requiredDocs, stopCounter } from '../../app/src/lib/tripFlow';
 import {
-  billingHeadline, boardDayTotals, boardRowTotals, countBy, fmtDrive, legMinutes, loadStages, planDiff, setupChecklist, stopMark, windowMissMin,
+  billingHeadline, boardDayTotals, dayStrip, boardRowTotals, countBy, fmtDrive, legMinutes, loadStages, planDiff, setupChecklist, stopMark, windowMissMin,
 } from '../../app/src/lib/summaries';
 import { etaWindow, renderPage, type TrackView } from '../src/tracking';
+import { OFFICE_TOUR, TRACK_TOUR } from '../../app/src/lib/tourSteps';
+
+// lib/billingDocs → lib/billing → lib/format → lib/i18n touches React Native and Expo: stub them at that boundary.
+mock.module('react-native', () => ({ Platform: { OS: 'ios' } }));
+mock.module('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en' }] }));
+mock.module('expo-secure-store', () => ({ getItem: () => null, setItem: () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }));
+const app = (m: string) => import(`../../app/src/lib/${m}`);
+const { packetChecks, packetPages } = (await app('billingDocs')) as any;
 
 const base = { recording: false, arrivedPickup: false, arrivedDelivery: false, hasPod: false, podBad: false, missing: [] as any[] };
 
@@ -163,5 +171,48 @@ describe('tracking page (MD §4)', () => {
     expect(d).not.toContain('class=link');
     const s = renderPage(view({ fix: { at: new Date(Date.now() - 3 * 3600e3).toISOString(), lat: 35, lng: -86, stale: true } }), 'tok_abcdefghijklmnopqrstuvwxyz123456');
     expect(s).not.toContain('Truck is');
+  });
+});
+
+describe('round 2: driver day strip (MD §5)', () => {
+  test('7 days from today with load counts, multi-day loads on each day they touch', () => {
+    const today = new Date(2026, 11, 12, 9, 0);
+    const loads = [
+      { id: 'a', pickupAt: new Date(2026, 11, 12, 14).toISOString(), deliveryAt: new Date(2026, 11, 13, 10).toISOString(), rate: 1 },
+      { id: 'b', pickupAt: new Date(2026, 11, 15, 6).toISOString(), deliveryAt: new Date(2026, 11, 15, 18).toISOString(), rate: 1 },
+      { id: 'c', pickupAt: new Date(2026, 11, 30, 6).toISOString(), deliveryAt: null, rate: 1 },
+    ];
+    const s = dayStrip(loads, today);
+    expect(s).toHaveLength(7);
+    expect(s[0]).toMatchObject({ key: '2026-12-12', today: true, count: 1, date: 12 });
+    expect(s.map((d) => d.count)).toEqual([1, 1, 0, 1, 0, 0, 0]);
+    expect(s[1].dow).toBe('Sun');
+    expect(dayStrip(loads, today, 7, 'es-US')[1].dow.toLowerCase()).toContain('dom');
+  });
+});
+
+describe('round 2: packet side panel (MD §2)', () => {
+  const docs: any[] = [
+    { id: 'p', loadId: 'L', type: 'pod', pages: [{ uri: 'a' }, { uri: 'b' }], check: { legible: true, signed: true } },
+    { id: 'r', loadId: 'L', type: 'rate_con', pages: [{ uri: 'c' }] },
+    { id: 'x', loadId: 'OTHER', type: 'bol', pages: [{ uri: 'd' }] },
+  ];
+  test('pages in packet order (rate con first), numbered when a document has several', () => {
+    expect(packetPages('L', docs).map((p: any) => p.label)).toEqual(['Rate confirmation', 'Proof of delivery 1', 'Proof of delivery 2']);
+  });
+  test('checks', () => {
+    const c = packetChecks({ id: 'L', pickupNumber: '' } as any, docs, 1);
+    expect(c.filter((x: any) => !x.ok).map((x: any) => x.label)).toEqual(['Pickup number on file', 'Extra charges reviewed']);
+    expect(packetChecks({ id: 'L', pickupNumber: 'PU1' } as any, docs.filter((d) => d.type !== 'pod'), 0).find((x: any) => x.label === 'POD is readable')).toMatchObject({ ok: false, pending: false });
+  });
+});
+
+describe('round 2: first-visit tour (MD §7)', () => {
+  test('four short steps for each office kind, each with an icon and body under 200 characters', () => {
+    for (const t of [OFFICE_TOUR, TRACK_TOUR]) {
+      expect(t).toHaveLength(4);
+      for (const s of t) { expect(s.title.length).toBeLessThan(45); expect(s.body.length).toBeLessThan(200); expect(s.icon).toBeTruthy(); }
+    }
+    expect(TRACK_TOUR.some((s) => s.href === '/billing')).toBe(false);
   });
 });

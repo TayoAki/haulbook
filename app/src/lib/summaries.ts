@@ -168,3 +168,16 @@ export function planDiff(prev: { miles: number; cost: number; driveMin: number }
   const parts = [sign(next.miles - prev.miles, ' mi'), sign(next.driveMin - prev.driveMin, ' min'), sign(next.cost - prev.cost, '', true)].filter(Boolean);
   return parts.length ? `${parts.join(' · ')} vs the previous plan` : 'Same as the previous plan';
 }
+
+// ── §5 Driver day strip (Grab "Booking planner": Today, Fri 16, Sat 17… above the list) ──
+export interface StripDay { key: string; dow: string; date: number; count: number; today: boolean; start: Date }
+
+/** n days from today (local time) with how many of the driver's loads touch each day. */
+export function dayStrip(loads: BoardLoad[], today: Date, n = 7, locale = 'en-US'): StripDay[] {
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return { key, start: d, dow: d.toLocaleDateString(locale, { weekday: 'short' }), date: d.getDate(), count: loadsOnDay(loads, d).length, today: i === 0 };
+  });
+}

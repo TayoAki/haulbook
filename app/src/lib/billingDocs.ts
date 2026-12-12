@@ -83,3 +83,25 @@ export function paperworkFor(load: Load, docs: LoadDocument[], requests: Paperwo
 /** "Asked Dana for proof of delivery, bill of lading" */
 export const requestText = (r: PaperworkRequest, driverName?: string) =>
   `Asked ${driverName?.split(' ')[0] ?? 'the driver'} for ${r.types.map((t) => (DOC_LABELS[t] ?? t).toLowerCase()).join(', ')}`;
+
+/** The checks shown before billing (packet page and Billing's side panel). */
+export function packetChecks(load: Pick<Load, 'id' | 'pickupNumber'>, docs: LoadDocument[], pendingExtras: number) {
+  const mine = docs.filter((d) => d.loadId === load.id);
+  const rateCon = mine.find((d) => d.type === 'rate_con');
+  const pod = mine.find((d) => d.type === 'pod');
+  return [
+    { ok: !!rateCon, label: 'Rate confirmation attached' },
+    { ok: !!pod, label: 'Proof of delivery attached' },
+    { ok: !!pod?.check?.legible, label: 'POD is readable', pending: !!pod && !pod.check },
+    { ok: !!pod?.check?.signed, label: 'POD is signed by the receiver', pending: !!pod && !pod.check, note: pod?.check?.note },
+    { ok: !!load.pickupNumber, label: 'Pickup number on file' },
+    { ok: pendingExtras === 0, label: 'Extra charges reviewed' },
+  ];
+}
+
+/** Pages in packet order, labelled for thumbnails ("POD 2"). */
+export function packetPages(loadId: string, docs: LoadDocument[]) {
+  const mine = docs.filter((d) => d.loadId === loadId);
+  return PAPER_ORDER.flatMap((t) => mine.filter((d) => d.type === t).flatMap((d) =>
+    d.pages.map((page, i) => ({ key: `${d.id}-${i}`, docId: d.id, page, label: `${DOC_LABELS[t] ?? t}${d.pages.length > 1 ? ` ${i + 1}` : ''}` }))));
+}

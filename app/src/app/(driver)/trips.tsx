@@ -8,13 +8,15 @@ import { Body, Button, Card, Empty, H1, HStack, Icon, Muted, Pill, Screen, Secti
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtTime, relativeDay, shortCity } from '../../lib/format';
 import { useLang } from '../../lib/i18n';
+import { dayStrip, loadsOnDay } from '../../lib/summaries';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import type { Load } from '../../types';
 
 export default function MyLoads() {
   const { data, session, readinessOf, updateLoad, outbox, flushOutbox } = useStore();
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
   const me = data.drivers.find((d) => d.id === session?.driverId);
   // Team driving: loads where I'm the co-driver show up too.
   const mine = data.loads.filter((l) => l.driverId === session?.driverId || l.coDriverId === session?.driverId);
@@ -35,6 +37,8 @@ export default function MyLoads() {
   const done = mine.filter((l) => !needsPod(l) && !podBad(l) && (l.status === 'delivered' || l.status === 'invoiced' || l.status === 'paid'))
     .sort((a, b) => b.deliveryAt.localeCompare(a.deliveryAt)).slice(0, 5);
   const current = active[0] ?? upcoming[0];
+  const strip = dayStrip(mine, new Date(now), 7, lang === 'es' ? 'es-US' : 'en-US');
+  const dayLoads = pickedDay ? loadsOnDay(mine, strip.find((d) => d.key === pickedDay)!.start).sort((a, b) => a.pickupAt.localeCompare(b.pickupAt)) : [];
 
   return (
     <Screen safeTop>
@@ -152,8 +156,43 @@ export default function MyLoads() {
       <Button title={t('Scan any paperwork')} icon="scan-outline" variant="secondary" onPress={() => router.push({ pathname: '/scan/[loadId]', params: { loadId: 'any' } })} />
       <Muted style={{ textAlign: 'center', marginTop: -4 }}>{t('Receipts, BOLs, scale tickets. We match it to your load from the text.')}</Muted>
 
-      {upcoming.filter((l) => l.id !== current?.id).length ? <SectionTitle title="Coming up" /> : null}
-      {upcoming.filter((l) => l.id !== current?.id).map((l) => (
+      {/* Mobbin MD §5 (Grab "Booking planner"): a week strip; tap a day to see just its loads, tap again for all. */}
+      {mine.length ? (
+        <>
+          <SectionTitle title={t('This week')} />
+          <View style={st.strip}>
+            {strip.map((d) => {
+              const on = pickedDay === d.key;
+              return (
+                <Pressable key={d.key} accessibilityRole="button" accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${d.today ? t('Today') : d.dow} ${d.date}: ${d.count} ${d.count === 1 ? t('load') : t('loads')}`}
+                  onPress={() => setPickedDay(on ? null : d.key)} style={[st.day, d.today && st.dayToday, on && st.dayOn]}>
+                  <Text style={[st.dayDow, on && { color: '#fff' }]}>{d.today ? t('Today') : d.dow}</Text>
+                  <Text style={[st.dayNum, on && { color: '#fff' }]}>{d.date}</Text>
+                  <View style={[st.dot, { opacity: d.count ? 1 : 0 }, on && { backgroundColor: '#fff' }]} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
+      {pickedDay ? (
+        <>
+          <Muted>{dayLoads.length ? `${dayLoads.length} ${dayLoads.length === 1 ? t('load') : t('loads')} ${t('on this day')}` : t('Nothing booked this day.')}</Muted>
+          {dayLoads.map((l) => (
+            <Card key={l.id} onPress={() => router.push(`/trip/${l.id}`)} style={st.small}>
+              <View style={st.when}>
+                <Text style={st.whenDay}>{fmtTime(l.pickupAt)}</Text>
+                <Text style={st.whenTime}>#{l.loadNumber}</Text>
+              </View>
+              <View style={{ flex: 1 }}><Route load={l} compact /></View>
+              <StatusPill status={l.status} />
+            </Card>
+          ))}
+        </>
+      ) : null}
+      {!pickedDay && upcoming.filter((l) => l.id !== current?.id).length ? <SectionTitle title={t('Coming up')} /> : null}
+      {(pickedDay ? [] : upcoming.filter((l) => l.id !== current?.id)).map((l) => (
         <Card key={l.id} onPress={() => router.push(`/trip/${l.id}`)} style={st.small}>
           <View style={st.when}>
             <Text style={st.whenDay}>{relativeDay(l.pickupAt)}</Text>
@@ -186,6 +225,13 @@ const st = StyleSheet.create({
   alertBody: { color: 'rgba(255,255,255,0.85)', fontSize: 13, marginTop: 2 },
   pu: { backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: 12 },
   puText: { fontSize: 26, fontWeight: '800', color: colors.ink, letterSpacing: 1, fontVariant: ['tabular-nums'] },
+  strip: { flexDirection: 'row', gap: 6 },
+  day: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 2 },
+  dayToday: { borderColor: colors.accent },
+  dayOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  dayDow: { fontSize: 11, fontWeight: '700', color: colors.ink3 },
+  dayNum: { fontSize: 17, fontWeight: '800', color: colors.ink, fontVariant: ['tabular-nums'] },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
   small: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   when: { width: 70 },
   whenDay: { fontSize: 13, fontWeight: '800', color: colors.ink },

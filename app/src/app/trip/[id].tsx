@@ -106,7 +106,7 @@ export default function Trip() {
       </HStack>
       {appt ? (
         <View style={st.appt}>
-          <Text style={st.apptText}>{appt.when ? `${t(appt.verb)} by ${appt.when}` : t(appt.verb)}</Text>
+          <Text style={st.apptText}>{appt.when ? `${t(`${appt.verb} by`)} ${appt.when}` : t(appt.verb)}</Text>
           <Text style={st.apptSub}>{`${appt.where} · ${t('Stop')} ${counter.at} ${t('of')} ${counter.of}`}</Text>
         </View>
       ) : null}

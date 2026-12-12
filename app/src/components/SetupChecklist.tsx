@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getPref, setPref } from '../lib/prefs';
 import { Pressable, View } from 'react-native';
 import { setupChecklist } from '../lib/summaries';
 import { isTrackOffice } from '../api/track';
@@ -14,6 +15,11 @@ import { Body, Card, HStack, Icon, Muted } from './ui';
 export function SetupChecklist() {
   const { data, session } = useStore();
   const [hidden, setHidden] = useState(false);
+  // "Hide for now" lasts a week on this device, then the list comes back until setup is done.
+  const key = `setup.hidden.${session?.userId ?? 'anon'}`;
+  useEffect(() => {
+    getPref(key).then((v) => { if (v && Date.now() - Date.parse(v) < 7 * 864e5) setHidden(true); });
+  }, [key]);
   if (session?.role !== 'office' || hidden) return null;
   const track = isTrackOffice(data.plan);
   const st = setupChecklist({
@@ -33,8 +39,8 @@ export function SetupChecklist() {
           <Body style={{ fontWeight: '800', fontSize: 17 }}>Finish setting up HaulBook</Body>
           <Muted>{`${st.done} of ${st.total} done · about ${Math.max(2, (st.total - st.done) * 2)} minutes left`}</Muted>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Hide setup for now" hitSlop={8} onPress={() => setHidden(true)}>
-          <Muted>Hide for now</Muted>
+        <Pressable accessibilityRole="button" accessibilityLabel="Hide setup for a week" hitSlop={8} onPress={() => { setHidden(true); setPref(key, new Date().toISOString()); }}>
+          <Muted>Hide for a week</Muted>
         </Pressable>
       </HStack>
       <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden' }}>

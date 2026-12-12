@@ -7,6 +7,7 @@ import { Banner, Body, Button, Card, Empty, Field, H2, HStack, Icon, Muted, Pape
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
 import { fmtDay, formatMoney, shortCity } from '../../lib/format';
 import { packetHtml, previewPacket } from '../../lib/packet';
+import { packetChecks } from '../../lib/billingDocs';
 import { getApi } from '../../api';
 import * as WebBrowser from 'expo-web-browser';
 import { useStore } from '../../store/AppStore';
@@ -34,14 +35,7 @@ export default function InvoicePacket() {
   const pod = docs.find((d) => d.type === 'pod');
 
   // Checks the backend AI runs before billing; the result is shown here.
-  const checks = [
-    { ok: !!rateCon, label: 'Rate confirmation attached' },
-    { ok: !!pod, label: 'Proof of delivery attached' },
-    { ok: !!pod?.check?.legible, label: 'POD is readable', pending: pod && !pod.check },
-    { ok: !!pod?.check?.signed, label: 'POD is signed by the receiver', pending: pod && !pod.check, note: pod?.check?.note },
-    { ok: !!load.pickupNumber, label: 'Pickup number on file' },
-    { ok: r.pendingExtras === 0, label: 'Extra charges reviewed' },
-  ];
+  const checks = packetChecks(load, data.documents, r.pendingExtras);
   const sent = !!existing;
 
   async function preview() {

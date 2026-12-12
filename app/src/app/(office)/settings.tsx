@@ -16,6 +16,7 @@ import type { EmailStatus, LoadBoard, OfficeUser, SubmitMethod } from '../../typ
 
 const BOARDS: LoadBoard[] = ['dat', 'truckstop', '123loadboard'];
 import { GpsSettingsCard } from '../../components/gps';
+import { Tour } from '../../components/Tour';
 import { TrackingSettingsCard } from '../../components/tracking';
 import { esignBolOn } from '../../lib/esignCore';
 import { isTrackOffice } from '../../api/track';
@@ -28,6 +29,7 @@ const ZONES = [
 
 export default function Settings() {
   const { data, updateSettings, saveFactorFtp, signOut, session, refresh, rotateInboundAddress, sampleRateConDraft } = useStore();
+  const [tourOpen, setTourOpen] = useState(0);
   const [mailStatus, setMailStatus] = useState<EmailStatus | null>(null);
   const [rotateAsk, setRotateAsk] = useState(false);
   const [seatConfirm, setSeatConfirm] = useState<string | null>(null);
@@ -377,6 +379,8 @@ export default function Settings() {
           <Row label="Reset the demo" sub="Puts the demo company back to its starting data" icon="refresh-outline" onPress={() => run('reset', async () => { await auth.resetDemo(); await refresh(); }, 'Demo data reset.')} />
         ) : null}
         <Row label="Feedback you've sent" sub="What you asked for and where it stands" icon="chatbubble-ellipses-outline" onPress={() => router.push('/feedback')} />
+        <Row label="Show the tour again" sub="A one-minute walk through the main screens" icon="compass-outline" onPress={() => setTourOpen((n) => n + 1)} />
+        {tourOpen ? <Tour key={tourOpen} force /> : null}
         <Row label="Sign out" icon="log-out-outline" onPress={async () => { await signOut(); router.replace('/'); }} last />
       </Card>
       {session?.demo ? <Text style={{ color: colors.ink3, fontSize: 12 }}>The demo company is shared by everyone trying the demo.</Text> : null}

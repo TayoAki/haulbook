@@ -7,6 +7,31 @@ import { Platform } from 'react-native';
 export type Lang = 'en' | 'es';
 
 const es: Record<string, string> = {
+  // Mobbin round 1–2 (driver)
+  'Pick up by': 'Recoger antes de',
+  'Deliver by': 'Entregar antes de',
+  "I'm at the shipper": 'Estoy con el remitente',
+  "Loaded, I've picked up": 'Cargado, ya recogí',
+  "I'm at the receiver": 'Estoy con el destinatario',
+  'Delivered, scan the POD': 'Entregado, escanee el POD',
+  'Rescan the POD': 'Escanee el POD otra vez',
+  'Scan the signed POD': 'Escanee el POD firmado',
+  'Pick up': 'Recoger',
+  'Deliver': 'Entregar',
+  'Stop': 'Parada',
+  'of': 'de',
+  'Still needed': 'Falta',
+  'All paperwork is in. Nothing else needed.': 'Todos los papeles están. No falta nada.',
+  'Anything to report on this load?': '¿Algo que reportar en esta carga?',
+  'Waited too long': 'Esperé demasiado',
+  'Paid a lumper': 'Pagué un lumper',
+  'Early or late': 'Temprano o tarde',
+  'This week': 'Esta semana',
+  'load': 'carga',
+  'loads': 'cargas',
+  'on this day': 'este día',
+  'Nothing booked this day.': 'Nada reservado este día.',
+  'Coming up': 'Próximas',
   // GPS arrival times (plan 07)
   "Everything else works. Your taps at each stop still record the time, without GPS. Turn it on in the phone's settings if you change your mind.": "Todo lo demás funciona. Sus toques en cada parada siguen registrando la hora, sin GPS. Actívela en los ajustes del teléfono si cambia de opinión.",
   "HaulBook collects location data to record arrival and departure times at your pickups and deliveries, and to share your truck's location with the broker when your office turns on tracking, even when the app is closed or not in use. Only while you're on a load.": "HaulBook recopila datos de ubicación para registrar las horas de llegada y salida en sus recogidas y entregas, y para compartir la ubicación de su camión con el bróker cuando su oficina activa el rastreo, incluso cuando la app está cerrada o no se está usando. Solo mientras está en una carga.",

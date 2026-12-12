@@ -6,6 +6,7 @@ import { BillingSpeed } from '../../components/BillingSpeed';
 import { Collections } from '../../components/Collections';
 import { LoadCard } from '../../components/domain';
 import { QuickBooksBanner } from '../../components/QuickBooks';
+import { PacketDrawer } from '../../components/PacketDrawer';
 import { Banner, Body, Button, Card, Checkbox, Empty, H1, HStack, Muted, Pill, Screen, Segmented, useWide } from '../../components/ui';
 import type { Invoice } from '../../types';
 import { factorApi } from '../../api/http';
@@ -58,6 +59,8 @@ export default function Billing() {
     () => billingHeadline(ready.map((l) => totals[l.id] ?? 0), notReady.map((l) => sumLines(buildInvoiceLines(l, data.accessorials))), data.invoices),
     [ready, notReady, totals, data.invoices, data.accessorials],
   );
+  const [drawer, setDrawer] = useState<string | null>(null);
+  const openPacket = (id: string) => (wide ? setDrawer(id) : router.push(`/invoice/${id}`));
   const [picked, setPicked] = useState<Set<string>>(new Set());
   useEffect(() => setPicked(new Set(ready.map((l) => l.id))), [ready.length]);
   const pickedTotal = [...picked].reduce((s, id) => s + (totals[id] ?? 0), 0);
@@ -131,7 +134,7 @@ export default function Billing() {
               return (
                 <Card key={l.id} style={st.readyCard}>
                   <Checkbox checked={picked.has(l.id)} onPress={() => toggle(l.id)} />
-                  <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={() => router.push(`/invoice/${l.id}`)}>
+                  <Pressable accessibilityRole="button" accessibilityHint={wide ? 'Opens a preview beside the list' : undefined} style={{ flex: 1 }} onPress={() => openPacket(l.id)}>
                     <HStack style={{ justifyContent: 'space-between' }}>
                       <Body style={{ fontWeight: '700' }}>#{l.loadNumber}</Body>
                       <Body style={{ fontWeight: '800' }}>{formatMoney(totals[l.id])}</Body>
@@ -231,6 +234,7 @@ export default function Billing() {
           )}
         </>
       ) : null}
+      {wide ? <PacketDrawer loadIds={ready.map((l) => l.id)} openId={drawer} onClose={() => setDrawer(null)} onOpen={setDrawer} exportMode={exportMode} /> : null}
     </Screen>
   );
 }

@@ -14,6 +14,7 @@ import { IftaReminderBanner } from '../../components/ifta';
 import { TodayDetentionAndPages } from '../../components/detention';
 import { TodayBilling } from '../../components/TodayBilling';
 import { SetupChecklist } from '../../components/SetupChecklist';
+import { Tour } from '../../components/Tour';
 
 export default function Today() {
   const { data, readinessOf, session } = useStore();
@@ -98,6 +99,7 @@ export default function Today() {
         actions={<><Button small variant="secondary" title="End-of-day summary" icon="mail-unread-outline" onPress={() => router.push('/eod')} /><Button small title="Book a load" icon="add" onPress={() => router.push('/load/new')} /></>}
       >
         {payWarnings}
+        <Tour />
         <SetupChecklist />
         <IftaReminderBanner />
         <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -166,6 +168,7 @@ export default function Today() {
         </Pressable>
       </HStack>
 
+      <Tour />
       <SetupChecklist />
       <IftaReminderBanner />
       {(data.plan?.notices ?? []).map((n) => (
