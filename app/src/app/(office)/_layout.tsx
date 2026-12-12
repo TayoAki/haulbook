@@ -29,7 +29,8 @@ export default function OfficeLayout() {
   // Track plan: a tracking-only office (Map, Trucks, Drivers, Routes, Settings). The rest is hidden until they upgrade.
   const track = isTrackOffice(data.plan);
   if (track && TRACK_HIDDEN.has(path)) return <Redirect href="/map" />;
-  const mapOn = track || !!data.plan?.features?.includes('truck_tracking');
+  // The offline demo shows Map too (with its sample fleet), so people trying it can see tracking.
+  const mapOn = track || !!data.plan?.features?.includes('truck_tracking') || session.mode !== 'live';
 
   const toReview = data.accessorials.filter((a) => a.status === 'pending').length;
   const inbox = data.documents.filter((d) => d.uploadedBy === 'driver' && (d.reviewStatus ?? 'new') === 'new').length;

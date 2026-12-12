@@ -5,6 +5,8 @@ import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Image, Linking, Platform, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import { trackApi, type MapData, type TruckCard as Card_, type TruckOnMap, type TruckState } from '../../api/track';
 import { LiveMap, STATE_COLOR } from '../../components/truckMap';
+import { DemoMap } from '../../components/demoMap';
+import { demoMapData, demoTruckCard } from '../../lib/demoFleet';
 import { Banner, Body, Button, Card, Chips, Empty, Field, H1, H2, HStack, Icon, Muted, Pill, ScreenTopContext, useWide } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { isTrackOffice } from '../../api/track';
@@ -31,13 +33,13 @@ export default function MapScreen() {
   const wide = useWide();
   const topLink = useContext(ScreenTopContext);
   const token = session?.mode === 'live' ? session.token ?? null : null;
-  const [d, setD] = useState<MapData | null>(null);
+  const [liveD, setD] = useState<MapData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState<string | null>(null);
   const [day, setDay] = useState<string | null>(null);
-  const [card, setCard] = useState<Card_ | null>(null);
+  const [liveCard, setCard] = useState<Card_ | null>(null);
   const [glFailed, setGlFailed] = useState(false);
 
   const load = useCallback(() => {
@@ -49,12 +51,16 @@ export default function MapScreen() {
     if (!token || !sel) return;
     trackApi.truck(token, sel, day ?? undefined).then(setCard, () => setCard(null));
   }, [token, sel, day]);
-  useEffect(() => { loadCard(); }, [loadCard, d?.updatedAt]);
+  useEffect(() => { loadCard(); }, [loadCard, liveD?.updatedAt]);
 
+  // Offline demo: the sample fleet on a drawn map instead of a dead end (the live map needs the server).
+  const demo = !token;
+  const demoD = useMemo(() => (demo ? demoMapData(data.drivers) : null), [demo, data.drivers]);
+  const d = demo ? demoD : liveD;
+  const card = demo ? (sel && d ? (() => { const t = d.trucks.find((x) => x.id === sel); return t ? demoTruckCard(t) : null; })() : null) : liveCard;
   const list = useMemo(() => (d?.trucks ?? []).filter((t) => (filter === 'all' || t.status === filter)
     && (!q.trim() || `${t.unit} ${t.drivers.map((x) => x.name).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()))), [d, filter, q]);
 
-  if (!token) return <View style={{ padding: 24 }}><Banner tone="blue" title="The truck map needs the live server." /></View>;
   const live = Platform.OS === 'web' && !!d?.map.publicToken && !glFailed;
   const picture = card?.staticUrl ?? d?.map.staticUrl ?? null;
   const mapH = wide ? 560 : 260;
@@ -70,7 +76,9 @@ export default function MapScreen() {
     </HStack>
   );
 
-  const mapBox = live ? (
+  const mapBox = demo && d ? (
+    <DemoMap trucks={d.trucks} selected={sel} trail={card?.trail.points ?? []} onSelect={select} height={mapH} />
+  ) : live ? (
     <LiveMap token={d!.map.publicToken!} style={d!.map.style} trucks={d!.trucks} selected={sel} trail={card?.trail.points ?? []} onSelect={select} onFail={() => setGlFailed(true)} height={mapH} />
   ) : picture ? (
     <View style={{ gap: 4 }}>
@@ -120,12 +128,13 @@ export default function MapScreen() {
   const notes = d ? (
     <>
       {isTrackOffice(data.plan) ? <><Tour /><SetupChecklist /></> : null}
+      {demo ? <Banner tone="blue" icon="flask-outline" title="Sample fleet" body="This is the offline demo, so the trucks and positions are made up. Signed in to your company, trucks show here from your ELD or drivers' phones, updated every minute." /> : null}
       {!d.sources.eldConnected && !d.sources.shareOnDuty ? <Banner tone="amber" title="No location source yet" body="Connect your ELD in Settings, or turn on “Share location while on duty” so drivers' phones send their location." /> : null}
       {err ? <Banner tone="red" title="Map not updated" body={err} /> : null}
     </>
   ) : err ? <Banner tone="red" title="Map not available" body={err} /> : null;
 
-  const cardView = card && sel === card.id ? <TruckCardView c={card} token={token} company={data.settings?.companyName ?? ''} onDay={setDay} onClose={() => select(null)} reload={loadCard} /> : null;
+  const cardView = card && sel === card.id ? demo ? <DemoTruckCardView c={card} onClose={() => select(null)} /> : <TruckCardView c={card} token={token!} company={data.settings?.companyName ?? ''} onDay={setDay} onClose={() => select(null)} reload={loadCard} /> : null;
 
   if (wide) {
     return (
@@ -230,3 +239,21 @@ const Fact = ({ label, value }: { label: string; value: string }) => (
     <Body style={{ fontWeight: '600' }}>{value}</Body>
   </View>
 );
+
+/** Offline demo: what the truck card shows, without the parts that need the server (other days, share links). */
+function DemoTruckCardView({ c, onClose }: { c: Card_; onClose: () => void }) {
+  const p = c.position;
+  return (
+    <Card style={{ gap: 8 }}>
+      <HStack style={{ justifyContent: 'space-between' }}>
+        <HStack gap={8}><H2>{c.unit}</H2><Pill label={STATE_LABEL[c.status]} tone={STATE_TONE[c.status]} /></HStack>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={8}><Icon name="close" size={20} color={colors.ink2} /></Pressable>
+      </HStack>
+      <Muted>{c.drivers.length ? c.drivers.map((x) => `${x.name}${x.onDuty ? ' (on duty)' : ''}`).join(', ') : 'No driver'}{c.plate ? ` · ${c.plate}` : ''}</Muted>
+      {p ? <Body>{`${nearText(p)}${c.status === 'moving' && p.speedMph != null ? ` · ${p.speedMph} mph ${p.heading != null ? compass(p.heading) : ''}` : ''}`}</Body> : <Muted>No position yet</Muted>}
+      {p ? <Muted>{p.label}</Muted> : null}
+      {c.trail.points.length > 1 ? <Muted>{`Today: ${c.trail.miles} mi driven (dashed line on the map)`}</Muted> : null}
+      <Banner tone="blue" icon="link-outline" title="Share a tracking link" body="Signed in to your company, you can send a broker a link to this truck that expires on its own." />
+    </Card>
+  );
+}

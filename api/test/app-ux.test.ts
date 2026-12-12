@@ -216,3 +216,20 @@ describe('round 2: first-visit tour (MD §7)', () => {
     expect(TRACK_TOUR.some((s) => s.href === '/billing')).toBe(false);
   });
 });
+
+describe('offline demo map fleet', () => {
+  test('four trucks, one of each state, positions where the sample loads put them', async () => {
+    const { demoMapData, demoTruckCard } = await import('../../app/src/lib/demoFleet');
+    const d = demoMapData([{ id: 'd1', name: 'Marcus Reed' }, { id: 'd2', name: 'Luis Ortega' }, { id: 'd3', name: 'Dana Whitfield' }], new Date('2026-12-12T15:00:00Z'));
+    expect(d.trucks.map((t) => t.unit)).toEqual(['Truck 12', 'Truck 7', 'Truck 3', 'Truck 21']);
+    expect(d.counts).toEqual({ moving: 1, stopped: 1, stale: 1, offline: 1 });
+    expect(d.trucks[0].drivers[0].name).toBe('Marcus Reed');
+    expect(d.trucks[1].position?.near?.name).toBe('St. Louis, MO');
+    expect(d.trucks[3].position).toBeNull();
+    const c = demoTruckCard(d.trucks[0], new Date('2026-12-12T15:00:00Z'));
+    expect(c.trail.points[0]).toMatchObject({ lat: 29.76, lng: -95.37 }); // starts in Houston, where SF-48377 picked up
+    expect(c.trail.miles).toBeGreaterThan(250);
+    expect(c.trail.miles).toBeLessThan(330);
+    expect(Date.parse(c.trail.points[0].at)).toBeLessThan(Date.parse(c.trail.points.at(-1)!.at));
+  });
+});
