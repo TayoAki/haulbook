@@ -120,7 +120,7 @@ export function WeekStrip({
             <Text style={[st.dow, on && { color: '#fff' }]}>
               {d.toLocaleDateString('en-US', { weekday: 'narrow' })}
             </Text>
-            <Text style={[st.dnum, on && { color: '#fff' }, isToday && !on && { color: colors.accent }]}>{d.getDate()}</Text>
+            <Text style={[st.dnum, on && { color: '#fff' }, isToday && !on && { color: colors.accentInk }]}>{d.getDate()}</Text>
             <View style={{ flexDirection: 'row', gap: 2, height: 5 }}>
               {Array.from({ length: Math.min(count, 3) }).map((_, i) => (
                 <View key={i} style={[st.dotSm, { backgroundColor: on ? '#fff' : colors.accent }]} />
@@ -241,7 +241,7 @@ export function Stat({ value, label, tone = 'neutral', icon, onPress, style }: {
         <Text style={[st.statValue, { color: value === '0' ? colors.ink3 : colors.ink }]}>{value}</Text>
         <Muted numberOfLines={2}>{label}</Muted>
       </View>
-      {onPress ? <Icon name="chevron-forward" size={16} color={colors.ink3} /> : null}
+      {onPress ? <View style={{ alignSelf: 'center' }}><Icon name="chevron-forward" size={16} color={colors.ink3} /></View> : null}
     </Pressable>
   );
 }
@@ -266,7 +266,7 @@ const st = StyleSheet.create({
   docIcon: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   accIcon: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   line: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  stat: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surface, borderRadius: radius.lg, paddingVertical: 10, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, minWidth: '45%' },
+  stat: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: colors.surface, borderRadius: radius.lg, paddingVertical: 10, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, minWidth: '45%' },
   statIcon: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   statValue: { fontSize: 18, fontWeight: '800', lineHeight: 22, fontVariant: ['tabular-nums'] },
 });

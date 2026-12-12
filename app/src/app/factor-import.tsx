@@ -192,7 +192,7 @@ function Preview({ prev, wide, mapping, editCols, setEditCols, onMap, busy, skip
         {prev.problems.length ? <Banner tone="amber" title="Match the columns" body={prev.problems.join(' ')} /> : null}
         <Muted>{mapped.map((f) => `${FIELD_LABELS[f]} ← ${mapping[f]}`).join(' · ') || 'No columns matched yet.'}</Muted>
         <Pressable accessibilityRole="button" onPress={() => setEditCols(!editCols)} hitSlop={8}>
-          <Body style={{ color: colors.accent, fontWeight: '700' }}>{editCols ? 'Done with columns' : 'Change columns'}</Body>
+          <Body style={{ color: colors.accentInk, fontWeight: '700' }}>{editCols ? 'Done with columns' : 'Change columns'}</Body>
         </Pressable>
         {editCols ? (
           <View style={{ gap: 8 }}>
@@ -248,7 +248,7 @@ function MatchCell({ r, onPick, busy }: { r: FactorRow; onPick: (line: number, i
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {r.candidates.map((c) => (
           <Pressable key={c.invoiceId} accessibilityRole="button" onPress={() => onPick(r.line, c.invoiceId)} style={st.cand} disabled={!!busy}>
-            <Body style={{ fontSize: 13, fontWeight: '700', color: colors.accent }}>{c.number} · #{c.loadNumber}</Body>
+            <Body style={{ fontSize: 13, fontWeight: '700', color: colors.accentInk }}>{c.number} · #{c.loadNumber}</Body>
           </Pressable>
         ))}
       </View>
@@ -277,5 +277,5 @@ function HistoryRow({ h, busy, onUndo }: { h: FactorImport; busy: boolean; onUnd
 
 const st = StyleSheet.create({
   cand: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.md, borderWidth: 1, borderColor: colors.accent },
-  link: { color: colors.accent, fontWeight: '700' },
+  link: { color: colors.accentInk, fontWeight: '700' },
 });

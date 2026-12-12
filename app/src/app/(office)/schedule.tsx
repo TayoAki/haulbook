@@ -82,7 +82,7 @@ export default function Schedule() {
           <Pressable accessibilityRole="button" onPress={() => router.push('/load/new')} hitSlop={8}>
             <HStack gap={4}>
               <Icon name="add-circle" size={22} color={colors.accent} />
-              <Body style={{ color: colors.accent, fontWeight: '700' }}>Book</Body>
+              <Body style={{ color: colors.accentInk, fontWeight: '700' }}>Book</Body>
             </HStack>
           </Pressable>
         </HStack>
@@ -125,7 +125,7 @@ export default function Schedule() {
             week.emptyPct !== null ? `${week.emptyPct}% empty` : null,
             `${perMile(week.rpm)}`,
           ].filter(Boolean).map((t) => <Pill key={t as string} label={t as string} />)}
-          <Muted style={{ color: colors.accent, fontWeight: '700' }}>By truck and driver</Muted>
+          <Muted style={{ color: colors.accentInk, fontWeight: '700' }}>By truck and driver</Muted>
         </Pressable>
       ) : null}
 

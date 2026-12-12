@@ -143,7 +143,7 @@ function Blockers({ l, expanded }: { l: SpeedLoad; expanded: boolean }) {
         <Muted key={i}>{b.label}: {hrs(b.hours)}, waiting on {b.waitingOn === 'driver' ? b.who : 'the office'} ({stamp(b.openedAt)} to {b.closedAt ? stamp(b.closedAt) : 'now'})</Muted>
       ))}
       <Muted>Paperwork in {stamp(l.paperworkCompleteAt)} · submitted {stamp(l.submittedAt)} · funded {stamp(l.fundedAt)} · paid {stamp(l.paidAt)}</Muted>
-      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/load/${l.loadId}`)}><Body style={{ color: colors.accent, fontWeight: '700' }}>Open load</Body></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/load/${l.loadId}`)}><Body style={{ color: colors.accentInk, fontWeight: '700' }}>Open load</Body></Pressable>
     </View>
   );
 }

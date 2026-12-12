@@ -124,7 +124,7 @@ export function FeedbackButton({ variant = 'icon', publicForm, label }: { varian
     return (
       <Pressable accessibilityRole="button" accessibilityLabel={ft('Send feedback', L)} onPress={open}
         style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [st.side, (hovered || pressed) && { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
-        <Icon name="chatbubble-ellipses-outline" size={16} color="rgba(255,255,255,0.85)" />
+        <Icon name="chatbubble-ellipses-outline" size={18} color="rgba(255,255,255,0.75)" />
         <Text style={st.sideText}>{text}</Text>
       </Pressable>
     );
@@ -299,8 +299,8 @@ function FeedbackSheet({ publicForm, context, onClose }: { publicForm: boolean; 
 }
 
 const st = StyleSheet.create({
-  side: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, height: 34, borderRadius: 9, marginBottom: 8 },
-  sideText: { color: 'rgba(255,255,255,0.85)', fontSize: 13, fontWeight: '600' },
+  side: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, height: 38, borderRadius: 9, marginBottom: 8 },
+  sideText: { color: 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '600' },
   icon: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   iconText: { color: colors.ink2, fontSize: 13, fontWeight: '700' },
   link: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 4 },

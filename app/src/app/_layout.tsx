@@ -1,3 +1,4 @@
+import '../lib/webStyles';
 import { t, useLang } from '../lib/i18n';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';

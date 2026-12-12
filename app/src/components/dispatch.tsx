@@ -232,7 +232,7 @@ const st = StyleSheet.create({
   cardNo: { fontSize: 13, fontWeight: '800', color: colors.ink, flexShrink: 1 },
   cardRoute: { fontSize: 12, fontWeight: '600', color: colors.ink },
   cardSub: { fontSize: 11, color: colors.ink3 },
-  cardHint: { flexShrink: 1, color: colors.accent, fontWeight: '700' },
+  cardHint: { flexShrink: 1, color: colors.accentInk, fontWeight: '700' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   warn: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
   backdrop: { flex: 1, backgroundColor: 'rgba(22,24,29,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },

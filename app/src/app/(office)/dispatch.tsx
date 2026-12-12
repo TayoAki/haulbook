@@ -279,7 +279,7 @@ export default function Dispatch() {
                     <Body>{shortCity(l.pickupCity)} → {shortCity(l.deliveryCity)}</Body>
                     <Muted>{whenIn(l.pickupAt, board.timeZone)} → {whenIn(l.deliveryAt, board.timeZone)}{l.brokerName ? ` · ${l.brokerName}` : ''}</Muted>
                     <WarningLine load={l} />
-                    {!l.driverId && hintText(hints[l.id]) ? <Body style={{ fontWeight: '600', color: colors.accent }}>{hintText(hints[l.id])}</Body> : null}
+                    {!l.driverId && hintText(hints[l.id]) ? <Body style={{ fontWeight: '600', color: colors.accentInk }}>{hintText(hints[l.id])}</Body> : null}
                     <HStack style={{ flexWrap: 'wrap' }}>
                       <Button small title="Move to…" icon="swap-horizontal" onPress={() => setMenuFor(l.id)} />
                       {matchOn && l.status === 'booked' ? <Button small variant="secondary" title="Suggestions" icon="git-network-outline" onPress={() => setSheetFor(l.id)} /> : null}
@@ -324,7 +324,7 @@ export default function Dispatch() {
               <View style={[st.head, { width: HEAD_W }]}><Muted style={st.headText}>{kind === 'driver' ? 'Driver' : 'Truck'}</Muted></View>
               {dayList.map((d) => (
                 <View key={d} style={[st.dayHead, board && isToday(d, board.timeZone) && st.todayHead]}>
-                  <Text style={[st.headText, board && isToday(d, board.timeZone) && { color: colors.accent }]}>{dayLabel(d)}</Text>
+                  <Text style={[st.headText, board && isToday(d, board.timeZone) && { color: colors.accentInk }]}>{dayLabel(d)}</Text>
                   {board ? (() => { const t = boardDayTotals(board.loads, d, rateOf); return t.loads ? <Text style={st.headSub} numberOfLines={1}>{`${t.loads} ${t.loads === 1 ? 'load' : 'loads'} · ${formatMoneyShort(t.revenue)}`}</Text> : <Text style={st.headSub}>—</Text>; })() : null}
                 </View>
               ))}

@@ -45,7 +45,7 @@ export function Sidebar({ state, navigateToTab, items, cta }: BottomTabBarProps 
                 <Icon name={it.icon} size={18} color={on ? colors.ink : 'rgba(255,255,255,0.75)'} />
                 <Text style={[st.itemText, on && { color: colors.ink }]}>{it.label}</Text>
                 {it.badge ? (
-                  <View style={[st.badge, on && { backgroundColor: colors.accent }]}>
+                  <View style={[st.badge, on && { backgroundColor: colors.accentStrong }]}>
                     <Text style={st.badgeText}>{it.badge}</Text>
                   </View>
                 ) : null}
@@ -83,9 +83,9 @@ const st = StyleSheet.create({
   logo: { width: 32, height: 32, borderRadius: 9, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   brandName: { color: '#fff', fontSize: 16, fontWeight: '800' },
   company: { color: 'rgba(255,255,255,0.6)', fontSize: 12 },
-  cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.accent, borderRadius: radius.md, height: 40 },
+  cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.accentStrong, borderRadius: radius.md, height: 40 },
   ctaText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  section: { color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 14, marginBottom: 4, marginLeft: 10 },
+  section: { color: 'rgba(255,255,255,0.6)', fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 14, marginBottom: 4, marginLeft: 10 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, height: 38, borderRadius: 9 },
   itemOn: { backgroundColor: '#fff' },
   itemText: { flex: 1, color: 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '600' },

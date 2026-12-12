@@ -242,10 +242,10 @@ export function Button({
 }
 
 const buttonVariants: Record<ButtonVariant, { bg: string; fg: string; border: string }> = {
-  primary: { bg: colors.accent, fg: '#fff', border: colors.accent },
+  primary: { bg: colors.accentStrong, fg: '#fff', border: colors.accentStrong },
   dark: { bg: colors.navy, fg: '#fff', border: colors.navy },
   secondary: { bg: colors.surface, fg: colors.ink, border: colors.line },
-  ghost: { bg: 'transparent', fg: colors.accent, border: 'transparent' },
+  ghost: { bg: 'transparent', fg: colors.accentInk, border: 'transparent' },
   danger: { bg: colors.surface, fg: colors.red, border: colors.line },
 };
 
@@ -404,7 +404,7 @@ export const s = StyleSheet.create({
   muted: { fontSize: 13, color: colors.ink3, lineHeight: 18 },
   small: { fontSize: 13, lineHeight: 18 },
   label: { fontSize: 12, fontWeight: '700', color: colors.ink3, textTransform: 'uppercase', letterSpacing: 0.8 },
-  link: { fontSize: 14, fontWeight: '600', color: colors.accent },
+  link: { fontSize: 14, fontWeight: '600', color: colors.accentInk },
   sectionTitle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: -2 },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13 },
@@ -427,8 +427,8 @@ export const s = StyleSheet.create({
   chipText: { fontSize: 14, fontWeight: '600', color: colors.ink2 },
   check: { width: 24, height: 24, borderRadius: 7, borderWidth: 1.5, borderColor: colors.ink3, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   checkOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  toggle: { width: 46, height: 28, borderRadius: 14, backgroundColor: colors.line, padding: 3 },
-  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff' },
+  toggle: { width: 46, height: 28, borderRadius: 14, backgroundColor: '#8C877D', padding: 3 },
+  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 2, shadowOffset: { width: 0, height: 1 } },
   fieldLabel: { fontSize: 13, fontWeight: '600', color: colors.ink2 },
   input: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, borderRadius: radius.md, paddingHorizontal: 12, minHeight: 48 },
   inputText: { flex: 1, fontSize: 16, color: colors.ink, paddingVertical: 12 },

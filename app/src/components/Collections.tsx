@@ -90,7 +90,7 @@ export function Collections() {
             <Button small title={picked.size ? `Send ${picked.size} reminder${picked.size === 1 ? '' : 's'}` : 'Pick reminders to send'} icon="paper-plane" disabled={!picked.size || !queue.email} loading={busy === 'send'} onPress={send} />
             <Button small variant="secondary" title="Skip" disabled={!picked.size} loading={busy === 'skip'} onPress={skip} />
             <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setPicked(picked.size === queue.reminders.length ? new Set() : new Set(queue.reminders.map((r) => r.id)))}>
-              <Body style={{ color: colors.accent, fontWeight: '700' }}>{picked.size === queue.reminders.length ? 'Clear' : 'Select all'}</Body>
+              <Body style={{ color: colors.accentInk, fontWeight: '700' }}>{picked.size === queue.reminders.length ? 'Clear' : 'Select all'}</Body>
             </Pressable>
           </HStack>
         </>
@@ -184,7 +184,7 @@ function ReminderCard({ r, picked, onPick, onSaved }: { r: Reminder; picked: boo
             {r.status === 'failed' ? <Pill label="Send failed" tone="red" /> : null}
             {r.bounced ? <Pill label="Billing email bounced" tone="red" /> : null}
             {r.edited ? <Pill label="Edited" tone="blue" /> : null}
-            <Body style={{ color: colors.accent, fontWeight: '700' }}>{open ? 'Close' : 'Read email'}</Body>
+            <Body style={{ color: colors.accentInk, fontWeight: '700' }}>{open ? 'Close' : 'Read email'}</Body>
           </HStack>
         </Pressable>
       </View>

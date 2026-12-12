@@ -82,7 +82,7 @@ export default function MyLoads() {
           <Icon name="arrow-undo-outline" size={18} color={colors.ink2} />
           <Muted style={{ flex: 1 }}>#{l.loadNumber}: {t('Marked delivered by mistake? You can undo for 30 minutes.')}</Muted>
           <Pressable accessibilityRole="button" onPress={() => updateLoad(l.id, { status: 'in_transit' })} hitSlop={8}>
-            <Text style={{ color: colors.accent, fontWeight: '800' }}>{t('Undo')}</Text>
+            <Text style={{ color: colors.accentInk, fontWeight: '800' }}>{t('Undo')}</Text>
           </Pressable>
         </HStack>
       ))}
@@ -133,7 +133,7 @@ export default function MyLoads() {
               <>
               {recent(current.pickedUpAt) ? (
                 <Pressable accessibilityRole="button" onPress={() => updateLoad(current.id, { status: 'booked' })} hitSlop={8}>
-                  <Muted style={{ textAlign: 'center' }}>{t('Marked picked up by mistake? You can undo for 30 minutes.')} <Text style={{ color: colors.accent, fontWeight: '800' }}>{t('Undo')}</Text></Muted>
+                  <Muted style={{ textAlign: 'center' }}>{t('Marked picked up by mistake? You can undo for 30 minutes.')} <Text style={{ color: colors.accentInk, fontWeight: '800' }}>{t('Undo')}</Text></Muted>
                 </Pressable>
               ) : null}
               <Button title={t("I've delivered")} icon="flag-outline" onPress={() => { updateLoad(current.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); router.push({ pathname: '/scan/[loadId]', params: { loadId: current.id, type: 'pod' } }); }} />

@@ -83,5 +83,5 @@ const st = StyleSheet.create({
   pad: { backgroundColor: '#fff', borderRadius: radius.md, borderWidth: 2, borderColor: colors.line, overflow: 'hidden' },
   hint: { position: 'absolute', left: 0, right: 0, top: '40%', textAlign: 'center', color: colors.ink3, fontSize: 18 },
   line: { position: 'absolute', left: 24, right: 24, bottom: 40, height: 1, backgroundColor: colors.ink3 },
-  clear: { alignSelf: 'flex-end', fontSize: 16, fontWeight: '700', color: colors.accent, padding: 8 },
+  clear: { alignSelf: 'flex-end', fontSize: 16, fontWeight: '700', color: colors.accentInk, padding: 8 },
 });

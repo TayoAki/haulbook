@@ -28,7 +28,7 @@ function CandidateRow({ c, rank, onAssign, busy, disabled }: { c: TruckCandidate
   const tight = c.slackMin !== null && c.slackMin < 60;
   return (
     <View style={st.row} testID={`truck-candidate-${rank}`}>
-      <View style={[st.rank, rank === 1 && { backgroundColor: colors.accent }]}><Text style={[st.rankText, rank === 1 && { color: '#fff' }]}>{rank}</Text></View>
+      <View style={[st.rank, rank === 1 && { backgroundColor: colors.accentStrong }]}><Text style={[st.rankText, rank === 1 && { color: '#fff' }]}>{rank}</Text></View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <HStack gap={6} style={{ flexWrap: 'wrap' }}>
           <Body style={{ fontWeight: '700' }}>{c.truckUnit ?? 'No truck'}</Body>
@@ -178,7 +178,7 @@ export function QuoteSuggestedTrucks({ input, onUse, picked }: { input: TruckMat
     <Card style={{ gap: 8 }}>
       {match.ranked.slice(0, 3).map((c, i) => (
         <View key={c.driverId} style={st.row}>
-          <View style={[st.rank, i === 0 && { backgroundColor: colors.accent }]}><Text style={[st.rankText, i === 0 && { color: '#fff' }]}>{i + 1}</Text></View>
+          <View style={[st.rank, i === 0 && { backgroundColor: colors.accentStrong }]}><Text style={[st.rankText, i === 0 && { color: '#fff' }]}>{i + 1}</Text></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Body style={{ fontWeight: '700' }}>{c.truckUnit ?? 'No truck'} <Text style={{ fontWeight: '400', color: colors.ink3 }}>{c.driverName}</Text></Body>
             <Text style={st.summary}>{c.summary}</Text>

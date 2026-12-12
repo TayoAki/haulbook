@@ -118,7 +118,7 @@ export default function Trip() {
       {podBad ? <Banner tone="red" title="The office needs a new POD scan" body={pod?.reviewNote || pod?.check?.note || 'The page was hard to read.'} /> : null}
 
       <View style={st.pu}>
-        <Muted>Pickup number</Muted>
+        <Muted style={{ color: 'rgba(255,255,255,0.78)' }}>Pickup number</Muted>
         <Text style={st.puText} selectable>{load.pickupNumber || 'Ask dispatch'}</Text>
       </View>
 
@@ -163,7 +163,7 @@ export default function Trip() {
           { key: 'pickup', kind: 'Pickup', city: load.pickupCity, at: load.pickupAt, doneAt: load.pickedUpAt, color: colors.ink, up: true, fid: load.pickupFacilityId },
           // Extra stops (multi-pick / multi-drop) sit between the first pickup and the final delivery.
           ...(load.stops ?? []).map((x, i) => ({ key: `s${i}`, kind: x.type === 'pickup' ? 'Extra pickup' : 'Extra drop', city: x.city, at: x.at, doneAt: undefined as string | undefined, color: colors.ink2, up: x.type === 'pickup', fid: x.facilityId })),
-          { key: 'delivery', kind: 'Delivery', city: load.deliveryCity, at: load.deliveryAt, doneAt: load.deliveredAt, color: colors.accent, up: false, fid: load.deliveryFacilityId },
+          { key: 'delivery', kind: 'Delivery', city: load.deliveryCity, at: load.deliveryAt, doneAt: load.deliveredAt, color: colors.accentInk, up: false, fid: load.deliveryFacilityId },
         ].map((s, i, all) => {
           const place = gps?.stops.find((x) => x.stopKey === s.key);
           const f = facility(s.fid);

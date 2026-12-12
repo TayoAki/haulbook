@@ -118,7 +118,7 @@ export default function SignIn() {
       )}
       {err ? <Text style={st.err}>{err}</Text> : null}
       <Pressable accessibilityRole="button" onPress={() => router.push('/setup')} hitSlop={6}>
-        <Muted style={{ textAlign: 'center', marginTop: 4 }}>New carrier? <Text style={{ color: colors.accent, fontWeight: '700' }}>Set up your company</Text></Muted>
+        <Muted style={{ textAlign: 'center', marginTop: 4 }}>New carrier? <Text style={{ color: colors.accentInk, fontWeight: '700' }}>Set up your company</Text></Muted>
       </Pressable>
       {/* No account needed: email required, rate-limited on the server. */}
       <FeedbackButton variant="link" publicForm label={ft("Can't sign in? Tell us", tab === 'driver' ? lang : 'en')} />

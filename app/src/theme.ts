@@ -4,14 +4,19 @@ export const colors = {
   surfaceAlt: '#EFECE6',
   ink: '#16181D',
   ink2: '#4A4F59',
-  ink3: '#8A8F98',
+  // Darkened for 4.5:1 secondary text on bg, surface and surfaceAlt (was #8A8F98, 2.9:1 on bg).
+  ink3: '#666B74',
   line: '#E2DED6',
-  accent: '#E8590C', // safety orange
+  accent: '#E8590C', // safety orange: pins, bars, icons, outlines (3:1 non-text)
+  /** Filled controls with white text (primary button, FAB, CTA): 4.5:1 with white. */
+  accentStrong: '#CC4E0B',
+  /** Orange text and links on bg, surface and accentSoft: 4.5:1+. */
+  accentInk: '#B74609',
   accentSoft: '#FDE9DD',
   navy: '#1B2A41',
-  green: '#1F8A4C',
+  green: '#1C7C44',
   greenSoft: '#E1F3E8',
-  amber: '#B7791F',
+  amber: '#966319',
   amberSoft: '#FBF0D9',
   red: '#C2362B',
   redSoft: '#FBE3E0',
@@ -30,7 +35,7 @@ export const toneColors: Record<Tone, { fg: string; bg: string }> = {
   amber: { fg: colors.amber, bg: colors.amberSoft },
   red: { fg: colors.red, bg: colors.redSoft },
   blue: { fg: colors.blue, bg: colors.blueSoft },
-  accent: { fg: colors.accent, bg: colors.accentSoft },
+  accent: { fg: colors.accentInk, bg: colors.accentSoft },
 };
 
 /** At this width and up the office gets the admin layout (sidebar, split panes, tables). */

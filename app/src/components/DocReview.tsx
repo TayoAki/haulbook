@@ -272,7 +272,7 @@ const st = StyleSheet.create({
   pickFirst: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 36, borderRadius: radius.md, backgroundColor: colors.amberSoft },
   pickFirstText: { fontSize: 13, fontWeight: '700', color: colors.ink },
   pageBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.line },
-  link: { color: colors.accent, fontWeight: '700', fontSize: 14 },
+  link: { color: colors.accentInk, fontWeight: '700', fontSize: 14 },
   ocr: { fontFamily: 'monospace', fontSize: 12, color: colors.ink2, backgroundColor: colors.surfaceAlt, padding: 10, borderRadius: 8 },
   cand: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: colors.surfaceAlt },
 });

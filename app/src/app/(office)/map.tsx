@@ -202,7 +202,7 @@ function TruckCardView({ c, token, company, onDay, onClose, reload }: { c: Card_
         {p ? <Fact label="Last position" value={nearText(p)} /> : null}
         {p && p.speedMph != null ? <Fact label="Speed" value={`${p.speedMph} mph${p.heading != null && p.speedMph >= 5 ? ` ${compass(p.heading)}` : ''}`} /> : null}
       </View>
-      {p ? <Pressable accessibilityRole="link" onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)}><Text style={{ color: colors.accent, fontWeight: '600' }}>Open in Maps</Text></Pressable> : null}
+      {p ? <Pressable accessibilityRole="link" onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)}><Text style={{ color: colors.accentInk, fontWeight: '600' }}>Open in Maps</Text></Pressable> : null}
 
       <View style={{ gap: 6 }}>
         <HStack style={{ justifyContent: 'space-between' }}>

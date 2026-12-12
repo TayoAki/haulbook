@@ -112,7 +112,7 @@ export default function Billing() {
       />
       {!wide ? (
         <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setTab(tab === 'speed' ? 'ready' : 'speed')} style={{ alignSelf: 'flex-start' }}>
-          <Body style={{ color: colors.accent, fontWeight: '700' }}>{tab === 'speed' ? '← Back to billing' : 'Billing speed →'}</Body>
+          <Body style={{ color: colors.accentInk, fontWeight: '700' }}>{tab === 'speed' ? '← Back to billing' : 'Billing speed →'}</Body>
         </Pressable>
       ) : null}
 
@@ -125,7 +125,7 @@ export default function Billing() {
             <HStack style={{ justifyContent: 'space-between' }}>
               <Muted>Rate con, signed POD and extras are all in.</Muted>
               <Pressable accessibilityRole="button" onPress={() => setPicked(picked.size === ready.length ? new Set() : new Set(ready.map((l) => l.id)))} hitSlop={8}>
-                <Body style={{ color: colors.accent, fontWeight: '700' }}>{picked.size === ready.length ? 'Clear' : 'Select all'}</Body>
+                <Body style={{ color: colors.accentInk, fontWeight: '700' }}>{picked.size === ready.length ? 'Clear' : 'Select all'}</Body>
               </Pressable>
             </HStack>
             {ready.map((l) => {
@@ -242,7 +242,7 @@ export default function Billing() {
 function Link({ label, onPress, busy }: { label: string; onPress: () => void; busy?: boolean }) {
   return (
     <Pressable onPress={busy ? undefined : onPress} hitSlop={8} accessibilityRole="button">
-      <Body style={{ color: colors.accent, fontWeight: '700', opacity: busy ? 0.5 : 1 }}>{busy ? `${label}…` : label}</Body>
+      <Body style={{ color: colors.accentInk, fontWeight: '700', opacity: busy ? 0.5 : 1 }}>{busy ? `${label}…` : label}</Body>
     </Pressable>
   );
 }

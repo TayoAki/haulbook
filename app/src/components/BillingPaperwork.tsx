@@ -155,7 +155,7 @@ function DocLine({ r }: { r: PaperRow }) {
 const st = StyleSheet.create({
   row: { gap: 6, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginLeft: 26 },
-  link: { color: colors.accent, fontWeight: '700' },
+  link: { color: colors.accentInk, fontWeight: '700' },
   form: { gap: 10, padding: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
   check: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
 });

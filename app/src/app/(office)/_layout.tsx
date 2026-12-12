@@ -74,7 +74,7 @@ export default function OfficeLayout() {
       screenOptions={{
         headerShown: false,
         tabBarPosition: wide ? 'left' : 'bottom',
-        tabBarActiveTintColor: colors.accent,
+        tabBarActiveTintColor: colors.accentInk,
         tabBarInactiveTintColor: colors.ink3,
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.line },
         // Label under the icon on phones: beside it, five tabs cut the labels to "To…", "Inb…".
