@@ -4,9 +4,24 @@ import { describe, expect, test } from 'bun:test';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
-const POD = Bun.env.POD_IMAGE ?? '/tmp/pod.jpg';
-// Local FTP server for the factor upload test; set FTP_HOST='' to skip the send step (e.g. against production).
-const FTP_HOST = Bun.env.FTP_HOST ?? '127.0.0.1:2121';
+const POD = Bun.env.POD_IMAGE ?? new URL('../demo-assets/pod.jpg', import.meta.url).pathname;
+// Local FTP server for the factor upload test (user rts, password secret, with an inbox folder), e.g.
+// `python3 -m pyftpdlib -p 2121 -u rts -P secret -w -d <dir>`. Set FTP_HOST='' to skip the send step (e.g. against
+// production); when nothing answers on FTP_HOST, the send step is skipped too, instead of failing the steps after it.
+const FTP_HOST = await ftpHost(Bun.env.FTP_HOST ?? '127.0.0.1:2121');
+
+async function ftpHost(hostPort: string) {
+  if (!hostPort) return '';
+  const [hostname, port] = hostPort.split(':');
+  try {
+    const s = await Bun.connect({ hostname, port: Number(port || 21), socket: { data() {} } });
+    s.end();
+    return hostPort;
+  } catch {
+    console.warn(`e2e: no FTP server on ${hostPort}, so the FTP send step is skipped.`);
+    return '';
+  }
+}
 
 let office = '';
 let driver = '';
