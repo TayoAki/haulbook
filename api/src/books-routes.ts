@@ -4,12 +4,15 @@ import type { Context, Hono } from 'hono';
 import { ownerOf } from './account';
 import { officeOnly, type Env } from './auth';
 import * as books from './books';
+import * as assets from './books-assets';
 import * as bank from './books-bank';
 import * as drivers from './books-drivers';
 import * as expenses from './books-expenses';
+import * as loans from './books-loans';
 import * as payables from './books-payables';
 import * as receivables from './books-receivables';
 import * as reports from './books-reports';
+import * as tax from './books-tax';
 import { sweep } from './books-sync';
 import { json, sql } from './db';
 
@@ -279,6 +282,98 @@ export function registerBooksPayables(app: Hono<Env>) {
   app.post('/books/bank/lines/:id/advance', officeOnly, async (c) => {
     const x = await ctx(c);
     return c.json(await bank.addAdvance(x.cid, c.req.param('id')!, await c.req.json<any>()));
+  });
+}
+
+/** Books phase 3: fixed assets and depreciation, equipment loans, HVUT, 1099 totals and the tax worksheet. */
+export function registerBooksAssets(app: Hono<Env>) {
+  // ---- trucks and trailers
+  app.get('/books/assets', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await sweep(x.cid, x);
+    return c.json({ assets: await assets.listAssets(x.cid, x.today, { withSchedule: c.req.query('schedule') || undefined }) });
+  });
+  app.post('/books/assets', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await books.ensureBooks(x.cid);
+    return c.json(await assets.createAsset(x.cid, await c.req.json<any>(), x.userId, x.today), 201);
+  });
+  app.patch('/books/assets/:id', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await assets.updateAsset(x.cid, c.req.param('id')!, await c.req.json<any>()));
+  });
+  app.post('/books/assets/:id/dispose', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await assets.disposeAsset(x.cid, c.req.param('id')!, await c.req.json<any>(), x.userId, x.today));
+  });
+  app.post('/books/assets/:id/undo-disposal', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await assets.undoDisposal(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.post('/books/assets/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await assets.voidAsset(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+
+  // ---- equipment loans
+  app.get('/books/loans', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ loans: await loans.listLoans(x.cid, x.today) });
+  });
+  app.post('/books/loans', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await books.ensureBooks(x.cid);
+    return c.json(await loans.createLoan(x.cid, await c.req.json<any>(), x.userId, x.today), 201);
+  });
+  app.post('/books/loans/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await loans.voidLoan(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.post('/books/loans/:id/payments', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await loans.payLoan(x.cid, c.req.param('id')!, await c.req.json<any>(), x.userId), 201);
+  });
+  app.post('/books/loan-payments/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await loans.voidLoanPayment(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.post('/books/bank/lines/:id/loan-payment', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.payLoanFromBank(x.cid, c.req.param('id')!, String((await c.req.json<any>())?.loanId ?? ''), x.userId));
+  });
+
+  // ---- taxes
+  app.get('/books/hvut', officeOnly, async (c) => {
+    const x = await ctx(c);
+    const p = c.req.query('period');
+    return c.json(await tax.hvutWorksheet(x.cid, p ? Number(p) : undefined, x.today));
+  });
+  app.post('/books/hvut', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await tax.recordHvut(x.cid, await c.req.json<any>(), x.userId), 201);
+  });
+  app.post('/books/hvut/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await tax.voidHvut(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.get('/books/1099', officeOnly, async (c) => {
+    const x = await ctx(c);
+    const t = c.req.query('threshold');
+    const r = await tax.report1099(x.cid, { year: Number(c.req.query('year') ?? Number(x.today.slice(0, 4)) - 1), threshold: t ? Number(t) : undefined });
+    if (c.req.query('format') === 'csv') {
+      return c.body(tax.csv1099(r), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="1099-${r.year}.csv"` });
+    }
+    return c.json(r);
+  });
+  app.get('/books/tax-worksheet', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await sweep(x.cid, x);
+    const q = { form: c.req.query('form') || undefined, year: Number(c.req.query('year') ?? x.today.slice(0, 4)), basis: c.req.query('basis') || undefined };
+    return c.json(await tax.taxWorksheet(x.cid, q, (from, to, basis) => reports.profitLoss(x.cid, { from, to, basis }, x.today)));
+  });
+  app.put('/books/tax-worksheet/mappings', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await tax.mapAccount(x.cid, await c.req.json<any>()));
   });
 }
 

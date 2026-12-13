@@ -61,18 +61,19 @@ balance equity.
 | 1100 | Accounts receivable | asset | ar (control) |
 | 1150 | Factor reserve receivable | asset | factor-reserve (control) |
 | 1200 | Driver advances | asset | driver-advances (control from 2b) |
-| 1500 | Trucks and trailers | asset | equipment |
-| 1510 | Accumulated depreciation | asset | accumulated-depreciation |
+| 1500 | Trucks and trailers | asset | equipment (control from 3) |
+| 1510 | Accumulated depreciation | asset | accumulated-depreciation (control from 3) |
 | 2000 | Accounts payable | liability | ap (control) |
 | 2100 | Driver pay payable | liability | driver-pay-payable (control) |
 | 2150 | Driver escrow held | liability | escrow (control from 2b) |
 | 2200 | Fuel card payable | liability | fuel-card |
-| 2400 | Equipment loans | liability | equipment-loans |
+| 2400 | Equipment loans | liability | equipment-loans (control from 3) |
 | 3000 | Owner equity | equity | equity |
 | 3900 | Opening balance equity | equity | opening |
 | 4000 | Linehaul revenue | income | linehaul |
 | 4100 | Accessorial revenue | income | accessorial |
 | 4900 | Other income | income | other-income |
+| 4950 | Gain or loss on equipment sold | income | asset-sale (from 3) |
 | 5000 | Driver pay: employees | expense | driver-pay-employee |
 | 5010 | Driver pay: contractors and owner-operators | expense | driver-pay-contractor |
 | 5100 | Fuel | expense | fuel |
@@ -88,6 +89,7 @@ balance equity.
 | 6100 | Office and software | expense | office |
 | 6200 | Bad debt and short pays | expense | bad-debt |
 | 6300 | Depreciation | expense | depreciation |
+| 6400 | Interest expense | expense | interest (from 3) |
 
 Control accounts (`ar`, `factor-reserve`, `ap`, `driver-pay-payable`, and from 2b `driver-advances` and `escrow`) are written only by their subledgers. Manual
 journals can't touch them, and Books Check compares each with its subledger.
@@ -105,7 +107,7 @@ journals can't touch them, and Books Check compares each with its subledger.
 
 ## Phases
 
-1. **Ledger and automatic posting (this phase).**
+1. **Ledger and automatic posting (done).**
    - Ledger core: schema, chart, post, reverse, period lock, manual journals.
    - Sync for invoices, factoring, broker payments, settlements, fuel and IFTA.
    - Reports and Books Check; `/books` routes behind the flag; a Books screen in the office app.
@@ -121,7 +123,7 @@ journals can't touch them, and Books Check compares each with its subledger.
        - undo a match or an add.
      - **Rules:** case-insensitive "contains", by direction and optionally by account. Rules only suggest a category; "apply rules" adds every suggested line in one transaction.
      - **Reconciliation (MCPBooks rules):** opening (the last statement's ending) + the cleared lines must equal the statement's ending balance exactly. Only the latest statement can be reopened, by the owner. Matched or reconciled lines can't be reversed.
-   - **2b (this phase): payables, invoice corrections, driver money, cash basis.**
+   - **2b (done): payables, invoice corrections, driver money, cash basis.**
      - **Vendors and bills (A/P):**
        - A vendor is a name with optional payment terms in days. Typing a new name on a bill adds the vendor.
        - A bill has a vendor, the vendor's bill number, a date, a due date (the vendor's terms, else the bill date)
@@ -185,11 +187,69 @@ journals can't touch them, and Books Check compares each with its subledger.
        - Documents with a zero total pass through unchanged.
        - Shares use each document's final state, so a credit memo added later can move cash revenue in earlier
          periods. QuickBooks recomputes the same way.
-3. **Assets, loans and taxes.**
-   - Trucks and trailers as fixed assets with depreciation (straight-line and MACRS-style declining), and equipment
-     loans with interest.
-   - IFTA and HVUT (Form 2290) postings.
-   - 1099 totals from the ledger; tax worksheet mapping.
+3. **Assets, loans and taxes (this phase).**
+   - **New accounts:** 4950 Gain or loss on equipment sold (income, `asset-sale`) and 6400 Interest expense
+     (`interest`). Companies that already have Books get any missing chart account the next time Books opens.
+   - **New control accounts:** Trucks and trailers (1500), Accumulated depreciation (1510) and Equipment loans (2400)
+     become control accounts, kept by the assets and loans below.
+   - **Fixed assets** (trucks, trailers, other equipment; a truck can be linked to its HaulBook truck):
+     - **Methods** (MCPBooks' first two, plus MACRS):
+       - straight-line over a life in months, less salvage;
+       - double-declining balance, switching to straight-line;
+       - MACRS 3, 5 or 7 years (200% declining balance, half-year convention, IRS Table A-1, no salvage). A year's
+         amount is spread over its months; year one runs from the purchase month to December.
+     - **Buying:**
+       - paid from a register;
+       - financed (a new loan for the financed part, any down payment from a register);
+       - put in by the owner (owner equity);
+       - owned before Books (an opening asset). Dr Trucks and trailers, Cr Accumulated depreciation by the
+         depreciation before the opening date, Cr Opening balance equity. The prior depreciation defaults to the
+         schedule's. Depreciation after the opening date spreads what is left over the rest of the schedule.
+     - **Depreciation posts itself** through the sync: one component per asset per month,
+       `depreciation:<asset>:<YYYY-MM>`, dated at month end once the month has ended. Dr Depreciation tagged with
+       the truck / Cr Accumulated depreciation. Changing the method, life or salvage re-posts the difference.
+     - **Selling or scrapping** (after a sweep) posts the disposal:
+       - Dr Accumulated depreciation by what the schedule posted before the disposal month, Cr the cost;
+       - Dr the register by the proceeds;
+       - the difference to Gain or loss on equipment sold.
+       - Depreciation stops at the disposal month. The sale can be undone (a reversal), and depreciation resumes.
+     - A purchase can be voided only before it is sold. Its depreciation is then reversed by the sync.
+   - **Equipment loans:**
+     - **Amortized monthly:** payment = P·r / (1 − (1 + r)^−n), with r the annual rate / 12.
+     - **A loan comes in three ways:** with the asset it finances; as cash deposited in a register; or as an
+       opening balance (Cr Equipment loans / Dr Opening balance equity).
+     - **A payment splits itself:**
+       - interest = the balance × r, rounded to the cent;
+       - the rest is principal, never more than the balance;
+       - it posts Dr Equipment loans, Dr Interest expense / Cr the register, tagged with the truck.
+     - Only the latest payment can be voided, since each payment's interest depends on the one before.
+     - In the bank review, a money-out line equal to a loan's monthly payment offers "Loan payment". It records the
+       payment and matches the line.
+   - **Books Check:** Trucks and trailers vs the cost of assets on the books; Accumulated depreciation vs their
+     schedules (opening depreciation included); Equipment loans vs loan balances.
+   - **HVUT (Form 2290):**
+     - **The tax:** per truck and tax period (July to June). It comes from the taxable gross weight (default: the
+       truck's routing weight in pounds) and the month first used.
+       - $100 at 55,000 lb, plus $22 for each 1,000 lb or part over that, up to $550 over 75,000 lb.
+       - Prorated by the months left when first used after July (Table I).
+       - $0 for suspended vehicles (5,000 miles or less). Logging rates aren't covered.
+       - Due by August 31 for vehicles first used in July, else the end of the month after the first use.
+     - **Recording the payment** posts Dr Permits, licenses and HVUT per truck / Cr the register (source `hvut`).
+       It is voided from the same screen.
+   - **IFTA:** the quarterly payment already posts through the sync (`ifta:<quarter>`). A refund (a negative amount)
+     posts the other way. No change.
+   - **1099 totals** for a calendar year, from the ledger:
+     - Contractor and owner-operator drivers: driver pay to contractors on a cash basis (paid that year), per
+       driver. Reimbursements are shown apart and left out.
+     - Vendors marked for 1099 (a flag, and whether a W-9 is on file): bill payments and expenses paid to them that
+       year. Card payments are left out, since card companies report those on 1099-K.
+     - The threshold is $600 through 2025 and $2,000 from 2026 (payments after 2025). The office can change it.
+     - It downloads as CSV. Taxpayer ID numbers are not stored.
+   - **Tax worksheet** (MCPBooks' method):
+     - Each income and expense account maps to a line of Schedule C, Form 1065, 1120 or 1120-S. Line numbers are
+       from the 2025 forms.
+     - Defaults come from the account's purpose. The office can change any account's line.
+     - Totals per line for a tax year, on a cash or accrual basis. Unmapped accounts are listed with their total.
 4. **Payroll and migration.**
    - Payroll for office staff (MCPBooks `payroll.js` posting).
    - QuickBooks Online cutover: journal and aging import from MCPBooks' migration tools.
@@ -204,7 +264,7 @@ journals can't touch them, and Books Check compares each with its subledger.
 | One `amountPaid` per invoice, with no payment history. | Each payment change posts as a delta on the latest paid date. | Payments table (2) |
 | No void, credit memo or rebill. | A rebill posts a second invoice; the first stays in A/R. | Credit memo and write-off in Books (2b) |
 | No expense table for tolls or repairs. | Phase 1 has no such expenses. | Expenses (2) |
-| No truck cost data. | No depreciation. | Assets (3) |
+| No truck cost data. | No depreciation. | Fixed assets in Books (3) |
 | Cash advances paid to drivers aren't recorded (only the deduction is). | The advance deduction credits Driver advances. | Each advance deduction posts its payout (2b) |
 | An escrow return is an adjustment line with no link to the escrow. | It posts as driver pay instead of reducing Driver escrow held. | Marked `source = 'escrow'` (2b) |
 | Factor short pays and chargebacks after funding. | A/R was cleared at funding, so there is nothing to write off. | Numeric columns from factor import (later) |

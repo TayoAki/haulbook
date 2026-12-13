@@ -550,6 +550,7 @@ export async function migrate() {
   await migrateBooks();
   await migrateBooksBank();
   await migrateBooksPayables();
+  await migrateBooksAssets();
 }
 
 /**
@@ -1722,5 +1723,102 @@ async function migrateBooksPayables() {
   -- Escrow returns reach the driver as an adjustment on the next statement. Mark them so Books posts them against
   -- Driver escrow held; ones made before this carry the "Escrow returned" note escrowOut gives them.
   update deductions set source = 'escrow' where kind = 'adjustment' and source = 'office' and "sourceRef" is null and note like 'Escrow returned%';
+  `);
+}
+
+/**
+ * Books phase 3 (plan 17): fixed assets (trucks, trailers) with depreciation schedules, equipment loans and their
+ * payments, HVUT (Form 2290) payments, 1099 flags on vendors, and tax worksheet line mappings.
+ */
+async function migrateBooksAssets() {
+  await sql.unsafe(`
+  create table if not exists books_assets (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    name text not null,
+    kind text not null default 'truck' check (kind in ('truck', 'trailer', 'other')),
+    "truckId" text,
+    "acquiredOn" date not null,
+    "costCents" bigint not null check ("costCents" > 0),
+    "salvageCents" bigint not null default 0 check ("salvageCents" >= 0),
+    method text not null check (method in ('straight-line', 'double-declining', 'macrs-3', 'macrs-5', 'macrs-7')),
+    "lifeMonths" integer not null check ("lifeMonths" between 1 and 600),
+    -- An asset owned before Books: depreciation through openingDate came in with it.
+    "openingDate" date,
+    "priorCents" bigint not null default 0 check ("priorCents" >= 0),
+    "entryId" text not null references books_entries(id),
+    "loanId" text,
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "disposedOn" date,
+    "proceedsCents" bigint,
+    "disposalEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_assets_company on books_assets ("companyId");
+  create table if not exists books_loans (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    lender text not null,
+    name text not null default '',
+    "assetId" text,
+    "truckId" text,
+    "principalCents" bigint not null check ("principalCents" > 0),
+    "rateBp" integer not null check ("rateBp" between 0 and 10000),
+    "termMonths" integer not null check ("termMonths" between 1 and 600),
+    "paymentCents" bigint not null check ("paymentCents" > 0),
+    "startDate" date not null,
+    "firstPaymentDate" date not null,
+    funding text not null check (funding in ('asset', 'cash', 'opening')),
+    "entryId" text references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_loans_company on books_loans ("companyId");
+  create table if not exists books_loan_payments (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "loanId" text not null references books_loans(id),
+    date date not null,
+    "amountCents" bigint not null check ("amountCents" > 0),
+    "interestCents" bigint not null check ("interestCents" >= 0),
+    "principalCents" bigint not null check ("principalCents" >= 0),
+    "fundingAccountId" text not null references books_accounts(id),
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_loan_payments_loan on books_loan_payments ("loanId", date);
+  create table if not exists books_hvut (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    -- The tax period starting July 1 of this year.
+    "periodYear" integer not null check ("periodYear" between 2000 and 2100),
+    "paidOn" date not null,
+    "fundingAccountId" text not null references books_accounts(id),
+    lines jsonb not null,
+    "totalCents" bigint not null check ("totalCents" >= 0),
+    "entryId" text references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_hvut_company on books_hvut ("companyId", "periodYear");
+  alter table books_vendors add column if not exists "is1099" boolean not null default false;
+  alter table books_vendors add column if not exists "w9OnFile" boolean not null default false;
+  create table if not exists books_tax_mappings (
+    "companyId" text not null references companies(id),
+    form text not null,
+    "accountId" text not null references books_accounts(id),
+    -- null: deliberately left off the worksheet
+    line text,
+    primary key ("companyId", form, "accountId")
+  );
   `);
 }

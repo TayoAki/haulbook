@@ -48,14 +48,14 @@ function termsOf(v: unknown): number | null {
 
 /** Vendors with what is still owed to each. */
 export async function listVendors(companyId: string) {
-  const rs = await sql`select v.id, v.name, v."termsDays", v.active,
+  const rs = await sql`select v.id, v.name, v."termsDays", v.active, v."is1099", v."w9OnFile",
       coalesce((select sum(b."totalCents" - coalesce((select sum(a."amountCents") from books_bill_applications a join books_bill_payments p on p.id = a."paymentId"
         where a."billId" = b.id and p."voidedAt" is null), 0)) from books_bills b where b."vendorId" = v.id and b."voidedAt" is null), 0)::bigint as owed
     from books_vendors v where v."companyId" = ${companyId} order by lower(v.name)`;
-  return rs.map((r: any) => ({ id: r.id, name: r.name, termsDays: r.termsDays ?? null, active: r.active, owedCents: Number(r.owed) }));
+  return rs.map((r: any) => ({ id: r.id, name: r.name, termsDays: r.termsDays ?? null, active: r.active, is1099: !!r.is1099, w9OnFile: !!r.w9OnFile, owedCents: Number(r.owed) }));
 }
 
-export async function updateVendor(companyId: string, vendorId: string, b: { name?: string; termsDays?: number | null; active?: boolean }) {
+export async function updateVendor(companyId: string, vendorId: string, b: { name?: string; termsDays?: number | null; active?: boolean; is1099?: boolean; w9OnFile?: boolean }) {
   const [v] = await sql`select id from books_vendors where id = ${vendorId} and "companyId" = ${companyId}`;
   if (!v) throw new BooksError(404, 'Vendor not found.');
   if (b.name !== undefined) {
@@ -67,6 +67,9 @@ export async function updateVendor(companyId: string, vendorId: string, b: { nam
   }
   if (b.termsDays !== undefined) await sql`update books_vendors set "termsDays" = ${termsOf(b.termsDays)} where id = ${vendorId}`;
   if (b.active !== undefined) await sql`update books_vendors set active = ${b.active === true} where id = ${vendorId}`;
+  // 1099 (phase 3): whether the vendor gets a 1099-NEC, and whether their W-9 is on file. TINs are not stored.
+  if (b.is1099 !== undefined) await sql`update books_vendors set "is1099" = ${b.is1099 === true} where id = ${vendorId}`;
+  if (b.w9OnFile !== undefined) await sql`update books_vendors set "w9OnFile" = ${b.w9OnFile === true} where id = ${vendorId}`;
   return { ok: true };
 }
 

@@ -37,6 +37,7 @@ export const CHART: ChartAccount[] = [
   { code: '4000', name: 'Linehaul revenue', type: 'income', purpose: 'linehaul' },
   { code: '4100', name: 'Accessorial revenue', type: 'income', purpose: 'accessorial' },
   { code: '4900', name: 'Other income', type: 'income', purpose: 'other-income' },
+  { code: '4950', name: 'Gain or loss on equipment sold', type: 'income', purpose: 'asset-sale' },
   { code: '5000', name: 'Driver pay: employees', type: 'expense', purpose: 'driver-pay-employee' },
   { code: '5010', name: 'Driver pay: contractors and owner-operators', type: 'expense', purpose: 'driver-pay-contractor' },
   { code: '5100', name: 'Fuel', type: 'expense', purpose: 'fuel' },
@@ -52,10 +53,12 @@ export const CHART: ChartAccount[] = [
   { code: '6100', name: 'Office and software', type: 'expense', purpose: 'office' },
   { code: '6200', name: 'Bad debt and short pays', type: 'expense', purpose: 'bad-debt' },
   { code: '6300', name: 'Depreciation', type: 'expense', purpose: 'depreciation' },
+  { code: '6400', name: 'Interest expense', type: 'expense', purpose: 'interest' },
 ];
 
-/** Accounts only their subledger may post to. Driver advances and escrow held joined in phase 2b. */
-export const CONTROL = new Set(['ar', 'factor-reserve', 'ap', 'driver-pay-payable', 'driver-advances', 'escrow']);
+/** Accounts only their subledger may post to. Driver advances and escrow joined in 2b; equipment and loans in 3. */
+export const CONTROL = new Set(['ar', 'factor-reserve', 'ap', 'driver-pay-payable', 'driver-advances', 'escrow',
+  'equipment', 'accumulated-depreciation', 'equipment-loans']);
 
 const MAX_CENTS = 100_000_000_000; // $1 billion, as in MCPBooks
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -80,16 +83,25 @@ export interface LineIn { accountId: string; amountCents: number; memo?: string;
 export interface EntryIn { date: string; description: string; source: string; sourceKey?: string | null; reversesId?: string | null; actorId?: string | null; lines: LineIn[] }
 type Tx = any; // a Bun SQL transaction
 
-/** Set up a company's Books (settings row and the trucking chart). Safe to call any number of times. */
+/**
+ * Set up a company's Books (settings row and the trucking chart). Safe to call any number of times. A company set up
+ * before an account joined the chart gets it here; if its code is taken by the company's own account, a suffixed code.
+ */
 export async function ensureBooks(companyId: string) {
-  const [s] = await sql`select 1 from books_settings where "companyId" = ${companyId}`;
-  if (s) return;
+  const [s] = await sql`select (select count(*)::int from books_accounts where "companyId" = ${companyId} and purpose in ${sql(CHART.map((a) => a.purpose))}) as n
+    from books_settings where "companyId" = ${companyId}`;
+  if (s && s.n >= CHART.length) return;
   await sql.begin(async (tx: Tx) => {
     await tx`insert into books_settings ("companyId") values (${companyId}) on conflict do nothing`;
+    const have = new Set((await tx`select purpose, code from books_accounts where "companyId" = ${companyId}`).flatMap((r: any) => [`p:${r.purpose}`, `c:${r.code}`]));
     for (const a of CHART) {
+      if (have.has(`p:${a.purpose}`)) continue;
       const register = a.purpose === 'bank' ? 'bank' : a.purpose === 'fuel-card' ? 'card' : null;
+      const code = [a.code, `${a.code}-1`, `${a.code}-2`, `${a.code}-HB`].find((c) => !have.has(`c:${c}`));
+      if (!code) continue;
       await tx`insert into books_accounts (id, "companyId", code, name, type, purpose, register)
-        values (${id('ba')}, ${companyId}, ${a.code}, ${a.name}, ${a.type}, ${a.purpose}, ${register}) on conflict do nothing`;
+        values (${id('ba')}, ${companyId}, ${code}, ${a.name}, ${a.type}, ${a.purpose}, ${register}) on conflict do nothing`;
+      have.add(`c:${code}`);
     }
   });
 }
@@ -123,7 +135,7 @@ export async function postIn(tx: Tx, companyId: string, e: EntryIn, opts: { clos
   if (accts.length !== ids.length) throw new BooksError(400, 'An account in this entry does not exist.');
   if (!opts.allowControl) {
     const ctl = accts.find((a: any) => a.purpose && CONTROL.has(a.purpose));
-    if (ctl) throw new BooksError(422, 'Receivables, factor reserve, payables, driver pay payable, driver advances and escrow are kept by HaulBook. Change the invoice, settlement, bill or advance instead.');
+    if (ctl) throw new BooksError(422, 'HaulBook keeps receivables, payables, driver pay, advances, escrow, equipment and loans. Change the invoice, settlement, bill, advance, asset or loan instead.');
     if (accts.some((a: any) => !a.active)) throw new BooksError(422, 'An account in this entry is inactive.');
   }
   const entryId = id('be');
@@ -172,8 +184,13 @@ const OWNED: Record<string, string> = {
   'bill-payment': 'This is a bill payment. Void it from Bills.',
   'credit-memo': 'This is a credit memo. Void it from Receivables.',
   'write-off': 'This is a write-off. Void it from Receivables.',
+  asset: 'This is an equipment purchase. Void it from Assets.',
+  'asset-disposal': 'This is an equipment sale. Undo it from Assets.',
+  loan: 'This is a loan. It is kept in Assets.',
+  'loan-payment': 'This is a loan payment. Void it from Assets.',
+  hvut: 'This is an HVUT payment. Void it from Taxes.',
 };
-export type ReverseVia = 'expense' | 'bank' | 'bill' | 'bill-payment' | 'credit-memo' | 'write-off';
+export type ReverseVia = 'expense' | 'bank' | 'bill' | 'bill-payment' | 'credit-memo' | 'write-off' | 'asset' | 'asset-disposal' | 'loan' | 'loan-payment' | 'hvut';
 
 /**
  * reverse() inside a transaction that holds the lock. Expenses, bank lines, bills, bill payments and invoice
@@ -285,6 +302,11 @@ export async function purgeBooks(companyId: string) {
     await tx`delete from books_vendors where "companyId" = ${companyId}`;
     await tx`delete from books_invoice_adjustments where "companyId" = ${companyId}`;
     await tx`delete from books_advance_funding where "companyId" = ${companyId}`;
+    await tx`delete from books_tax_mappings where "companyId" = ${companyId}`;
+    await tx`delete from books_hvut where "companyId" = ${companyId}`;
+    await tx`delete from books_loan_payments where "companyId" = ${companyId}`;
+    await tx`delete from books_loans where "companyId" = ${companyId}`;
+    await tx`delete from books_assets where "companyId" = ${companyId}`;
     await tx`delete from books_lines where "companyId" = ${companyId}`;
     await tx`delete from books_entries where "companyId" = ${companyId}`;
     await tx`delete from books_accounts where "companyId" = ${companyId}`;
