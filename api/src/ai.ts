@@ -1,6 +1,7 @@
 import { env } from './env';
 import { jpegSize, shrinkJpeg } from './images';
 import { parseRateCon, pdfText, validate, type RateConFields } from './ratecon';
+import { wallTimeToIso } from './stop-zone';
 
 /**
  * Document AI for HaulBook, through OpenRouter (one key, any model, automatic fallbacks).
@@ -306,11 +307,8 @@ export async function classifyDocument(ocrText: string): Promise<{ type: string;
   }
 }
 
-/** "2026-12-12T08:00" (local, no zone) -> ISO. Treats it as US Central if no zone given; the office confirms the time anyway. */
-export function localToIso(s: string, tzOffset = '-06:00') {
-  if (!s) return '';
-  if (/[zZ]|[+-]\d\d:\d\d$/.test(s)) return new Date(s).toISOString();
-  const d = new Date(`${s.length === 10 ? `${s}T08:00` : s}:00${tzOffset}`);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+/** "2026-12-12T08:00" (the stop's local time, no zone) -> ISO, in the given IANA zone (see stopZone), daylight saving included. */
+export function localToIso(s: string, timeZone = 'America/Chicago') {
+  return wallTimeToIso(s, timeZone);
 }
 

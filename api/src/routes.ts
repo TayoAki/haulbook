@@ -876,7 +876,7 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
   // FMCSA status for the MC on the rate con, and an email-domain hint (plan 15). Warnings only, never a block.
   const brokerCheck = await rateConBrokerCheck(s.companyId, r, broker?.id);
   return c.json({
-    ...rateConForm(r, broker?.id),
+    ...rateConForm(r, broker?.id, co.settings?.timeZone),
     brokerCheck,
     pages: pages.map((p) => (p.sample ? { uri: `sample:${p.sample}`, key: `sample:${p.sample}` } : { key: p.key, uri: fileUrl(p.key) })),
   });
