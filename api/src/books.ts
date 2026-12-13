@@ -86,8 +86,9 @@ export async function ensureBooks(companyId: string) {
   await sql.begin(async (tx: Tx) => {
     await tx`insert into books_settings ("companyId") values (${companyId}) on conflict do nothing`;
     for (const a of CHART) {
-      await tx`insert into books_accounts (id, "companyId", code, name, type, purpose)
-        values (${id('ba')}, ${companyId}, ${a.code}, ${a.name}, ${a.type}, ${a.purpose}) on conflict do nothing`;
+      const register = a.purpose === 'bank' ? 'bank' : a.purpose === 'fuel-card' ? 'card' : null;
+      await tx`insert into books_accounts (id, "companyId", code, name, type, purpose, register)
+        values (${id('ba')}, ${companyId}, ${a.code}, ${a.name}, ${a.type}, ${a.purpose}, ${register}) on conflict do nothing`;
     }
   });
 }
@@ -158,21 +159,45 @@ export async function journal(companyId: string, b: { date?: string; description
 export async function reverse(companyId: string, entryId: string, opts: { date?: string; actorId?: string; today: string }) {
   return sql.begin(async (tx: Tx) => {
     const s = await lockBooks(tx, companyId);
-    const [e] = await tx`select id, date::text as date, description, source from books_entries where id = ${entryId} and "companyId" = ${companyId}`;
-    if (!e) throw new BooksError(404, 'Entry not found.');
-    if (e.source === 'reverse') throw new BooksError(409, 'A reversal cannot be reversed. Post a new entry instead.');
-    if (e.source === 'sync') throw new BooksError(409, 'This entry comes from an invoice, settlement or fuel purchase. Change it there and Books follows.');
-    const [done] = await tx`select id from books_entries where "reversesId" = ${entryId}`;
-    if (done) throw new BooksError(409, 'This entry is already reversed.');
-    const date = opts.date ?? (s.closedThrough && opts.today <= s.closedThrough ? nextDay(s.closedThrough) : opts.today);
-    if (!isDay(date)) throw new BooksError(400, 'Pick a valid date.');
-    if (date < e.date) throw new BooksError(400, 'A reversal is dated on or after the entry it reverses.');
-    const lines = await tx`select "accountId", "amountCents"::bigint as cents, memo, "truckId", "loadId", "driverId" from books_lines where "entryId" = ${entryId}`;
-    return postIn(tx, companyId, {
-      date, description: `Reversal: ${e.description}`, source: 'reverse', reversesId: entryId, actorId: opts.actorId,
-      lines: lines.map((l: any) => ({ accountId: l.accountId, amountCents: -Number(l.cents), memo: l.memo, truckId: l.truckId, loadId: l.loadId, driverId: l.driverId })),
-    }, { closedThrough: s.closedThrough, allowControl: true });
+    return reverseIn(tx, companyId, entryId, { ...opts, closedThrough: s.closedThrough });
   });
+}
+
+/**
+ * reverse() inside a transaction that holds the lock. Expenses and bank lines reverse only through their own screens
+ * (via), so the expense list and the bank review never disagree with the ledger.
+ */
+export async function reverseIn(tx: Tx, companyId: string, entryId: string,
+  o: { date?: string; actorId?: string; today: string; closedThrough: string | null; via?: 'expense' | 'bank' }): Promise<string> {
+  const [e] = await tx`select id, date::text as date, description, source from books_entries where id = ${entryId} and "companyId" = ${companyId}`;
+  if (!e) throw new BooksError(404, 'Entry not found.');
+  if (e.source === 'reverse') throw new BooksError(409, 'A reversal cannot be reversed. Post a new entry instead.');
+  if (e.source === 'sync') throw new BooksError(409, 'This entry comes from an invoice, settlement or fuel purchase. Change it there and Books follows.');
+  if (e.source === 'expense' && o.via !== 'expense') throw new BooksError(409, 'This is an expense. Void it from Expenses.');
+  if (e.source === 'bank' && o.via !== 'bank') throw new BooksError(409, 'This came from a bank line. Undo it in Bank.');
+  const [done] = await tx`select id from books_entries where "reversesId" = ${entryId}`;
+  if (done) throw new BooksError(409, 'This entry is already reversed.');
+  await assertUnlinked(tx, entryId, o.via === 'bank');
+  const date = o.date ?? (o.closedThrough && o.today <= o.closedThrough ? nextDay(o.closedThrough) : o.today < e.date ? e.date : o.today);
+  if (!isDay(date)) throw new BooksError(400, 'Pick a valid date.');
+  if (date < e.date) throw new BooksError(400, 'A reversal is dated on or after the entry it reverses.');
+  const lines = await tx`select "accountId", "amountCents"::bigint as cents, memo, "truckId", "loadId", "driverId" from books_lines where "entryId" = ${entryId}`;
+  return postIn(tx, companyId, {
+    date, description: `Reversal: ${e.description}`, source: 'reverse', reversesId: entryId, actorId: o.actorId,
+    lines: lines.map((l: any) => ({ accountId: l.accountId, amountCents: -Number(l.cents), memo: l.memo, truckId: l.truckId, loadId: l.loadId, driverId: l.driverId })),
+  }, { closedThrough: o.closedThrough, allowControl: true });
+}
+
+/**
+ * An entry can't be reversed while one of its lines is reconciled, or stands for a bank line (undo that bank line
+ * first). allowBankAdded: the bank review's own undo, reversing the entry its "add" made.
+ */
+export async function assertUnlinked(tx: Tx, entryId: string, allowBankAdded = false) {
+  const [rec] = await tx`select 1 from books_reconciled r join books_lines l on l.id = r."lineId" where l."entryId" = ${entryId} limit 1`;
+  if (rec) throw new BooksError(409, 'Part of this entry is on a reconciled statement. Reopen that reconciliation first.');
+  if (allowBankAdded) return;
+  const [m] = await tx`select 1 from books_bank_matches m join books_lines l on l.id = m."lineId" where l."entryId" = ${entryId} limit 1`;
+  if (m) throw new BooksError(409, 'Part of this entry is matched to a bank line. Undo the match in Bank first.');
 }
 
 /** Close the books through a day: nothing can be dated on or before it. Only moves forward (as in MCPBooks). */
@@ -189,24 +214,28 @@ export async function closeThrough(companyId: string, through: string, today: st
 
 /** The company's accounts with balances to a day (cumulative), in cents. */
 export async function accounts(companyId: string, to?: string) {
-  const rs = await sql`select a.id, a.code, a.name, a.type, a.purpose, a.active,
+  const rs = await sql`select a.id, a.code, a.name, a.type, a.purpose, a.active, a.register,
       coalesce((select sum(l."amountCents") from books_lines l join books_entries e on e.id = l."entryId"
         where l."accountId" = a.id and (${to ?? null}::date is null or e.date <= ${to ?? null}::date)), 0)::bigint as cents
     from books_accounts a where a."companyId" = ${companyId} order by a.code`;
-  return rs.map((r: any) => ({ id: r.id, code: r.code, name: r.name, type: r.type as AccountType, purpose: r.purpose ?? null, active: r.active, control: !!r.purpose && CONTROL.has(r.purpose), balanceCents: Number(r.cents) }));
+  return rs.map((r: any) => ({ id: r.id, code: r.code, name: r.name, type: r.type as AccountType, purpose: r.purpose ?? null, active: r.active, control: !!r.purpose && CONTROL.has(r.purpose), register: (r.register ?? null) as 'bank' | 'card' | null, balanceCents: Number(r.cents) }));
 }
 
 /** Add an account. Codes are unique per company; new accounts have no HaulBook purpose. */
-export async function addAccount(companyId: string, b: { code?: string; name?: string; type?: string }) {
+export async function addAccount(companyId: string, b: { code?: string; name?: string; type?: string; register?: string }) {
   const code = (b.code ?? '').trim(), name = (b.name ?? '').trim();
   if (!/^[0-9A-Za-z.-]{1,12}$/.test(code)) throw new BooksError(400, 'Give the account a code of up to 12 letters or digits, like 5450.');
   if (!name || name.length > 80) throw new BooksError(400, 'Give the account a name (up to 80 characters).');
   if (!ACCOUNT_TYPES.includes(b.type as AccountType)) throw new BooksError(400, 'Pick the account type: asset, liability, equity, income or expense.');
+  // A bank or card register: a bank is an asset, a card a liability (as in MCPBooks).
+  const register = b.register === 'bank' || b.register === 'card' ? b.register : null;
+  if (register === 'bank' && b.type !== 'asset') throw new BooksError(400, 'A bank account is an asset.');
+  if (register === 'card' && b.type !== 'liability') throw new BooksError(400, 'A credit or fuel card is a liability.');
   const [dup] = await sql`select 1 from books_accounts where "companyId" = ${companyId} and code = ${code}`;
   if (dup) throw new BooksError(409, `Code ${code} is already used.`);
   const accountId = id('ba');
-  await sql`insert into books_accounts (id, "companyId", code, name, type) values (${accountId}, ${companyId}, ${code}, ${name}, ${b.type})`;
-  return { id: accountId, code, name, type: b.type as AccountType };
+  await sql`insert into books_accounts (id, "companyId", code, name, type, register) values (${accountId}, ${companyId}, ${code}, ${name}, ${b.type}, ${register})`;
+  return { id: accountId, code, name, type: b.type as AccountType, register };
 }
 
 /** Rename an account or turn it off. The type never changes once it has lines; HaulBook's own accounts stay on. */
@@ -232,6 +261,13 @@ export async function updateAccount(companyId: string, accountId: string, b: { n
 export async function purgeBooks(companyId: string) {
   await sql.begin(async (tx: Tx) => {
     await tx`select set_config('hb.books_purge', 'on', true)`;
+    await tx`delete from books_reconciled where "companyId" = ${companyId}`;
+    await tx`delete from books_reconciliations where "companyId" = ${companyId}`;
+    await tx`delete from books_bank_matches where "companyId" = ${companyId}`;
+    await tx`delete from books_bank_lines where "companyId" = ${companyId}`;
+    await tx`delete from books_bank_imports where "companyId" = ${companyId}`;
+    await tx`delete from books_bank_rules where "companyId" = ${companyId}`;
+    await tx`delete from books_expenses where "companyId" = ${companyId}`;
     await tx`delete from books_lines where "companyId" = ${companyId}`;
     await tx`delete from books_entries where "companyId" = ${companyId}`;
     await tx`delete from books_accounts where "companyId" = ${companyId}`;

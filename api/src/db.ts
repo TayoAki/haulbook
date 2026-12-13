@@ -548,6 +548,7 @@ export async function migrate() {
   await migrateRouting();
   await migrateFeedback();
   await migrateBooks();
+  await migrateBooksBank();
 }
 
 /**
@@ -1524,5 +1525,99 @@ async function migrateBooks() {
         for each row execute function hb_books_balanced_v1();
     end if;
   end $$;
+  `);
+}
+
+/**
+ * Books phase 2a (plan 17): bank and card registers, expenses paid now, bank and card statement import with a review
+ * queue (match, add, exclude), category rules, and statement reconciliation.
+ */
+async function migrateBooksBank() {
+  await sql.unsafe(`
+  alter table books_accounts add column if not exists register text check (register in ('bank', 'card'));
+  update books_accounts set register = 'bank' where purpose = 'bank' and register is null;
+  update books_accounts set register = 'card' where purpose = 'fuel-card' and register is null;
+  create table if not exists books_expenses (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    date date not null,
+    payee text not null default '',
+    "fundingAccountId" text not null references books_accounts(id),
+    "totalCents" bigint not null check ("totalCents" > 0),
+    lines jsonb not null,
+    memo text not null default '',
+    reference text not null default '',
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_expenses_company on books_expenses ("companyId", date desc);
+  create table if not exists books_bank_imports (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "accountId" text not null references books_accounts(id),
+    filename text not null default '',
+    format text not null,
+    rows integer not null,
+    "newRows" integer not null,
+    "duplicateRows" integer not null,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create table if not exists books_bank_lines (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "accountId" text not null references books_accounts(id),
+    "importId" text references books_bank_imports(id),
+    -- id:<bank id> | ofx:<FITID> | row:<hash of date, description, amount>:<count in its file>
+    "sourceKey" text not null,
+    date date not null,
+    description text not null default '',
+    -- + money into the account (a debit to it), - money out
+    "amountCents" bigint not null check ("amountCents" <> 0),
+    state text not null default 'review' check (state in ('review', 'matched', 'added', 'excluded')),
+    -- added: the entry it made
+    "entryId" text references books_entries(id),
+    "createdAt" timestamptz not null default now(),
+    unique ("accountId", "sourceKey")
+  );
+  create index if not exists books_bank_lines_queue on books_bank_lines ("companyId", "accountId", state, date);
+  -- Which register lines a bank line stands for (one, or a group that adds up to it). A register line is linked once.
+  create table if not exists books_bank_matches (
+    "lineId" text primary key references books_lines(id),
+    "bankLineId" text not null references books_bank_lines(id),
+    "companyId" text not null references companies(id)
+  );
+  create index if not exists books_bank_matches_bank on books_bank_matches ("bankLineId");
+  create table if not exists books_bank_rules (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "accountId" text references books_accounts(id),
+    phrase text not null,
+    direction text not null default 'either' check (direction in ('in', 'out', 'either')),
+    "categoryAccountId" text not null references books_accounts(id),
+    "truckId" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists books_bank_rules_unique on books_bank_rules ("companyId", coalesce("accountId", ''), lower(phrase), direction);
+  create table if not exists books_reconciliations (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "accountId" text not null references books_accounts(id),
+    "statementDate" date not null,
+    "openingCents" bigint not null,
+    "endingCents" bigint not null,
+    "createdBy" text,
+    "createdAt" timestamptz not null default now(),
+    unique ("accountId", "statementDate")
+  );
+  create table if not exists books_reconciled (
+    "lineId" text primary key references books_lines(id),
+    "companyId" text not null references companies(id),
+    "reconciliationId" text not null references books_reconciliations(id)
+  );
+  create index if not exists books_reconciled_rec on books_reconciled ("reconciliationId");
   `);
 }

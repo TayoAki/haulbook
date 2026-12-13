@@ -109,11 +109,23 @@ journals can't touch them, and Books Check compares each with its subledger.
    - Ledger core: schema, chart, post, reverse, period lock, manual journals.
    - Sync for invoices, factoring, broker payments, settlements, fuel and IFTA.
    - Reports and Books Check; `/books` routes behind the flag; a Books screen in the office app.
-2. **Expenses and bank.**
-   - Expenses and vendor bills with truck tags: repairs, tolls, insurance, permits, truck payments.
-   - Bank CSV and OFX import with dedup, matching, categorize, rules, reconciliation (MCPBooks `banking.js`).
-   - Short-pay write-off and credit memo (rebill) for invoices.
-   - Cash-basis reports.
+2. **Expenses and bank.** Split in two:
+   - **2a (this phase): expenses and bank import.**
+     - **Bank and card registers:** accounts flagged `register = 'bank' | 'card'`. 1000 Operating checking and 2200 Fuel card payable come flagged; more can be added.
+     - **Expenses paid now:** a payee, the bank or card it came from, split lines to any account but a control account, and truck, load and driver tags. Void = reversal.
+     - **Bank import:** CSV or Excel with flexible columns (one signed amount, or separate debit and credit columns; ISO or US dates), and OFX/QFX. Duplicates are keyed on the bank's id, the OFX FITID, or a hash of date, description and amount plus its count within the file. Preview first, then import.
+     - **Review queue:**
+       - match a bank line to one register line, or to a group whose total equals it (a factor deposit covering several invoices, one payroll run);
+       - add it with a category (posts the entry);
+       - exclude or restore it;
+       - undo a match or an add.
+     - **Rules:** case-insensitive "contains", by direction and optionally by account. Rules only suggest a category; "apply rules" adds every suggested line in one transaction.
+     - **Reconciliation (MCPBooks rules):** opening (the last statement's ending) + the cleared lines must equal the statement's ending balance exactly. Only the latest statement can be reopened, by the owner. Matched or reconciled lines can't be reversed.
+   - **2b (next):**
+     - vendor bills with due dates and bill payments (A/P);
+     - short-pay write-off and credit memo (rebill) for invoices;
+     - driver advances and escrow returns posted properly;
+     - cash-basis reports.
 3. **Assets, loans and taxes.**
    - Trucks and trailers as fixed assets with depreciation (straight-line and MACRS-style declining), and equipment
      loans with interest.
