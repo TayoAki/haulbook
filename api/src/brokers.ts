@@ -8,6 +8,7 @@ import { officeOnly, type Env } from './auth';
 import { id, json, row, rows, sql } from './db';
 import { authorityFromCheck, checkBroker, fmcsaConfigured, normMc, statusLabel, type BrokerCheck } from './fmcsa';
 import { termsOf } from './detention-terms';
+import { stopZone } from './stop-zone';
 
 const norm = (x: string) => (x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -19,12 +20,17 @@ export async function matchBroker(companyId: string, r: { brokerMc?: string; bro
   return brokers.find((b) => (mc && norm(b.mc) === mc) || (name && norm(b.name) === name)) as { id: string; name: string; mc: string; email: string } | undefined;
 }
 
-/** The reader's answer as Book a load's form fields. */
-export function rateConForm(r: Omit<RateCon, 'cost'>, brokerId?: string) {
+/**
+ * The reader's answer as Book a load's form fields. Appointment times on a rate con are the stop's own local time,
+ * so each is read in the stop's time zone (from its state); companyTz is used when the state can't be found.
+ */
+export function rateConForm(r: Omit<RateCon, 'cost'>, brokerId?: string, companyTz?: string) {
+  const fallback = companyTz || 'America/Chicago';
   return {
     fields: {
       loadNumber: r.loadNumber, pickupNumber: r.pickupNumber, brokerId, brokerName: r.brokerName, brokerEmail: r.brokerEmail, brokerMc: r.brokerMc,
-      pickupCity: r.pickupCity, pickupAt: localToIso(r.pickupAt) || undefined, deliveryCity: r.deliveryCity, deliveryAt: localToIso(r.deliveryAt) || undefined,
+      pickupCity: r.pickupCity, pickupAt: localToIso(r.pickupAt, stopZone(r.pickupCity, r.pickupAddress, fallback)) || undefined,
+      deliveryCity: r.deliveryCity, deliveryAt: localToIso(r.deliveryAt, stopZone(r.deliveryCity, r.deliveryAddress, fallback)) || undefined,
       rate: r.rate || undefined, miles: r.miles || undefined, commodity: r.commodity || undefined, weightLbs: r.weightLbs || undefined,
       // Plan 07: facility addresses and names, when the rate con prints them.
       pickupAddress: r.pickupAddress || undefined, pickupFacilityName: r.pickupName || undefined,

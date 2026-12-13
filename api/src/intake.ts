@@ -183,7 +183,7 @@ export async function processInbound(inboundId: string) {
     if (await driverEmail.handleInbound(m, email)) return;
 
     const knownSender = await isKnownSender(cid, m.fromAddr);
-    const [co] = await sql`select name, "mcNumber" from companies where id = ${cid}`;
+    const co = row<any>((await sql`select name, "mcNumber", settings from companies where id = ${cid}`)[0]);
     const atts = (await mail.listAttachments(m.resendEmailId)).slice(0, MAX_ATTACHMENTS);
     const done = new Set(rows<any>(await sql`select "attachmentId" from rate_con_drafts where "inboundEmailId" = ${m.id}`).map((x) => x.attachmentId));
     let made = done.size;
@@ -221,7 +221,7 @@ export async function processInbound(inboundId: string) {
         const r = await readRateCon([{ data, contentType }], { carrierMc: co.mcNumber, carrierName: co.name });
         await recordCost(cid, 'ai_rate_con', r.cost);
         const broker = await matchBroker(cid, r);
-        await addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, pages, reading: rateConForm(r, broker?.id), brokerId: broker?.id, knownSender });
+        await addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, pages, reading: rateConForm(r, broker?.id, co.settings?.timeZone), brokerId: broker?.id, knownSender });
       } catch (e) {
         const reason = e instanceof AiUnavailable
           ? `${name} is a scan or photo, and AI reading is off on this server. Open it and fill in the details by hand.`
