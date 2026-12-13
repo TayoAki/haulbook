@@ -1353,6 +1353,27 @@ export interface BooksHvutIn { periodYear: number; paidOn: string; fundingAccoun
 export interface Books1099Payee { kind: 'driver' | 'vendor'; id: string; name: string; payType: string | null; paidCents: number; reimbursementsCents: number; cardCents: number; w9OnFile: boolean | null; reportable: boolean }
 export interface Books1099 { year: number; thresholdCents: number; reportable: number; payees: Books1099Payee[] }
 export type BooksTaxForm = 'schedule-c' | '1065' | '1120' | '1120-s';
+// Books phase 4: payroll for office staff, the QuickBooks cutover, month close.
+export interface BooksEmployee { id: string; name: string; title?: string; userId?: string; email?: string; active: boolean;
+  ytd: { year: number; grossCents: number; withheldCents: number; deductionsCents: number; employerCents: number; netCents: number; runs: number } }
+export interface BooksPayrollLine { employeeId: string; name: string; grossCents: number; withheldCents: number; deductionsCents: number; employerCents: number; netCents: number }
+export interface BooksPayrollRun { id: string; payDate: string; periodStart: string; periodEnd: string; reference: string; provider?: string; fundingName: string; taxesPaidNow: boolean;
+  grossCents: number; withheldCents: number; deductionsCents: number; employerCents: number; netCents: number; voided: boolean; lines: BooksPayrollLine[] }
+export interface BooksRemittance { id: string; date: string; fundingName: string; taxesCents: number; deductionsCents: number; memo?: string; voided: boolean }
+export interface BooksPayroll { employees: BooksEmployee[]; owed: { taxesCents: number; deductionsCents: number }; runs: BooksPayrollRun[]; remittances: BooksRemittance[] }
+export interface BooksRunIn { payDate: string; periodStart: string; periodEnd: string; reference: string; provider?: string; fundingAccountId: string; taxesPaidNow?: boolean;
+  lines: { employeeId: string; gross: number; withheld?: number; deductions?: number; employer?: number }[] }
+export interface BooksCutoverRow { key: string; name: string; qboType: string | null; qboCents: number; kind: 'balance' | 'pl' | 'retained'; suggestion: string; control: boolean }
+export interface BooksOpenBill { qboId: string; vendor: string; number: string; date: string; dueDate: string; balanceCents: number }
+export interface BooksCutoverPreview {
+  date: string; source: 'quickbooks' | 'file'; yearStart: string; earningsBeforeCents: number; rows: BooksCutoverRow[];
+  accounts: { id: string; code: string; name: string; type: BooksAccountType; control: boolean; booksCents: number }[];
+  bills: BooksOpenBill[]; active: { id: string; date: string } | null;
+}
+export interface BooksCutover { id: string; date: string; source: 'quickbooks' | 'file'; accounts: number; bills: number; entryId?: string; undone: boolean }
+export interface BooksMonth { period: string; from: string; to: string; blockers: string[]; warnings: string[]; ready: boolean; closedThrough: string | null; closed: boolean; closedAt?: string;
+  summary: { incomeCents: number; expenseCents: number; netCents: number } }
+export interface BooksMonthClose { period: string; closedAt: string; closedBy?: string; summary: { incomeCents: number; expenseCents: number; netCents: number; warnings?: string[] } }
 export interface BooksTaxWorksheet {
   form: BooksTaxForm; name: string; year: number; basis: BooksBasis; note: string; lines: { number: string; label: string; type: 'income' | 'expense'; cents: number }[];
   accounts: { id: string; code: string; name: string; type: 'income' | 'expense'; cents: number; line: string | null; mapping: 'manual' | 'default' | 'unmapped' }[];

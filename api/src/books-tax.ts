@@ -201,22 +201,22 @@ const DEFAULTS: Record<string, Record<string, string>> = {
   'schedule-c': {
     linehaul: '1', accessorial: '1', 'other-income': '6', 'driver-pay-employee': '26', 'driver-pay-contractor': '11', fuel: '9', tolls: '9', lumper: '27b',
     reimbursements: '27b', repairs: '21', insurance: '15', 'equipment-payments': '20a', permits: '23', ifta: '23', 'factoring-fees': '27b', office: '18',
-    'bad-debt': '27b', depreciation: '13', interest: '16b',
+    'bad-debt': '27b', depreciation: '13', interest: '16b', 'office-wages': '26', 'payroll-taxes': '23',
   },
   '1065': {
     linehaul: '1a', accessorial: '1a', 'other-income': '7', 'driver-pay-employee': '9', 'driver-pay-contractor': '21', fuel: '21', tolls: '21', lumper: '21',
     reimbursements: '21', repairs: '11', insurance: '21', 'equipment-payments': '13', permits: '14', ifta: '14', 'factoring-fees': '21', office: '21',
-    'bad-debt': '12', depreciation: '16a', interest: '15',
+    'bad-debt': '12', depreciation: '16a', interest: '15', 'office-wages': '9', 'payroll-taxes': '14',
   },
   '1120': {
     linehaul: '1a', accessorial: '1a', 'other-income': '10', 'driver-pay-employee': '13', 'driver-pay-contractor': '26', fuel: '26', tolls: '26', lumper: '26',
     reimbursements: '26', repairs: '14', insurance: '26', 'equipment-payments': '16', permits: '17', ifta: '17', 'factoring-fees': '26', office: '26',
-    'bad-debt': '15', depreciation: '20', interest: '18',
+    'bad-debt': '15', depreciation: '20', interest: '18', 'office-wages': '13', 'payroll-taxes': '17',
   },
   '1120-s': {
     linehaul: '1a', accessorial: '1a', 'other-income': '5', 'driver-pay-employee': '8', 'driver-pay-contractor': '20', fuel: '20', tolls: '20', lumper: '20',
     reimbursements: '20', repairs: '9', insurance: '20', 'equipment-payments': '11', permits: '12', ifta: '12', 'factoring-fees': '20', office: '20',
-    'bad-debt': '10', depreciation: '14', interest: '13',
+    'bad-debt': '10', depreciation: '14', interest: '13', 'office-wages': '8', 'payroll-taxes': '12',
   },
 };
 

@@ -118,6 +118,32 @@ export async function createBill(companyId: string, b: BillIn, actorId: string) 
   });
 }
 
+/**
+ * A bill still open in QuickBooks at the cutover (phase 4): Dr Opening balance equity / Cr Accounts payable, dated
+ * the cutover day, keeping the bill's number and due date, so it is paid in Books like any bill.
+ */
+export async function openingBillIn(tx: Tx, companyId: string, closedThrough: string | null, b: { vendor: string; number?: string; date?: string; dueDate?: string; cents: number }, day: string, actorId: string) {
+  if (!Number.isSafeInteger(b.cents) || b.cents <= 0) throw new BooksError(400, 'An open bill needs an amount above zero.');
+  const vendor = await vendorIn(tx, companyId, { vendor: b.vendor });
+  const number = (b.number ?? '').trim().slice(0, 60);
+  if (number) {
+    const [dup] = await tx`select 1 from books_bills where "companyId" = ${companyId} and "vendorId" = ${vendor.id} and lower(number) = lower(${number}) and "voidedAt" is null`;
+    if (dup) throw new BooksError(409, `Bill ${number} from ${vendor.name} is already in Books.`);
+  }
+  const billId = id('bb');
+  const [opening] = await tx`select id from books_accounts where "companyId" = ${companyId} and purpose = 'opening'`;
+  const ap = await apAccount(tx, companyId);
+  const memo = `From QuickBooks${b.date ? `, dated ${b.date}` : ''}`;
+  const entryId = await postIn(tx, companyId, {
+    date: day, description: `${vendor.name}${number ? ` bill ${number}` : ' bill'} (from QuickBooks)`, source: 'bill', sourceKey: `bill:${billId}`, actorId,
+    lines: [{ accountId: opening.id, amountCents: b.cents, memo }, { accountId: ap, amountCents: -b.cents, memo: vendor.name, docKey: `bill:${billId}` }],
+  }, { closedThrough, allowControl: true });
+  const lines = [{ accountId: opening.id, amountCents: b.cents, memo }];
+  await tx`insert into books_bills (id, "companyId", "vendorId", number, date, "dueDate", "totalCents", lines, memo, "entryId", "createdBy")
+    values (${billId}, ${companyId}, ${vendor.id}, ${number}, ${day}, ${isDay(b.dueDate) ? b.dueDate : day}, ${b.cents}, ${json(lines)}::jsonb, ${memo}, ${entryId}, ${actorId})`;
+  return billId;
+}
+
 const paidOf = (tx: Tx, billIds: string[]) => (billIds.length ? tx`select a."billId", sum(a."amountCents")::bigint as paid from books_bill_applications a
   join books_bill_payments p on p.id = a."paymentId" where a."billId" in ${tx(billIds)} and p."voidedAt" is null group by 1` : Promise.resolve([]));
 

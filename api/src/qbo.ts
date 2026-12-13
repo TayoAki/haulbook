@@ -331,6 +331,39 @@ async function count(companyId: string, kind: 'reads' | 'writes') {
 const q = (companyId: string, query: string, what = 'query') => request(companyId, 'GET', `query?query=${encodeURIComponent(query)}`, undefined, what);
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
+// ---------------------------------------------------------------- Books cutover (plan 17, phase 4): read only
+
+export interface QboTbRow { id: string; name: string; type: string | null; debitCents: number; creditCents: number }
+
+const cents = (v: unknown) => Math.round(Number(String(v ?? '').replace(/[$,]/g, '') || 0) * 100);
+
+/** The trial balance at a day (accrual): balance sheet accounts cumulative, income and expense from `start`. */
+export async function trialBalance(companyId: string, start: string, end: string): Promise<QboTbRow[]> {
+  const report = await request(companyId, 'GET', `reports/TrialBalance?start_date=${start}&end_date=${end}&accounting_method=Accrual`, undefined, 'reports');
+  const accounts = await q(companyId, 'select Id, Name, FullyQualifiedName, AccountType from Account maxresults 1000', 'accounts');
+  const types = new Map<string, string>(((accounts?.QueryResponse?.Account ?? []) as any[]).map((a) => [String(a.Id), String(a.AccountType ?? '')]));
+  const out: QboTbRow[] = [];
+  const walk = (rows: any[]) => {
+    for (const r of rows ?? []) {
+      if (r?.Rows?.Row) walk(r.Rows.Row);
+      const cols = r?.ColData;
+      if (!Array.isArray(cols) || !cols[0]?.id) continue;
+      out.push({ id: String(cols[0].id), name: String(cols[0].value ?? ''), type: types.get(String(cols[0].id)) ?? null, debitCents: cents(cols[1]?.value), creditCents: cents(cols[2]?.value) });
+    }
+  };
+  walk(report?.Rows?.Row ?? []);
+  return out;
+}
+
+/** Bills not fully paid in QuickBooks. */
+export async function openBills(companyId: string) {
+  const r = await q(companyId, "select Id, DocNumber, TxnDate, DueDate, Balance, VendorRef from Bill where Balance > '0' maxresults 1000", 'bills');
+  return ((r?.QueryResponse?.Bill ?? []) as any[]).map((b) => ({
+    qboId: String(b.Id), vendor: String(b.VendorRef?.name ?? 'Vendor'), number: String(b.DocNumber ?? ''), date: String(b.TxnDate ?? ''),
+    dueDate: String(b.DueDate ?? b.TxnDate ?? ''), balanceCents: cents(b.Balance),
+  }));
+}
+
 // ---------------------------------------------------------------- connect / disconnect
 
 /**

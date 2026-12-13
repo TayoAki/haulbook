@@ -3,7 +3,7 @@ import { Platform, View } from 'react-native';
 import { getApi } from '../api';
 import { useStore } from '../store/AppStore';
 import type { BooksAccount, BooksBankLine, BooksImportPreview, BooksReconcileView, BooksReconciliation, BooksRegister, BooksRule } from '../types';
-import { AccountPick, errText, money, typedCents } from './BooksParts';
+import { AccountPick, errText, money, pickFile, typedCents } from './BooksParts';
 import { Banner, Body, Button, Card, Checkbox, Chips, Field, HStack, Muted, Pill, Row, SectionTitle, Toggle } from './ui';
 
 const lineCount = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
@@ -14,25 +14,6 @@ const lineCount = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
  * with an account, or exclude it. Rules suggest the account. Reconcile each statement to its ending balance.
  */
 type Panel = 'review' | 'import' | 'rules' | 'reconcile';
-
-/** Web: pick a statement file and read it as base64. Phones paste CSV text instead. */
-function pickFile(): Promise<{ name: string; base64: string } | null> {
-  if (Platform.OS !== 'web' || typeof document === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.csv,.xlsx,.ofx,.qfx,text/csv,application/x-ofx';
-    input.onchange = async () => {
-      const f = input.files?.[0];
-      if (!f) return resolve(null);
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      resolve({ name: f.name, base64: btoa(bin) });
-    };
-    input.click();
-  });
-}
 
 export function BooksBank({ accounts, today, isOwner, onChanged }: { accounts: BooksAccount[]; today: string; isOwner: boolean; onChanged: () => void }) {
   const [nonce, setNonce] = useState(0);

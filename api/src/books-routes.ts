@@ -6,10 +6,13 @@ import { officeOnly, type Env } from './auth';
 import * as books from './books';
 import * as assets from './books-assets';
 import * as bank from './books-bank';
+import * as closing from './books-close';
+import * as cutover from './books-cutover';
 import * as drivers from './books-drivers';
 import * as expenses from './books-expenses';
 import * as loans from './books-loans';
 import * as payables from './books-payables';
+import * as payroll from './books-payroll';
 import * as receivables from './books-receivables';
 import * as reports from './books-reports';
 import * as tax from './books-tax';
@@ -374,6 +377,87 @@ export function registerBooksAssets(app: Hono<Env>) {
   app.put('/books/tax-worksheet/mappings', officeOnly, async (c) => {
     const x = await ctx(c);
     return c.json(await tax.mapAccount(x.cid, await c.req.json<any>()));
+  });
+}
+
+/** Books phase 4: payroll for office staff, the QuickBooks cutover, month close and the accountant export. */
+export function registerBooksClose(app: Hono<Env>) {
+  const owner = async (x: { cid: string; userId: string }, what: string) => {
+    if ((await ownerOf(x.cid)) !== x.userId) throw new books.BooksError(403, `Only the company owner can ${what}.`);
+  };
+
+  // ---- payroll
+  app.get('/books/payroll', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await books.ensureBooks(x.cid);
+    const year = Number(c.req.query('year') ?? x.today.slice(0, 4));
+    return c.json({ employees: await payroll.listEmployees(x.cid, year), ...(await payroll.listPayroll(x.cid)) });
+  });
+  app.post('/books/payroll/employees', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payroll.addEmployee(x.cid, await c.req.json<any>()), 201);
+  });
+  app.patch('/books/payroll/employees/:id', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payroll.updateEmployee(x.cid, c.req.param('id')!, await c.req.json<any>()));
+  });
+  app.post('/books/payroll/runs', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await books.ensureBooks(x.cid);
+    return c.json(await payroll.recordRun(x.cid, await c.req.json<any>(), x.userId, x.today), 201);
+  });
+  app.post('/books/payroll/runs/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payroll.voidRun(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.post('/books/payroll/remittances', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payroll.recordRemittance(x.cid, await c.req.json<any>(), x.userId), 201);
+  });
+  app.post('/books/payroll/remittances/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payroll.voidRemittance(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+
+  // ---- QuickBooks cutover (the owner posts and undoes it)
+  app.post('/books/cutover/preview', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await cutover.previewCutover(x.cid, await c.req.json<any>(), x.today));
+  });
+  app.post('/books/cutover', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await owner(x, 'bring balances over from QuickBooks');
+    return c.json(await cutover.commitCutover(x.cid, await c.req.json<any>(), x.userId, x.today), 201);
+  });
+  app.get('/books/cutovers', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ cutovers: await cutover.listCutovers(x.cid) });
+  });
+  app.post('/books/cutovers/:id/undo', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await owner(x, 'undo the QuickBooks cutover');
+    return c.json(await cutover.undoCutover(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+
+  // ---- month close and the accountant export
+  app.get('/books/months', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ closes: await closing.listCloses(x.cid) });
+  });
+  app.get('/books/months/:period', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await closing.readiness(x.cid, c.req.param('period')!, x.tz, x.today));
+  });
+  app.post('/books/months/:period/close', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await owner(x, 'close the books');
+    return c.json(await closing.closeMonth(x.cid, c.req.param('period')!, x.userId, x.tz, x.today));
+  });
+  app.get('/books/export', officeOnly, async (c) => {
+    const x = await ctx(c);
+    const from = day(c.req.query('from')) ?? `${x.today.slice(0, 7)}-01`, to = day(c.req.query('to')) ?? x.today;
+    const data = closing.zip(await closing.exportFiles(x.cid, from, to, x.tz, x.today));
+    return c.body(data as unknown as ArrayBuffer, 200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="books-${from}-to-${to}.zip"` });
   });
 }
 
