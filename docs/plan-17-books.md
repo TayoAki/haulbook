@@ -67,6 +67,8 @@ balance equity.
 | 2100 | Driver pay payable | liability | driver-pay-payable (control) |
 | 2150 | Driver escrow held | liability | escrow (control from 2b) |
 | 2200 | Fuel card payable | liability | fuel-card |
+| 2300 | Payroll taxes payable | liability | payroll-taxes-payable (control, from 4) |
+| 2310 | Payroll deductions payable | liability | payroll-deductions-payable (control, from 4) |
 | 2400 | Equipment loans | liability | equipment-loans (control from 3) |
 | 3000 | Owner equity | equity | equity |
 | 3900 | Opening balance equity | equity | opening |
@@ -90,6 +92,8 @@ balance equity.
 | 6200 | Bad debt and short pays | expense | bad-debt |
 | 6300 | Depreciation | expense | depreciation |
 | 6400 | Interest expense | expense | interest (from 3) |
+| 6500 | Office wages | expense | office-wages (from 4) |
+| 6510 | Employer payroll taxes | expense | payroll-taxes (from 4) |
 
 Control accounts (`ar`, `factor-reserve`, `ap`, `driver-pay-payable`, and from 2b `driver-advances` and `escrow`) are written only by their subledgers. Manual
 journals can't touch them, and Books Check compares each with its subledger.
@@ -187,7 +191,7 @@ journals can't touch them, and Books Check compares each with its subledger.
        - Documents with a zero total pass through unchanged.
        - Shares use each document's final state, so a credit memo added later can move cash revenue in earlier
          periods. QuickBooks recomputes the same way.
-3. **Assets, loans and taxes (this phase).**
+3. **Assets, loans and taxes (done).**
    - **New accounts:** 4950 Gain or loss on equipment sold (income, `asset-sale`) and 6400 Interest expense
      (`interest`). Companies that already have Books get any missing chart account the next time Books opens.
    - **New control accounts:** Trucks and trailers (1500), Accumulated depreciation (1510) and Equipment loans (2400)
@@ -250,10 +254,55 @@ journals can't touch them, and Books Check compares each with its subledger.
        from the 2025 forms.
      - Defaults come from the account's purpose. The office can change any account's line.
      - Totals per line for a tax year, on a cash or accrual basis. Unmapped accounts are listed with their total.
-4. **Payroll and migration.**
-   - Payroll for office staff (MCPBooks `payroll.js` posting).
-   - QuickBooks Online cutover: journal and aging import from MCPBooks' migration tools.
-   - Month close packet and accountant export.
+4. **Payroll, QuickBooks cutover, month close (this phase).**
+   - **New accounts:** 6500 Office wages (`office-wages`), 6510 Employer payroll taxes (`payroll-taxes`), 2300
+     Payroll taxes payable and 2310 Payroll deductions payable. The two payables are control accounts kept by
+     payroll. Existing companies get them when Books next opens.
+   - **Payroll for office staff** (MCPBooks `payroll.js`):
+     - HaulBook records the payroll register from the payroll provider (Gusto, ADP, a CPA). It doesn't calculate
+       withholding. Employees are names, optionally linked to their HaulBook office user.
+     - A payroll run has a pay date, a period, the provider's reference (once per company), the register it was paid
+       from, and per employee: gross, employee taxes withheld, other deductions, employer taxes. Net is worked out.
+     - It posts Dr Office wages (gross), Dr Employer payroll taxes / Cr the register (net), Cr Payroll taxes payable
+       (withheld + employer), Cr Payroll deductions payable. With "taxes paid with the run" (most providers debit
+       them the same day), the register is credited the taxes too and nothing stays payable.
+     - A remittance pays the payables: Dr Payroll taxes payable, Dr Payroll deductions payable / Cr the register.
+     - Runs and remittances are voided by reversal, from Payroll only.
+     - Year-to-date totals per employee (for W-2s). Books Check: both payables vs runs less remittances.
+     - The bank review matches payroll debits to the run's register line, as for any entry.
+     - Tax worksheet defaults: office wages to the wages line; employer payroll taxes to taxes and licenses.
+     - Employee drivers paid through a payroll provider are a gap (below).
+   - **QuickBooks Online cutover:**
+     - **The source:** QuickBooks' trial balance at a cutover date, read through HaulBook's QuickBooks connection
+       (`reports/TrialBalance`, accrual), or uploaded as QuickBooks' Trial Balance export (Excel or CSV).
+     - **Matching, not copying:** Books already holds everything HaulBook did before the cutover (invoices, factoring,
+       settlements, fuel). So each QuickBooks account is matched to a Books account, and the cutover entry posts only
+       the difference between QuickBooks' balance and Books' balance at that date. For income and expense accounts
+       that is the year to date; QuickBooks' Retained Earnings is compared with Books' earnings before the year.
+       What is left over goes to Opening balance equity.
+     - **Control accounts aren't posted:** receivables, payables, equipment, loans, driver advances and escrow. The
+       preview shows QuickBooks' balance beside Books' so the office can see the gap. Open QuickBooks bills can be
+       brought over as bills (from the connection): Dr Opening balance equity / Cr Accounts payable, keeping each
+       bill's number and due date, so they are paid in Books. Trucks and loans go in through Assets as opening
+       assets and loans.
+     - **Suggestions:** each QuickBooks account gets a suggested Books account by name and QuickBooks account type; a
+       non-control account can also be added to the chart as a new account.
+     - **Posting:** the cutover posts one entry (source `opening`), dated the cutover day, and can close the books
+       through that day. It can be undone (a reversal, and the imported bills voided if unpaid) until the books are
+       closed after it.
+   - **Month close** (MCPBooks `month-close.js`):
+     - **Before a month closes, HaulBook lists what is still open:**
+       - the month hasn't ended;
+       - bank lines from the month still in review;
+       - registers with activity but no reconciliation through the month end;
+       - loads delivered in the month with no invoice sent;
+       - settlements for periods ending in the month still in draft;
+       - Books Check differences.
+     - Closing sets the period lock (closed through the month end; only moves forward) and records who closed it.
+   - **Accountant export:** a ZIP of CSV files for any date range (a month for the close packet), with a README:
+     trial balance, profit and loss (accrual and cash), balance sheet, general ledger, open receivables, A/P aging,
+     fixed assets, loans, payroll runs, 1099 totals, reconciliations and Books Check. ZIP is written by a small
+     built-in writer (stored, CRC-32), with no new dependency.
 
 ## Gaps in HaulBook found while planning
 
@@ -267,6 +316,7 @@ journals can't touch them, and Books Check compares each with its subledger.
 | No truck cost data. | No depreciation. | Fixed assets in Books (3) |
 | Cash advances paid to drivers aren't recorded (only the deduction is). | The advance deduction credits Driver advances. | Each advance deduction posts its payout (2b) |
 | An escrow return is an adjustment line with no link to the escrow. | It posts as driver pay instead of reducing Driver escrow held. | Marked `source = 'escrow'` (2b) |
+| Employee drivers paid through a payroll provider (settlement paidMethod `payroll`). | The settlement payout credits the bank for the net; the provider's withholding and employer taxes aren't recorded. | Payroll clearing for driver statements (later) |
 | Factor short pays and chargebacks after funding. | A/R was cleared at funding, so there is nothing to write off. | Numeric columns from factor import (later) |
 
 ## Testing

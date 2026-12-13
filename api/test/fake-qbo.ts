@@ -20,6 +20,9 @@ export interface Realm {
   /** The next call that matches gets this Intuit fault. */
   faultNext: null | { match: RegExp; status: number; code: string; message: string; detail?: string; tid: string };
   revoked: boolean;
+  /** Books cutover: the trial balance (cents, + debit) and bills still open. */
+  tb: { Id: string; Name: string; AccountType: string; cents: number }[];
+  bills: any[];
 }
 
 const now = () => Date.now();
@@ -43,7 +46,7 @@ export const fake = {
         id, companyName: `Trucking Books ${++books}`, invoices: new Map(), customers: new Map(),
         items: new Map([['1', { Id: '1', Name: 'Freight', Type: 'Service' }], ['2', { Id: '2', Name: 'Linehaul', Type: 'Service' }]]),
         accounts: [{ Id: '9', Name: 'Freight Income' }, { Id: '10', Name: 'Other Income' }],
-        creates: 0, updates: 0, attachments: 0, reads: 0, writes: 0, reconciles: 0, failNextAttach: false, faultNext: null, revoked: false,
+        creates: 0, updates: 0, attachments: 0, reads: 0, writes: 0, reconciles: 0, failNextAttach: false, faultNext: null, revoked: false, tb: [], bills: [],
       };
       realms.set(id, r);
     }
@@ -115,6 +118,12 @@ export const server = Bun.serve({
       return fault(f.status, f.code, f.message, f.detail, f.tid);
     }
     if (path.startsWith('companyinfo/')) return ok({ CompanyInfo: { CompanyName: realm.companyName } });
+    if (path === 'reports/TrialBalance') {
+      const money = (c: number) => (c ? (Math.abs(c) / 100).toFixed(2) : '');
+      const rows = realm.tb.map((a) => ({ ColData: [{ value: a.Name, id: a.Id }, { value: a.cents > 0 ? money(a.cents) : '' }, { value: a.cents < 0 ? money(a.cents) : '' }] }));
+      return ok({ Header: { ReportName: 'TrialBalance', StartPeriod: u.searchParams.get('start_date'), EndPeriod: u.searchParams.get('end_date') },
+        Rows: { Row: [{ type: 'Section', Rows: { Row: rows } }, { type: 'Section', group: 'GrandTotal', Summary: { ColData: [{ value: 'TOTAL' }, { value: '' }, { value: '' }] } }] } });
+    }
     if (path === 'query') {
       if (/from Customer/i.test(q)) {
         const name = q.match(/DisplayName = '((?:[^'\\]|\\.)*)'/)?.[1]?.replace(/\\'/g, "'");
@@ -124,7 +133,8 @@ export const server = Bun.serve({
         const name = q.match(/Name = '([^']+)'/)?.[1];
         return ok({ QueryResponse: { Item: [...realm.items.values()].filter((i) => (name ? i.Name === name : true)) } });
       }
-      if (/from Account/i.test(q)) return ok({ QueryResponse: { Account: realm.accounts } });
+      if (/from Account/i.test(q)) return ok({ QueryResponse: { Account: [...realm.accounts, ...realm.tb.map((a) => ({ Id: a.Id, Name: a.Name, AccountType: a.AccountType }))] } });
+      if (/from Bill/i.test(q)) return ok({ QueryResponse: { Bill: realm.bills } });
       const doc = q.match(/DocNumber = '([^']+)'/)?.[1];
       if (doc) return ok({ QueryResponse: { Invoice: [...realm.invoices.values()].filter((i) => i.DocNumber === doc) } });
       realm.reconciles++;

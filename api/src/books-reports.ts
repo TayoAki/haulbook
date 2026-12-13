@@ -9,6 +9,7 @@ import { cashTransform, type CEntry, type CLine, type Emitted } from './books-ca
 import { assetBooks } from './books-assets';
 import { loanBalancesCents } from './books-loans';
 import { openBillsCents } from './books-payables';
+import { payrollLiabilities } from './books-payroll';
 import { desiredFor } from './books-sync';
 import { sql } from './db';
 
@@ -178,9 +179,10 @@ export async function checks(companyId: string, tz: string, today: string) {
   const ledger = new Map<string, number>(
     (await sql`select a.purpose, coalesce(sum(l."amountCents"), 0)::bigint as cents from books_accounts a left join books_lines l on l."accountId" = a.id
       where a."companyId" = ${companyId} and a.purpose in ('ar', 'factor-reserve', 'driver-pay-payable', 'ap', 'driver-advances', 'escrow',
-        'equipment', 'accumulated-depreciation', 'equipment-loans') group by a.purpose`).map((r: any) => [r.purpose, Number(r.cents)]));
+        'equipment', 'accumulated-depreciation', 'equipment-loans', 'payroll-taxes-payable', 'payroll-deductions-payable') group by a.purpose`).map((r: any) => [r.purpose, Number(r.cents)]));
   const [adj] = await sql`select coalesce(sum("amountCents"), 0)::bigint as cents from books_invoice_adjustments where "companyId" = ${companyId} and "voidedAt" is null`;
   const assets = await assetBooks(companyId, today);
+  const payroll = await payrollLiabilities(companyId);
   // Escrow HaulBook holds per its escrow ledger, plus returns recorded there that no approved statement has paid out yet.
   const [esc] = await sql`select coalesce((select sum(amount) from escrow_ledger where "companyId" = ${companyId}), 0) as held,
       coalesce((select sum(d.amount) from deductions d left join settlements s on s.id = d."settlementId"
@@ -196,6 +198,8 @@ export async function checks(companyId: string, tz: string, today: string) {
     { key: 'equipment', label: 'Trucks and trailers vs assets on the books', ledgerCents: ledger.get('equipment') ?? 0, recordsCents: assets.costCents },
     { key: 'accumulated-depreciation', label: 'Accumulated depreciation vs depreciation schedules', ledgerCents: -(ledger.get('accumulated-depreciation') ?? 0), recordsCents: assets.accumulatedCents },
     { key: 'equipment-loans', label: 'Equipment loans vs loan balances', ledgerCents: -(ledger.get('equipment-loans') ?? 0), recordsCents: await loanBalancesCents(companyId) },
+    { key: 'payroll-taxes-payable', label: 'Payroll taxes payable vs payroll runs less tax payments', ledgerCents: -(ledger.get('payroll-taxes-payable') ?? 0), recordsCents: payroll.taxesCents },
+    { key: 'payroll-deductions-payable', label: 'Payroll deductions payable vs payroll runs less payments', ledgerCents: -(ledger.get('payroll-deductions-payable') ?? 0), recordsCents: payroll.deductionsCents },
   ].map((r) => ({ ...r, differenceCents: r.ledgerCents - r.recordsCents }));
   const [bad] = await sql`select count(*)::int as n from (
       select e.id from books_entries e left join books_lines l on l."entryId" = e.id where e."companyId" = ${companyId}

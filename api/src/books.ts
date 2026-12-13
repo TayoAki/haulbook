@@ -31,6 +31,8 @@ export const CHART: ChartAccount[] = [
   { code: '2100', name: 'Driver pay payable', type: 'liability', purpose: 'driver-pay-payable' },
   { code: '2150', name: 'Driver escrow held', type: 'liability', purpose: 'escrow' },
   { code: '2200', name: 'Fuel card payable', type: 'liability', purpose: 'fuel-card' },
+  { code: '2300', name: 'Payroll taxes payable', type: 'liability', purpose: 'payroll-taxes-payable' },
+  { code: '2310', name: 'Payroll deductions payable', type: 'liability', purpose: 'payroll-deductions-payable' },
   { code: '2400', name: 'Equipment loans', type: 'liability', purpose: 'equipment-loans' },
   { code: '3000', name: 'Owner equity', type: 'equity', purpose: 'equity' },
   { code: '3900', name: 'Opening balance equity', type: 'equity', purpose: 'opening' },
@@ -54,11 +56,13 @@ export const CHART: ChartAccount[] = [
   { code: '6200', name: 'Bad debt and short pays', type: 'expense', purpose: 'bad-debt' },
   { code: '6300', name: 'Depreciation', type: 'expense', purpose: 'depreciation' },
   { code: '6400', name: 'Interest expense', type: 'expense', purpose: 'interest' },
+  { code: '6500', name: 'Office wages', type: 'expense', purpose: 'office-wages' },
+  { code: '6510', name: 'Employer payroll taxes', type: 'expense', purpose: 'payroll-taxes' },
 ];
 
 /** Accounts only their subledger may post to. Driver advances and escrow joined in 2b; equipment and loans in 3. */
 export const CONTROL = new Set(['ar', 'factor-reserve', 'ap', 'driver-pay-payable', 'driver-advances', 'escrow',
-  'equipment', 'accumulated-depreciation', 'equipment-loans']);
+  'equipment', 'accumulated-depreciation', 'equipment-loans', 'payroll-taxes-payable', 'payroll-deductions-payable']);
 
 const MAX_CENTS = 100_000_000_000; // $1 billion, as in MCPBooks
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -189,8 +193,12 @@ const OWNED: Record<string, string> = {
   loan: 'This is a loan. It is kept in Assets.',
   'loan-payment': 'This is a loan payment. Void it from Assets.',
   hvut: 'This is an HVUT payment. Void it from Taxes.',
+  payroll: 'This is a payroll run. Void it from Payroll.',
+  'payroll-remittance': 'This is a payroll tax payment. Void it from Payroll.',
+  opening: 'These are opening balances from QuickBooks. Undo the cutover from Accounts.',
 };
-export type ReverseVia = 'expense' | 'bank' | 'bill' | 'bill-payment' | 'credit-memo' | 'write-off' | 'asset' | 'asset-disposal' | 'loan' | 'loan-payment' | 'hvut';
+export type ReverseVia = 'expense' | 'bank' | 'bill' | 'bill-payment' | 'credit-memo' | 'write-off' | 'asset' | 'asset-disposal' | 'loan' | 'loan-payment' | 'hvut'
+  | 'payroll' | 'payroll-remittance' | 'opening';
 
 /**
  * reverse() inside a transaction that holds the lock. Expenses, bank lines, bills, bill payments and invoice
@@ -302,6 +310,11 @@ export async function purgeBooks(companyId: string) {
     await tx`delete from books_vendors where "companyId" = ${companyId}`;
     await tx`delete from books_invoice_adjustments where "companyId" = ${companyId}`;
     await tx`delete from books_advance_funding where "companyId" = ${companyId}`;
+    await tx`delete from books_month_closes where "companyId" = ${companyId}`;
+    await tx`delete from books_cutovers where "companyId" = ${companyId}`;
+    await tx`delete from books_payroll_remittances where "companyId" = ${companyId}`;
+    await tx`delete from books_payroll_runs where "companyId" = ${companyId}`;
+    await tx`delete from books_employees where "companyId" = ${companyId}`;
     await tx`delete from books_tax_mappings where "companyId" = ${companyId}`;
     await tx`delete from books_hvut where "companyId" = ${companyId}`;
     await tx`delete from books_loan_payments where "companyId" = ${companyId}`;

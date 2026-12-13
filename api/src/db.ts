@@ -551,6 +551,7 @@ export async function migrate() {
   await migrateBooksBank();
   await migrateBooksPayables();
   await migrateBooksAssets();
+  await migrateBooksClose();
 }
 
 /**
@@ -1819,6 +1820,80 @@ async function migrateBooksAssets() {
     -- null: deliberately left off the worksheet
     line text,
     primary key ("companyId", form, "accountId")
+  );
+  `);
+}
+
+/** Books phase 4 (plan 17): payroll for office staff, the QuickBooks cutover, and month closes. */
+async function migrateBooksClose() {
+  await sql.unsafe(`
+  create table if not exists books_employees (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    name text not null,
+    title text not null default '',
+    "userId" text,
+    active boolean not null default true,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists books_employees_name on books_employees ("companyId", lower(name));
+  create table if not exists books_payroll_runs (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "payDate" date not null,
+    "periodStart" date not null,
+    "periodEnd" date not null,
+    reference text not null,
+    provider text not null default '',
+    "fundingAccountId" text not null references books_accounts(id),
+    "taxesPaidNow" boolean not null default false,
+    lines jsonb not null,
+    "grossCents" bigint not null,
+    "withheldCents" bigint not null,
+    "deductionsCents" bigint not null,
+    "employerCents" bigint not null,
+    "netCents" bigint not null,
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists books_payroll_runs_ref on books_payroll_runs ("companyId", lower(reference)) where "voidedAt" is null;
+  create table if not exists books_payroll_remittances (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    date date not null,
+    "fundingAccountId" text not null references books_accounts(id),
+    "taxesCents" bigint not null default 0,
+    "deductionsCents" bigint not null default 0,
+    memo text not null default '',
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create table if not exists books_cutovers (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    date date not null,
+    source text not null check (source in ('quickbooks', 'file')),
+    lines jsonb not null,
+    "billIds" jsonb not null default '[]'::jsonb,
+    "entryId" text references books_entries(id),
+    "undoneAt" timestamptz,
+    "undoEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create table if not exists books_month_closes (
+    "companyId" text not null references companies(id),
+    period text not null,
+    "closedAt" timestamptz not null default now(),
+    "closedBy" text,
+    summary jsonb not null,
+    primary key ("companyId", period)
   );
   `);
 }
