@@ -34,6 +34,7 @@ export default function RootLayout() {
             }}
           >
             <Stack.Screen name="index" options={{ headerShown: false }} />
+            <Stack.Screen name="setup" options={{ title: 'Set up your company' }} />
             <Stack.Screen name="(office)" options={{ headerShown: false }} />
             <Stack.Screen name="(driver)" options={{ headerShown: false }} />
             <Stack.Screen name="load/new" options={{ title: 'Book a load', presentation: 'modal' }} />
