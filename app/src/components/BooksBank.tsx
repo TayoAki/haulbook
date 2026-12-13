@@ -133,8 +133,11 @@ function Import({ accountId, card, onImported }: { accountId: string; card: bool
 function Review({ accountId, accounts, onChanged }: { accountId: string; accounts: BooksAccount[]; onChanged: () => void }) {
   const { data } = useStore();
   const trucks = data.trucks ?? [];
+  const drivers = (data.drivers ?? []).filter((d) => d.active !== false);
   const [lines, setLines] = useState<BooksBankLine[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [adv, setAdv] = useState<string | null>(null);
+  const [advDriver, setAdvDriver] = useState('');
   const [cat, setCat] = useState<string | null>(null);
   const [truck, setTruck] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -170,7 +173,11 @@ function Review({ accountId, accounts, onChanged }: { accountId: string; account
           <Muted>{l.date}</Muted>
           {l.candidates?.map((c, i) => (
             <Row key={i} icon="git-compare-outline" label={c.count > 1 ? `Match ${c.count} entries` : `Match: ${c.description}`} sub={c.count > 1 ? c.description : c.date}
-              value={money(c.amountCents)} onPress={() => act(l.id, () => getApi().booksMatch(l.id, c.lineIds))} last={i === (l.candidates?.length ?? 0) - 1 && !l.rule} />
+              value={money(c.amountCents)} onPress={() => act(l.id, () => getApi().booksMatch(l.id, c.lineIds))} last={i === (l.candidates?.length ?? 0) - 1 && !l.rule && !l.bills?.length} />
+          ))}
+          {l.bills?.map((b) => (
+            <Row key={b.billId} icon="document-text-outline" label={`Pay bill${b.number ? ` #${b.number}` : ''} · ${b.vendor}`} sub={`Due ${b.dueDate}`}
+              value={money(-b.openCents)} onPress={() => act(l.id, () => getApi().booksPayBillFromBank(l.id, b.billId))} last={!l.rule} />
           ))}
           {l.rule ? (
             <Row icon="flash-outline" label={`Add to ${l.rule.categoryName ?? 'the rule’s account'}`} sub="From a rule" onPress={() => act(l.id, () => getApi().booksAddBankLine(l.id, { categoryAccountId: l.rule!.categoryAccountId, truckId: l.rule!.truckId ?? undefined }))} last />
@@ -184,9 +191,19 @@ function Review({ accountId, accounts, onChanged }: { accountId: string; account
                 <Button small variant="ghost" title="Cancel" onPress={() => setOpen(null)} />
               </HStack>
             </View>
+          ) : adv === l.id ? (
+            <View style={{ gap: 8 }}>
+              <Muted>A cash advance to a driver: it goes on their next statement, and this line is matched to it.</Muted>
+              <Chips<string> value={advDriver} onChange={setAdvDriver} options={drivers.map((d) => ({ value: d.id, label: d.name }))} />
+              <HStack gap={8}>
+                <Button small title="Record advance" disabled={!advDriver} loading={busy === l.id} onPress={() => act(l.id, () => getApi().booksBankLineAdvance(l.id, { driverId: advDriver }))} />
+                <Button small variant="ghost" title="Cancel" onPress={() => setAdv(null)} />
+              </HStack>
+            </View>
           ) : (
-            <HStack gap={8}>
-              <Button small variant="secondary" title="Add to an account" onPress={() => { setOpen(l.id); setCat(null); setTruck(''); }} />
+            <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+              <Button small variant="secondary" title="Add to an account" onPress={() => { setOpen(l.id); setAdv(null); setCat(null); setTruck(''); }} />
+              {l.amountCents < 0 && drivers.length ? <Button small variant="secondary" title="Driver advance" onPress={() => { setAdv(l.id); setOpen(null); setAdvDriver(drivers[0].id); }} /> : null}
               <Button small variant="ghost" title="Exclude" loading={busy === l.id} onPress={() => act(l.id, () => getApi().booksExclude(l.id, true))} />
             </HStack>
           )}

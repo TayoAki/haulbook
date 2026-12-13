@@ -4,7 +4,7 @@
 //   credits it back. So Driver advances, per driver, is what is still to be taken back.
 //   Escrow held per driver comes from settlements (deposits), escrow returns and escrow applied to charges.
 // Giving an advance here adds the deduction (it lands on the driver's next statement) and records how it was paid.
-import { BooksError, isDay, lockBooks } from './books';
+import { BooksError, isDay, localDay, lockBooks } from './books';
 import { sweep } from './books-sync';
 import { sql } from './db';
 import { addDeduction, SettleError } from './settlements';
@@ -31,7 +31,7 @@ export async function driverMoney(companyId: string) {
     from deductions d left join settlements s on s.id = d."settlementId" left join books_advance_funding f on f."deductionId" = d.id
       left join books_accounts fa on fa.id = f."accountId"
       left join books_accounts bank on bank."companyId" = d."companyId" and bank.purpose = 'bank'
-    where d."companyId" = ${companyId} and d.kind = 'advance' and d.active and d.amount > 0 order by d."createdAt" desc limit 500`;
+    where d."companyId" = ${companyId} and d.kind = 'advance' and d.active and d.amount > 0 order by coalesce(f.date, d."createdAt"::date) desc, d."createdAt" desc limit 500`;
   const locked = new Set<string>((await sql`select distinct substr(e."sourceKey", 9) as id from books_lines l join books_entries e on e.id = l."entryId"
     where e."companyId" = ${companyId} and e.source = 'sync' and e."sourceKey" like 'advance:%'
       and (exists (select 1 from books_bank_matches m where m."lineId" = l.id) or exists (select 1 from books_reconciled r where r."lineId" = l.id))`).map((r: any) => r.id));
@@ -47,7 +47,7 @@ export async function driverMoney(companyId: string) {
       escrowHeldCents: -ledger('escrow'),
       escrowRecordsCents: rec ? Math.round(Number(rec.total) * 100) : 0,
       advances: adv.filter((a: any) => a.driverId === driverId).map((a: any) => ({
-        id: a.id, date: a.paidOn ?? new Date(a.createdAt).toISOString().slice(0, 10), amountCents: Math.round(Number(a.amount) * 100), note: a.note ?? undefined,
+        id: a.id, date: a.paidOn ?? localDay(a.createdAt), amountCents: Math.round(Number(a.amount) * 100), note: a.note ?? undefined,
         paidFrom: a.paidFrom, accountId: a.accountId ?? undefined, locked: locked.has(a.id),
         takenBack: a.statementStatus === 'approved' || a.statementStatus === 'paid' ? `Statement #${a.statementNumber}` : undefined,
       })),

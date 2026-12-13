@@ -1282,9 +1282,10 @@ export interface BooksStatus { closedThrough: string | null; lastSyncAt: string 
 export interface BooksAccount { id: string; code: string; name: string; type: BooksAccountType; purpose: string | null; active: boolean; control: boolean; register?: 'bank' | 'card' | null; balanceCents: number }
 export interface BooksAmountRow { id: string; code: string; name: string; cents: number }
 export interface BooksProfitGroup { key: string | null; label: string; incomeCents: number; expenseCents: number; netCents: number }
-export interface BooksProfitLoss { from: string; to: string; income: BooksAmountRow[]; expense: BooksAmountRow[]; incomeCents: number; expenseCents: number; netCents: number; groups?: BooksProfitGroup[] }
-export interface BooksBalanceSheet { to: string; assets: BooksAmountRow[]; liabilities: BooksAmountRow[]; equity: BooksAmountRow[]; earningsCents: number; assetsCents: number; liabilitiesCents: number; equityCents: number; balanced: boolean }
-export interface BooksTrialBalance { to: string; rows: { id: string; code: string; name: string; type: BooksAccountType; debitCents: number; creditCents: number }[]; debitCents: number; creditCents: number; balanced: boolean }
+export type BooksBasis = 'accrual' | 'cash';
+export interface BooksProfitLoss { from: string; to: string; basis?: BooksBasis; income: BooksAmountRow[]; expense: BooksAmountRow[]; incomeCents: number; expenseCents: number; netCents: number; groups?: BooksProfitGroup[] }
+export interface BooksBalanceSheet { to: string; basis?: BooksBasis; assets: BooksAmountRow[]; liabilities: BooksAmountRow[]; equity: BooksAmountRow[]; earningsCents: number; assetsCents: number; liabilitiesCents: number; equityCents: number; balanced: boolean }
+export interface BooksTrialBalance { to: string; basis?: BooksBasis; rows: { id: string; code: string; name: string; type: BooksAccountType; debitCents: number; creditCents: number }[]; debitCents: number; creditCents: number; balanced: boolean }
 export interface BooksLedgerLine { id: string; entryId: string; date: string; description: string; memo?: string; source: string; debitCents: number; creditCents: number; balanceCents: number }
 export interface BooksLedger { from: string; to: string; accounts: { id: string; code: string; name: string; type: BooksAccountType; openingCents: number; closingCents: number; lines: BooksLedgerLine[] }[] }
 export interface BooksChecks { rows: { key: string; label: string; ledgerCents: number; recordsCents: number; differenceCents: number }[]; unbalancedEntries: number; ok: boolean }
@@ -1297,8 +1298,25 @@ export interface BooksExpenseIn { date: string; payee: string; fundingAccountId:
 export interface BooksRegister { id: string; code: string; name: string; register: 'bank' | 'card'; active: boolean; balanceCents: number; review: number; reconciledThrough: string | null; importedThrough: string | null }
 export interface BooksImportPreview { accountId: string; format: 'csv' | 'xlsx' | 'ofx'; columns: Record<string, string> | null; rows: { date: string; description: string; amountCents: number; duplicate: boolean }[]; count: number; newRows: number; duplicateRows: number; inCents: number; outCents: number; from: string; to: string }
 export interface BooksMatchCandidate { lineIds: string[]; date: string; description: string; amountCents: number; count: number }
-export interface BooksBankLine { id: string; date: string; description: string; amountCents: number; state: 'review' | 'matched' | 'added' | 'excluded'; entryId?: string; linkedLines: number; candidates?: BooksMatchCandidate[]; rule?: { id: string; categoryAccountId: string; categoryName?: string; truckId?: string | null } }
+export interface BooksBankLine { id: string; date: string; description: string; amountCents: number; state: 'review' | 'matched' | 'added' | 'excluded'; entryId?: string; linkedLines: number; candidates?: BooksMatchCandidate[];
+  /** Open bills of the same amount (money-out lines): "Pay bill". */
+  bills?: { billId: string; vendor: string; number?: string; dueDate: string; openCents: number }[]; rule?: { id: string; categoryAccountId: string; categoryName?: string; truckId?: string | null } }
 export interface BooksRule { id: string; accountId: string | null; phrase: string; direction: 'in' | 'out' | 'either'; categoryAccountId: string; code: string; name: string; truckId: string | null }
 export interface BooksReconcileView { accountId: string; statementDate: string; lastStatementDate: string | null; openingCents: number; clearedCents: number; lines: { lineId: string; date: string; description: string; amountCents: number; cleared: boolean }[] }
 export interface BooksReconciliation { id: string; statementDate: string; openingCents: number; endingCents: number; lines: number }
 export interface BooksImportFile { accountId: string; file?: string; text?: string; filename?: string; flip?: boolean }
+// Books phase 2b: vendors, bills and payments, receivables corrections, driver advances and escrow.
+export interface BooksVendor { id: string; name: string; termsDays: number | null; active: boolean; owedCents: number }
+export type BooksBillStatus = 'open' | 'partial' | 'paid' | 'void';
+export interface BooksBill { id: string; vendorId: string; vendor: string; number?: string; date: string; dueDate: string; totalCents: number; paidCents: number; openCents: number; status: BooksBillStatus; daysPastDue: number; memo?: string; entryId: string; lines: BooksExpenseLine[] }
+export interface BooksBillIn { vendor: string; termsDays?: number; number?: string; date: string; dueDate?: string; memo?: string; lines: { accountId: string; amount: number; memo?: string; truckId?: string }[] }
+export interface BooksBillPayment { id: string; vendorId: string; vendor: string; date: string; fundingAccountId: string; fundingName: string; totalCents: number; reference?: string; memo?: string; entryId: string; voided: boolean; bills: { billId: string; number?: string; amountCents: number }[] }
+export interface BooksPaymentIn { date: string; fundingAccountId: string; reference?: string; bills: { billId: string; amount: number }[] }
+export type BooksAgingBucket = 'current' | '1-30' | '31-60' | '61-90' | '90+';
+export interface BooksApAging { asOf: string; buckets: Record<BooksAgingBucket, number>; totalCents: number; vendors: { vendorId: string; vendor: string; buckets: Record<BooksAgingBucket, number>; totalCents: number; bills: { id: string; number?: string; date: string; dueDate: string; openCents: number; daysPastDue: number; bucket: BooksAgingBucket }[] }[] }
+export interface BooksAdjustment { id: string; kind: 'credit' | 'write-off'; date: string; amountCents: number; reason?: string; account: string; voided: boolean }
+export interface BooksReceivable { id: string; number: string; loadId: string; loadNumber: string; broker?: string; sentAt?: string; dueAt?: string; totalCents: number; paidCents: number; status: string; factored: boolean; openCents: number; rebilledAs?: string; adjustments: BooksAdjustment[] }
+export interface BooksAdjustmentIn { kind: 'credit' | 'write-off'; amount?: number; date?: string; accountId?: string; reason?: string }
+export interface BooksDriverAdvance { id: string; date: string; amountCents: number; note?: string; paidFrom: string; accountId?: string; locked: boolean; takenBack?: string }
+export interface BooksDriverMoney { driverId: string; name: string; advancesCents: number; escrowHeldCents: number; escrowRecordsCents: number; advances: BooksDriverAdvance[] }
+export interface BooksAdvanceIn { driverId: string; amount: number; note?: string; accountId?: string; date?: string }
