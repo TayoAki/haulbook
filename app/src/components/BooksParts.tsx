@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Card, Field, Row } from './ui';
 import { formatMoney } from '../lib/format';
 import type { BooksAccount, BooksAccountType } from '../types';
@@ -36,3 +36,22 @@ export function AccountPick({ label, accounts, value, onChange, allowAll, exclud
   );
 }
 
+
+/** Web: pick a file and read it as base64 (statements, QuickBooks exports). Phones paste CSV text instead. */
+export function pickFile(accept = '.csv,.xlsx,.ofx,.qfx,text/csv,application/x-ofx'): Promise<{ name: string; base64: string } | null> {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = async () => {
+      const f = input.files?.[0];
+      if (!f) return resolve(null);
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      resolve({ name: f.name, base64: btoa(bin) });
+    };
+    input.click();
+  });
+}

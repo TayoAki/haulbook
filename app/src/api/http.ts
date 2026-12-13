@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance, BooksBankLine, BooksExpense, BooksImportPreview, BooksReconcileView, BooksReconciliation, BooksRegister, BooksRule, BooksVendor, BooksBill, BooksBillPayment, BooksApAging, BooksReceivable, BooksDriverMoney, BooksAsset, BooksLoan, BooksHvut, Books1099, BooksTaxWorksheet } from '../types';
+import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance, BooksBankLine, BooksExpense, BooksImportPreview, BooksReconcileView, BooksReconciliation, BooksRegister, BooksRule, BooksVendor, BooksBill, BooksBillPayment, BooksApAging, BooksReceivable, BooksDriverMoney, BooksAsset, BooksLoan, BooksHvut, Books1099, BooksTaxWorksheet, BooksPayroll, BooksCutoverPreview, BooksCutover, BooksMonth, BooksMonthClose } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import { noteApiError } from '../lib/feedbackCore';
@@ -422,6 +422,27 @@ export function httpApi(token: string): HaulbookApi {
     books1099Csv: (year, threshold) => call<string>('GET', `/books/1099?${qs({ year: String(year), threshold: threshold === undefined ? undefined : String(threshold), format: 'csv' })}`),
     booksTaxWorksheet: (q) => call<BooksTaxWorksheet>('GET', `/books/tax-worksheet?${qs({ form: q.form, year: String(q.year), basis: q.basis })}`),
     booksMapTaxLine: async (m) => void (await call('PUT', '/books/tax-worksheet/mappings', m)),
+    booksPayroll: (year) => call<BooksPayroll>('GET', `/books/payroll?${qs({ year: year ? String(year) : undefined })}`),
+    booksAddEmployee: (e) => call<{ id: string }>('POST', '/books/payroll/employees', e),
+    booksUpdateEmployee: async (id, e) => void (await call('PATCH', `/books/payroll/employees/${encodeURIComponent(id)}`, e)),
+    booksRecordRun: (r) => call<{ id: string }>('POST', '/books/payroll/runs', r),
+    booksVoidRun: async (id) => void (await call('POST', `/books/payroll/runs/${encodeURIComponent(id)}/void`, {})),
+    booksRecordRemittance: (r) => call<{ id: string }>('POST', '/books/payroll/remittances', r),
+    booksVoidRemittance: async (id) => void (await call('POST', `/books/payroll/remittances/${encodeURIComponent(id)}/void`, {})),
+    booksCutoverPreview: (b) => call<BooksCutoverPreview>('POST', '/books/cutover/preview', b),
+    booksCutover: (b) => call<{ id: string; posted: number; plugCents: number; bills: number }>('POST', '/books/cutover', b),
+    booksCutovers: async () => (await call<{ cutovers: BooksCutover[] }>('GET', '/books/cutovers')).cutovers,
+    booksUndoCutover: async (id) => void (await call('POST', `/books/cutovers/${encodeURIComponent(id)}/undo`, {})),
+    booksMonth: (period) => call<BooksMonth>('GET', `/books/months/${encodeURIComponent(period)}`),
+    booksCloseMonth: (period) => call<{ closedThrough: string; warnings: string[] }>('POST', `/books/months/${encodeURIComponent(period)}/close`, {}),
+    booksMonthCloses: async () => (await call<{ closes: BooksMonthClose[] }>('GET', '/books/months')).closes,
+    // A ZIP: read as bytes, not text.
+    async booksExport(from, to) {
+      const res = await fetch(`${apiBase()}/v1/books/export?${qs({ from, to })}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }).catch(() => null);
+      if (!res) throw new ApiError(0, "Can't reach the HaulBook server. Check your connection.");
+      if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as any).error ?? 'The export didn’t work.');
+      return new Uint8Array(await res.arrayBuffer());
+    },
   };
 }
 

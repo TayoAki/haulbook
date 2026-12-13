@@ -64,8 +64,8 @@ function Worksheet({ today }: { today: string }) {
             {!w.lines.some((l) => l.cents) ? <Row label="Nothing for this year yet" last /> : null}
           </Card>
           <Muted>{`Net profit on the books: ${money(w.netCents)}`}</Muted>
-          <SectionTitle title="Accounts" />
-          <Card style={{ paddingVertical: 0 }}>
+          {w.accounts.length ? <SectionTitle title="Accounts" /> : null}
+          {w.accounts.length ? <Card style={{ paddingVertical: 0 }}>
             {w.accounts.map((a, i) => (
               <View key={a.id}>
                 <Row label={`${a.code} · ${a.name}`} sub={a.line ? `Line ${a.line}${a.mapping === 'manual' ? ' (you chose)' : ''}` : a.mapping === 'manual' ? 'Left off (you chose)' : 'Not on a line'}
@@ -79,7 +79,7 @@ function Worksheet({ today }: { today: string }) {
                 ) : null}
               </View>
             ))}
-          </Card>
+          </Card> : null}
         </>
       )}
     </>

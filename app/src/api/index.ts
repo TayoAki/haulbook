@@ -122,6 +122,12 @@ import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, Equipm
   Books1099,
   BooksTaxWorksheet,
   BooksTaxForm,
+  BooksPayroll,
+  BooksRunIn,
+  BooksCutoverPreview,
+  BooksCutover,
+  BooksMonth,
+  BooksMonthClose,
   BooksImportPreview,
   BooksReconcileView,
   BooksReconciliation,
@@ -508,6 +514,22 @@ export interface HaulbookApi {
   books1099Csv(year: number, threshold?: number): Promise<string>;
   booksTaxWorksheet(q: { form: BooksTaxForm; year: number; basis: BooksBasis }): Promise<BooksTaxWorksheet>;
   booksMapTaxLine(m: { form: BooksTaxForm; accountId: string; line?: string | null }): Promise<void>;
+  // Books phase 4: payroll for office staff, the QuickBooks cutover, month close and the accountant export.
+  booksPayroll(year?: number): Promise<BooksPayroll>;
+  booksAddEmployee(e: { name: string; title?: string }): Promise<{ id: string }>;
+  booksUpdateEmployee(id: string, e: { name?: string; title?: string; active?: boolean }): Promise<void>;
+  booksRecordRun(r: BooksRunIn): Promise<{ id: string }>;
+  booksVoidRun(id: string): Promise<void>;
+  booksRecordRemittance(r: { date: string; fundingAccountId: string; taxes?: number; deductions?: number; memo?: string }): Promise<{ id: string }>;
+  booksVoidRemittance(id: string): Promise<void>;
+  booksCutoverPreview(b: { source: 'quickbooks' | 'file'; date: string; file?: string; text?: string }): Promise<BooksCutoverPreview>;
+  booksCutover(b: { source: 'quickbooks' | 'file'; date: string; closeBooks?: boolean; rows: { key: string; name: string; qboCents: number; target: string; newType?: string }[]; bills?: { vendor: string; number?: string; date?: string; dueDate?: string; balanceCents: number }[] }): Promise<{ id: string; posted: number; plugCents: number; bills: number }>;
+  booksCutovers(): Promise<BooksCutover[]>;
+  booksUndoCutover(id: string): Promise<void>;
+  booksMonth(period: string): Promise<BooksMonth>;
+  booksCloseMonth(period: string): Promise<{ closedThrough: string; warnings: string[] }>;
+  booksMonthCloses(): Promise<BooksMonthClose[]>;
+  booksExport(from: string, to: string): Promise<Uint8Array>;
 }
 
 const booksLiveOnly = async (): Promise<never> => {
@@ -1206,6 +1228,21 @@ export const mockApi: HaulbookApi = {
   books1099Csv: booksLiveOnly,
   booksTaxWorksheet: booksLiveOnly,
   booksMapTaxLine: booksLiveOnly,
+  booksPayroll: booksLiveOnly,
+  booksAddEmployee: booksLiveOnly,
+  booksUpdateEmployee: booksLiveOnly,
+  booksRecordRun: booksLiveOnly,
+  booksVoidRun: booksLiveOnly,
+  booksRecordRemittance: booksLiveOnly,
+  booksVoidRemittance: booksLiveOnly,
+  booksCutoverPreview: booksLiveOnly,
+  booksCutover: booksLiveOnly,
+  booksCutovers: booksLiveOnly,
+  booksUndoCutover: booksLiveOnly,
+  booksMonth: booksLiveOnly,
+  booksCloseMonth: booksLiveOnly,
+  booksMonthCloses: booksLiveOnly,
+  booksExport: booksLiveOnly,
 };
 
 export function resetOfflineDemo() {
