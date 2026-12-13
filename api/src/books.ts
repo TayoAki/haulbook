@@ -224,3 +224,17 @@ export async function updateAccount(companyId: string, accountId: string, b: { n
   }
   return { ok: true };
 }
+
+/**
+ * Delete a company's Books entirely: the demo reset and the company purge job. This is the only way rows leave the
+ * ledger; the immutability triggers allow deletes only while hb.books_purge is on in the transaction.
+ */
+export async function purgeBooks(companyId: string) {
+  await sql.begin(async (tx: Tx) => {
+    await tx`select set_config('hb.books_purge', 'on', true)`;
+    await tx`delete from books_lines where "companyId" = ${companyId}`;
+    await tx`delete from books_entries where "companyId" = ${companyId}`;
+    await tx`delete from books_accounts where "companyId" = ${companyId}`;
+    await tx`delete from books_settings where "companyId" = ${companyId}`;
+  });
+}

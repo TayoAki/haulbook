@@ -1,5 +1,6 @@
 import { hashSecret } from './auth';
 import { defaultSettings } from './billing';
+import { ensureBooks, purgeBooks } from './books';
 import { json, sql } from './db';
 import { env } from './env';
 
@@ -27,6 +28,12 @@ export async function ensureDemo() {
 }
 
 export async function resetDemo() {
+  // Books (plan 17): its tables reference the company, so they go first; whether Books was on survives the reset.
+  const [prev] = await sql`select settings from companies where id = ${DEMO_CO}`;
+  let prevSettings: any = prev?.settings;
+  for (let i = 0; i < 2 && typeof prevSettings === 'string'; i++) prevSettings = JSON.parse(prevSettings);
+  const booksOn = prevSettings?.booksBeta === true;
+  await purgeBooks(DEMO_CO);
   await sql`delete from invoices where "companyId" = ${DEMO_CO}`;
   await sql`delete from accessorials where "companyId" = ${DEMO_CO}`;
   await sql`delete from documents where "companyId" = ${DEMO_CO}`;
@@ -36,6 +43,14 @@ export async function resetDemo() {
   await sql`delete from users where "companyId" = ${DEMO_CO}`;
   await sql`delete from companies where id = ${DEMO_CO}`;
   await seedDemo();
+  if (booksOn) {
+    // Settings can be a JSON string inside jsonb (older rows and this seed), so merge in code, not with jsonb ||.
+    const [now] = await sql`select settings from companies where id = ${DEMO_CO}`;
+    let cur: any = now?.settings;
+    for (let i = 0; i < 2 && typeof cur === 'string'; i++) cur = JSON.parse(cur);
+    await sql`update companies set settings = ${json({ ...(cur ?? {}), booksBeta: true })}::jsonb where id = ${DEMO_CO}`;
+    await ensureBooks(DEMO_CO);
+  }
 }
 
 async function seedDemo() {

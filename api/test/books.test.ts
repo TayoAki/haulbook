@@ -236,3 +236,53 @@ describe('journals, reversals and the rules that keep books honest', () => {
     expect(bs.json.earningsCents).toBe(pl.json.netCents);
   });
 });
+
+describe('purging a company\'s Books (demo reset, company purge job)', () => {
+  test('purgeBooks removes every ledger row of that company and no other', async () => {
+    const { purgeBooks } = await import('../src/books');
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Books purge ${rnd()} (safe to delete)`, name: 'Owner', email: `books-purge-${rnd()}@example.com`, password: 'password123' });
+    const [u] = await db`select "companyId" from users where id = ${r.json.user.id}`;
+    expect((await call('PATCH', `/admin/companies/${u.companyId}/books-beta`, '', { on: true }, { 'x-admin-token': ADMIN })).status).toBe(200);
+    const a = (await call('GET', '/books/accounts', r.json.token)).json.accounts;
+    const bank = a.find((x: any) => x.code === '1000').id, opening = a.find((x: any) => x.code === '3900').id;
+    expect((await call('POST', '/books/journal', r.json.token, { date: TODAY, lines: [{ accountId: bank, debit: 100 }, { accountId: opening, credit: 100 }] })).status).toBe(201);
+    const before = await db`select count(*)::int as n from books_entries where "companyId" = ${companyId}`;
+    await purgeBooks(u.companyId);
+    for (const t of ['books_lines', 'books_entries', 'books_accounts', 'books_settings']) {
+      const [x] = await db.unsafe(`select count(*)::int as n from ${t} where "companyId" = $1`, [u.companyId]);
+      expect({ t, n: x.n }).toEqual({ t, n: 0 });
+    }
+    const after = await db`select count(*)::int as n from books_entries where "companyId" = ${companyId}`;
+    expect(after[0].n).toBe(before[0].n);
+    // Outside a purge the triggers still refuse deletes.
+    await expect(db`delete from books_entries where "companyId" = ${companyId}`).rejects.toThrow();
+  });
+});
+
+// Only when the server runs with DEMO_MODE=true (the demo company and its reset exist then).
+const DEMO_ON = (await call('GET', '/health')).json?.demo === true;
+describe('the demo company keeps Books through a demo reset', () => {
+  test.skipIf(!DEMO_ON)('reset with Books on succeeds; Books stays on and the ledger is rebuilt from the new sample data', async () => {
+    expect((await call('PATCH', '/admin/companies/co_demo/books-beta', '', { on: true }, { 'x-admin-token': ADMIN })).status).toBe(200);
+    const demo = (await call('POST', '/auth/demo', '', { as: 'office' })).json.token;
+    expect((await call('GET', '/books', demo)).status).toBe(200);
+    await checksOkFor(demo);
+    expect((await call('POST', '/auth/demo/reset', '', {})).status).toBe(200);
+    const again = (await call('POST', '/auth/demo', '', { as: 'office' })).json.token;
+    expect((await call('GET', '/books', again)).status).toBe(200);
+    await checksOkFor(again);
+    // The demo's other settings survive: an object, or the JSON-string-in-jsonb the codebase already reads; never an array.
+    const [co] = await db`select jsonb_typeof(settings) as t, settings from companies where id = 'co_demo'`;
+    let st: any = co.settings;
+    for (let i = 0; i < 2 && typeof st === 'string'; i++) st = JSON.parse(st);
+    expect(co.t).not.toBe('array');
+    expect(st.booksBeta).toBe(true);
+    expect(st.factorEmail).toBe('schedules@factor.example');
+  });
+});
+
+async function checksOkFor(token: string) {
+  const r = await call('GET', '/books/reports/checks', token);
+  expect(r.status).toBe(200);
+  expect(r.json.ok).toBe(true);
+}
