@@ -4,6 +4,8 @@ import type { Context, Hono } from 'hono';
 import { ownerOf } from './account';
 import { officeOnly, type Env } from './auth';
 import * as books from './books';
+import * as bank from './books-bank';
+import * as expenses from './books-expenses';
 import * as reports from './books-reports';
 import { sweep } from './books-sync';
 import { json, sql } from './db';
@@ -98,6 +100,99 @@ export function registerBooks(app: Hono<Env>) {
     if ((await ownerOf(x.cid)) !== x.userId) throw new books.BooksError(403, 'Only the company owner can close the books.');
     const b = await c.req.json<any>();
     return c.json(await books.closeThrough(x.cid, b?.through, x.today));
+  });
+}
+
+/** Phase 2a: expenses, bank and card import, the review queue, rules and reconciliation. */
+export function registerBooksBank(app: Hono<Env>) {
+  // ---- expenses
+  app.get('/books/expenses', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ expenses: await expenses.listExpenses(x.cid, { from: day(c.req.query('from')), to: day(c.req.query('to')), truckId: c.req.query('truckId') || undefined }) });
+  });
+  app.post('/books/expenses', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await books.ensureBooks(x.cid);
+    return c.json(await expenses.createExpense(x.cid, await c.req.json<any>(), x.userId), 201);
+  });
+  app.post('/books/expenses/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await expenses.voidExpense(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+
+  // ---- bank and card registers, import
+  app.get('/books/bank', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await sweep(x.cid, x);
+    return c.json({ registers: await bank.registers(x.cid) });
+  });
+  /** { accountId, file: base64 | text, filename?, flip? } -> what would be imported. Nothing changes. */
+  app.post('/books/bank/preview', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.previewImport(x.cid, await c.req.json<any>()));
+  });
+  app.post('/books/bank/import', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.importStatement(x.cid, await c.req.json<any>(), x.userId), 201);
+  });
+
+  // ---- rules
+  app.get('/books/bank/rules', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ rules: await bank.listRules(x.cid) });
+  });
+  app.post('/books/bank/rules', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.addRule(x.cid, await c.req.json<any>()), 201);
+  });
+  app.delete('/books/bank/rules/:id', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.deleteRule(x.cid, c.req.param('id')!));
+  });
+
+  // ---- the review queue
+  app.get('/books/bank/:accountId/lines', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await sweep(x.cid, x);
+    return c.json({ lines: await bank.listLines(x.cid, c.req.param('accountId')!, c.req.query('state') || undefined) });
+  });
+  app.post('/books/bank/:accountId/apply-rules', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.applyRules(x.cid, c.req.param('accountId')!, x.userId));
+  });
+  app.post('/books/bank/lines/:id/match', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.match(x.cid, c.req.param('id')!, (await c.req.json<any>())?.lineIds));
+  });
+  app.post('/books/bank/lines/:id/add', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.add(x.cid, c.req.param('id')!, await c.req.json<any>(), x.userId));
+  });
+  app.post('/books/bank/lines/:id/exclude', officeOnly, async (c) => c.json(await bank.exclude((await ctx(c)).cid, c.req.param('id')!, true)));
+  app.post('/books/bank/lines/:id/restore', officeOnly, async (c) => c.json(await bank.exclude((await ctx(c)).cid, c.req.param('id')!, false)));
+  app.post('/books/bank/lines/:id/undo', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.undo(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+
+  // ---- reconciliation
+  app.get('/books/bank/:accountId/reconcile', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await sweep(x.cid, x);
+    return c.json(await bank.reconcileView(x.cid, c.req.param('accountId')!, c.req.query('date') ?? ''));
+  });
+  app.post('/books/bank/:accountId/reconcile', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.reconcile(x.cid, { ...(await c.req.json<any>()), accountId: c.req.param('accountId') }, x.userId), 201);
+  });
+  app.get('/books/bank/:accountId/reconciliations', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ reconciliations: await bank.listReconciliations(x.cid, c.req.param('accountId')!) });
+  });
+  app.delete('/books/bank/reconciliations/:id', officeOnly, async (c) => {
+    const x = await ctx(c);
+    if ((await ownerOf(x.cid)) !== x.userId) throw new books.BooksError(403, 'Only the company owner can reopen a reconciled statement.');
+    return c.json(await bank.reopen(x.cid, c.req.param('id')!));
   });
 }
 

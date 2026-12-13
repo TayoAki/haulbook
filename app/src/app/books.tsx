@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { getApi } from '../api';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Muted, Pill, Row, Screen, SectionTitle } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { AccountPick, TYPE_LABELS, errText, money } from '../components/BooksParts';
+import { BooksBank } from '../components/BooksBank';
+import { BooksExpenses } from '../components/BooksExpenses';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import type {
@@ -13,12 +15,9 @@ import type {
  * Books (plan 17): the company's own ledger. Invoices, factoring, payments, settlements and company fuel post
  * themselves; the office reads the reports, adds journal entries (opening balances, loans) and closes months.
  */
-type Tab = 'pl' | 'bs' | 'tb' | 'gl' | 'accounts' | 'journal';
+type Tab = 'pl' | 'bs' | 'tb' | 'gl' | 'expenses' | 'bank' | 'accounts' | 'journal';
 type Preset = 'month' | 'lastMonth' | 'year' | 'lastYear' | 'custom';
 
-const money = (cents: number) => formatMoney(cents / 100 + 0); // + 0: never show -$0.00
-const TYPE_LABELS: Record<BooksAccountType, string> = { asset: 'Assets', liability: 'Liabilities', equity: 'Equity', income: 'Income', expense: 'Expenses' };
-const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 function periodOf(p: Preset, today: string): { from: string; to: string } {
   const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
@@ -84,12 +83,14 @@ export default function Books() {
           { value: 'bs', label: 'Balance sheet' },
           { value: 'tb', label: 'Trial balance' },
           { value: 'gl', label: 'Ledger' },
+          { value: 'expenses', label: 'Expenses' },
+          { value: 'bank', label: 'Bank' },
           { value: 'accounts', label: 'Accounts' },
           { value: 'journal', label: 'New entry' },
         ]}
       />
 
-      {tab === 'pl' || tab === 'gl' ? (
+      {tab === 'pl' || tab === 'gl' || tab === 'expenses' ? (
         <Card style={{ gap: 10 }}>
           <Chips<Preset>
             value={preset}
@@ -104,6 +105,8 @@ export default function Books() {
       {tab === 'bs' ? <BalanceSheet to={status.today} onError={setErr} /> : null}
       {tab === 'tb' ? <TrialBalance to={status.today} onError={setErr} /> : null}
       {tab === 'gl' ? <Ledger range={range} accounts={accounts} onError={setErr} onChanged={refresh} /> : null}
+      {tab === 'expenses' ? <BooksExpenses accounts={accounts} range={range} today={status.today} onChanged={refresh} /> : null}
+      {tab === 'bank' ? <BooksBank accounts={accounts} today={status.today} isOwner={status.isOwner} onChanged={refresh} /> : null}
       {tab === 'accounts' ? <Accounts accounts={accounts} onChanged={refresh} status={status} checks={checks} /> : null}
       {tab === 'journal' ? <Journal accounts={accounts} today={status.today} onPosted={() => { refresh(); setTab('gl'); }} /> : null}
     </Screen>
@@ -272,31 +275,6 @@ function Ledger({ range, accounts, onError, onChanged }: { range: { from: string
         </View>
       )) : <Muted>{chosen ? 'No activity on this account in the period.' : 'No activity in the period.'}</Muted>}
     </>
-  );
-}
-
-/** Pick an account by typing part of its code or name. */
-function AccountPick({ label, accounts, value, onChange, allowAll, excludeControl }: { label: string; accounts: BooksAccount[]; value: string | null; onChange: (id: string | null) => void; allowAll?: boolean; excludeControl?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const chosen = accounts.find((a) => a.id === value);
-  const list = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return accounts.filter((a) => a.active && !(excludeControl && a.control) && (!needle || `${a.code} ${a.name}`.toLowerCase().includes(needle))).slice(0, 8);
-  }, [accounts, q, excludeControl]);
-  return (
-    <View style={{ gap: 6 }}>
-      <Card style={{ paddingVertical: 0 }}>
-        <Row label={chosen ? `${chosen.code} · ${chosen.name}` : allowAll ? 'All accounts' : 'Pick an account'} sub={label} icon="list-outline" onPress={() => setOpen(!open)} last />
-      </Card>
-      {open ? (
-        <Card style={{ gap: 6 }}>
-          <Field label="Search" value={q} onChangeText={setQ} placeholder="Code or name, e.g. 5400 or repairs" autoFocus />
-          {allowAll ? <Row label="All accounts" onPress={() => { onChange(null); setOpen(false); }} /> : null}
-          {list.map((a, i) => <Row key={a.id} label={`${a.code} · ${a.name}`} sub={TYPE_LABELS[a.type]} onPress={() => { onChange(a.id); setOpen(false); setQ(''); }} last={i === list.length - 1} />)}
-        </Card>
-      ) : null}
-    </View>
   );
 }
 
