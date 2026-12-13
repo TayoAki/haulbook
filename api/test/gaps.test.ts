@@ -30,7 +30,7 @@ const rnd = () => Math.random().toString(36).slice(2, 8);
 const phone = () => `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
 
 async function company() {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Gap test ${rnd()} (safe to delete)`, name: 'Owner', email: `gap-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Gap test ${rnd()} (safe to delete)`, name: 'Owner', email: `gap-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   return r.json.token as string;
 }

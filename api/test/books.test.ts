@@ -53,7 +53,7 @@ async function invoice(fields: Record<string, unknown>) {
 }
 
 beforeAll(async () => {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Books ${rnd()} (safe to delete)`, name: 'Owner', email: `books-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Books ${rnd()} (safe to delete)`, name: 'Owner', email: `books-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   office = r.json.token;
   const [u] = await db`select "companyId" from users where id = ${r.json.user.id}`;
@@ -242,7 +242,7 @@ describe('journals, reversals and the rules that keep books honest', () => {
 describe('purging a company\'s Books (demo reset, company purge job)', () => {
   test('purgeBooks removes every ledger row of that company and no other', async () => {
     const { purgeBooks } = await import('../src/books');
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Books purge ${rnd()} (safe to delete)`, name: 'Owner', email: `books-purge-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Books purge ${rnd()} (safe to delete)`, name: 'Owner', email: `books-purge-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     const [u] = await db`select "companyId" from users where id = ${r.json.user.id}`;
     expect((await call('PATCH', `/admin/companies/${u.companyId}/books-beta`, '', { on: true }, { 'x-admin-token': ADMIN })).status).toBe(200);
     const a = (await call('GET', '/books/accounts', r.json.token)).json.accounts;

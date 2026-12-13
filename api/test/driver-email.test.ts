@@ -110,7 +110,7 @@ beforeAll(async () => {
   aiServer = Bun.spawn(['bun', 'src/index.ts'], {
     cwd: `${import.meta.dir}/..`,
     env: {
-      ...Bun.env, PORT: String(AI_PORT), PUBLIC_URL: `http://127.0.0.1:${AI_PORT}`,
+      ...Bun.env, SAMPLE_PAGES: 'true', PORT: String(AI_PORT), PUBLIC_URL: `http://127.0.0.1:${AI_PORT}`,
       DATABASE_URL: Bun.env.DATABASE_URL ?? 'postgres://hb:hb@127.0.0.1:5432/haulbook_f24',
       JWT_SECRET: Bun.env.JWT_SECRET ?? 'sim-secret-0123456789abcdef', SETUP_KEY,
       RESEND_API_KEY: 're_test_x', EMAIL_FROM: 'billing@mail.haulbook.test', RESEND_API_BASE: `http://127.0.0.1:${PORT}`,
@@ -171,7 +171,7 @@ const textOf = (m: any) => String(m?.html ?? '').replace(/<[^>]+>/g, '\n').repla
 // ---------------------------------------------------------------- fleet
 
 async function fleet(api = API) {
-  const o = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Driver Mail ${rnd()}`, mcNumber: 'MC 4242', name: 'Owner', email: `dm-${rnd()}${rnd()}@fleet.example`, password: 'password123' }, {}, api);
+  const o = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Driver Mail ${rnd()}`, mcNumber: 'MC 4242', name: 'Owner', email: `dm-${rnd()}${rnd()}@fleet.example`, password: 'password123', factorName: 'Test Factoring' }, {}, api);
   expect(o.status).toBe(200);
   const office = o.json.token as string;
   const s = (await call('GET', '/snapshot', office, undefined, {}, api)).json.settings;

@@ -135,8 +135,8 @@ export function Row({
   last?: boolean;
   sub?: string;
 }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} disabled={!onPress} style={({ pressed }) => [s.row, !last && s.rowLine, pressed && { opacity: 0.6 }]}>
+  const inner = (
+    <>
       {icon ? <Icon name={icon} size={18} color={colors.ink2} /> : null}
       <View style={{ flex: 1 }}>
         <Body>{label}</Body>
@@ -145,6 +145,14 @@ export function Row({
       {value ? <Body style={{ color: colors.ink2 }}>{value}</Body> : null}
       {right}
       {onPress ? <Icon name="chevron-forward" size={16} color={colors.ink3} /> : null}
+    </>
+  );
+  // A row without an action is a plain container: on web a disabled Pressable swallows mouse
+  // presses on the switches and buttons inside it (Settings toggles did nothing on click).
+  if (!onPress) return <View style={[s.row, !last && s.rowLine]}>{inner}</View>;
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [s.row, !last && s.rowLine, pressed && { opacity: 0.6 }]}>
+      {inner}
     </Pressable>
   );
 }
@@ -307,9 +315,9 @@ export function Checkbox({ checked, onPress, label }: { checked: boolean; onPres
   );
 }
 
-export function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label?: string }) {
   return (
-    <Pressable accessibilityRole="button" onPress={() => onChange(!value)} style={[s.toggle, value && { backgroundColor: colors.green }]} hitSlop={8}>
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: value }} accessibilityLabel={label} onPress={() => onChange(!value)} style={[s.toggle, value && { backgroundColor: colors.green }]} hitSlop={8}>
       <View style={[s.knob, value && { transform: [{ translateX: 18 }] }]} />
     </Pressable>
   );
@@ -379,6 +387,16 @@ export function PaperThumb({ page, width = 72, label }: { page: DocPage; width?:
           <View key={i} style={[s.paperLine, { width: `${55 + ((i * 37) % 40)}%` }]} />
         ))}
         {kind === 'pod' ? <Text style={[s.paperSig, { fontSize: Math.max(8, width / 7) }]}>J. Ruiz</Text> : null}
+        {label ? <Text style={s.paperLabel}>{label}</Text> : null}
+      </View>
+    );
+  }
+  // A PDF can't be drawn as an image: show a document sheet instead of a broken picture.
+  if (page.pdf || /\.pdf($|\?)/i.test(page.key ?? '') || /\.pdf($|\?)/i.test(page.uri)) {
+    return (
+      <View style={[s.paper, { width, height, alignItems: 'center', justifyContent: 'center', gap: 2 }]}>
+        <Icon name="document-text-outline" size={Math.max(16, width / 2.5)} color={colors.ink2} />
+        <Text style={[s.paperTitle, { fontSize: Math.max(7, width / 7) }]}>PDF</Text>
         {label ? <Text style={s.paperLabel}>{label}</Text> : null}
       </View>
     );

@@ -99,7 +99,7 @@ describe.skipIf(!ready)('truck miles and rate per mile', () => {
     // Fresh caches, so call counts are this run's.
     await db`delete from places`;
     await db`delete from route_cache`;
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Miles ${rnd()} (safe to delete)`, name: 'Owner', email: `miles-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Miles ${rnd()} (safe to delete)`, name: 'Owner', email: `miles-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
     const p = `8${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;

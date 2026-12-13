@@ -47,7 +47,7 @@ export default function LoadDetail() {
   const current = stages.reduce((n, s, i) => (s.done ? i : n), 0);
 
   async function uploadRateCon() {
-    const page = await capturePage('library');
+    const page = await capturePage('library', { pdf: true });
     if (!page) return;
     setUploading(true);
     await addDocument(load!.id, 'rate_con', [page]);

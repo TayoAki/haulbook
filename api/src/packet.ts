@@ -201,7 +201,7 @@ function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput
   text('Total due', L, y, 14, bold);
   right(money(p.invoice.total), R, y, 16, bold);
   y -= 40;
-  text(`Remit to ${p.company.factorName}. Rate confirmation and signed proof of delivery are attached.`, L, y, 9, font, grey);
+  text(`Remit to ${p.company.factorName || '(add your factoring company in Settings)'}. Rate confirmation and signed proof of delivery are attached.`, L, y, 9, font, grey);
 }
 
 /** A drawn stand-in for demo pages that have no photo. Clearly marked as a sample. */

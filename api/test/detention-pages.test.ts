@@ -81,7 +81,7 @@ beforeAll(async () => {
   server = Bun.spawn(['bun', 'src/index.ts'], {
     cwd: `${import.meta.dir}/..`,
     env: {
-      ...Bun.env, PORT: String(API_PORT), PUBLIC_URL: `http://127.0.0.1:${API_PORT}`,
+      ...Bun.env, SAMPLE_PAGES: 'true', PORT: String(API_PORT), PUBLIC_URL: `http://127.0.0.1:${API_PORT}`,
       OPENROUTER_API_KEY: 'sk_test_x', OPENROUTER_API_BASE: `http://127.0.0.1:${AI_PORT}/api/v1`, AI_MODEL_FAST: 'fake/fast', AI_MODEL_STRONG: 'fake/strong', AI_FALLBACK_MODELS: '', ANTHROPIC_API_KEY: '',
       RESEND_API_KEY: 're_test_x', EMAIL_FROM: 'billing@mail.haulbook.test', RESEND_API_BASE: `http://127.0.0.1:${RESEND_PORT}`,
       EXPO_ACCESS_TOKEN: 'expo_test_x', EXPO_PUSH_API_BASE: `http://127.0.0.1:${EXPO_PORT}`,
@@ -148,7 +148,7 @@ const gpsSend = (loadId: string, events: unknown[]) =>
 const cron = () => call('POST', '/cron/free-time-alerts', '', {}, { 'x-cron-secret': CRON });
 
 beforeAll(async () => {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Detention ${rnd()} (safe to delete)`, mcNumber: 'MC 778899', name: 'Olga Office', email: `det-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Detention ${rnd()} (safe to delete)`, mcNumber: 'MC 778899', name: 'Olga Office', email: `det-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   office = r.json.token;
   companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
   const p = phone();

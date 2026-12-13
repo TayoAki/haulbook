@@ -41,6 +41,7 @@ Live: https://haulbook-api-production.up.railway.app (Railway project `haulbook`
 | `HERE_REVGEOCODE_URL` | optional | Track plan: HERE reverse geocode base for the truck card's nearest city (defaults to HERE's revgeocode host; to `HERE_GEOCODE_URL` when that is a local fake); uses `HERE_API_KEY` |
 | `PRIVACY_POLICY_URL` | optional | Send `/v1/privacy` to a page hosted elsewhere |
 | `DEMO_MODE` | optional | `true` adds the demo company and one-tap demo logins. Turn off for a real launch |
+| `SAMPLE_PAGES` | test servers only | `true` lets every company file drawn sample pages ("use a sample page"). Off, only the demo company can; real companies must upload a photo or PDF |
 
 ## Run locally
 

@@ -138,7 +138,7 @@ describe.skipIf(!ready)('broker tracking link', () => {
   }
 
   beforeAll(async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Track ${rnd()} Freight`, mcNumber: 'MC 123456', name: 'Owner', email: `trk-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Track ${rnd()} Freight`, mcNumber: 'MC 123456', name: 'Owner', email: `trk-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     driverPhone = phone();
     driverId = (await call('POST', '/drivers', office, { name: 'Zebulon Quixote', phone: driverPhone, pin: '4321' })).json.id;
@@ -315,7 +315,7 @@ describe.skipIf(!ready)('broker tracking link', () => {
     expect(h.json.links[0]).toMatchObject({ state: 'active', views: 2 });
     expect(h.json.links[0].lastViewedAt).toBeTruthy();
     expect(h.json.links[0].events.map((e: any) => e.kind)).toEqual(['created', 'opened', 'sent']);
-    const other = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Other ${rnd()}`, name: 'O', email: `o-${rnd()}@example.com`, password: 'password123' })).json.token;
+    const other = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Other ${rnd()}`, name: 'O', email: `o-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' })).json.token;
     expect((await call('DELETE', `/tracking-links/${link.id}`, other)).status).toBe(404);
     expect((await call('GET', `/loads/${load.id}/tracking-links`, other)).status).toBe(404);
     expect((await call('GET', `/loads/${load.id}/where`, other)).status).toBe(404);

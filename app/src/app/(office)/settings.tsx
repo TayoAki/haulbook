@@ -39,6 +39,7 @@ export default function Settings() {
   const s = data.settings;
   const [company, setCompany] = useState({ name: s?.companyName ?? '', mc: s?.mcNumber ?? '' });
   const [factorEmail, setFactorEmail] = useState(s?.factorEmail ?? '');
+  const [factorName, setFactorName] = useState(s?.factorName ?? '');
   const [checks, setChecks] = useState({ days: String(s?.brokerChecks?.recheckDays ?? 30), url: s?.brokerChecks?.factorCreditUrl ?? '' });
   const [ftp, setFtp] = useState({ host: '', user: '', password: '', folder: '' });
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
@@ -66,9 +67,10 @@ export default function Settings() {
     if (s) {
       setCompany({ name: s.companyName, mc: s.mcNumber });
       setFactorEmail(s.factorEmail);
+      setFactorName(s.factorName ?? '');
       setChecks({ days: String(s.brokerChecks?.recheckDays ?? 30), url: s.brokerChecks?.factorCreditUrl ?? '' });
     }
-  }, [s?.companyName, s?.mcNumber, s?.factorEmail, s?.brokerChecks?.recheckDays, s?.brokerChecks?.factorCreditUrl]);
+  }, [s?.companyName, s?.mcNumber, s?.factorEmail, s?.factorName, s?.brokerChecks?.recheckDays, s?.brokerChecks?.factorCreditUrl]);
   if (!s) return null;
   // Track plan: tracking-only settings.
   if (isTrackOffice(data.plan)) return <TrackOfficeSettings />;
@@ -165,10 +167,10 @@ export default function Settings() {
 
       {s.billingMode === 'direct' ? null : <SectionTitle title="Factoring" />}
       {s.billingMode === 'direct' ? null : <Card style={{ gap: 12 }}>
-        <HStack style={{ justifyContent: 'space-between' }}>
-          <Muted>Factoring company</Muted>
-          <Pill label={s.factorName || 'Not set'} tone="blue" />
-        </HStack>
+        <Field label="Factoring company" value={factorName} onChangeText={setFactorName} placeholder="e.g. Apex Capital, RTS Financial, Triumph"
+          hint={'Printed as "Remit to" on every invoice. Packets can\'t go to a factor until it\'s set.'} flagged={!s.factorName?.trim()} />
+        <Button small variant="secondary" title="Save factoring company" style={{ alignSelf: 'flex-start' }} loading={busy === 'fn'} disabled={!factorName.trim() || factorName.trim() === (s.factorName ?? '')}
+          onPress={() => run('fn', () => updateSettings({ factorName: factorName.trim() }), 'Factoring company saved.')} />
         <Muted>How packets reach them</Muted>
         <Chips<SubmitMethod>
           value={s.factorMethod}

@@ -225,7 +225,7 @@ describe.skipIf(!ready)('truck match over HTTP', () => {
   const from = dayIn(new Date(now), 'America/Chicago');
 
   test('setup: drivers, trucks, ELD positions and hours', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Match ${rnd()} (safe to delete)`, name: 'Mia Match', email: `match-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Match ${rnd()} (safe to delete)`, name: 'Mia Match', email: `match-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     expect(r.status).toBe(200);
     o = r.json.token;
     for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
@@ -398,7 +398,7 @@ describe.skipIf(!ready)('equipment and load needs through the normal routes', ()
   const iso = (ms: number) => new Date(now + ms).toISOString();
   const drivers: Record<string, { id: string; truckId: string }> = {};
   test('trucks: equipment on POST / PATCH /trucks, with the routing profile (height, hazmat); company default in settings', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Needs ${rnd()} (safe to delete)`, name: 'Nia Needs', email: `needs-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Needs ${rnd()} (safe to delete)`, name: 'Nia Needs', email: `needs-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     o = r.json.token;
     const mk = async (k: string, truck: Record<string, unknown>) => {
       const d = await call('POST', '/drivers', o, { name: `${k} Needs`, phone: phone(), pin: '4321', confirmExtraSeat: true });

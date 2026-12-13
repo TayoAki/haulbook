@@ -47,7 +47,7 @@ async function importCsv(text: string, accountId = acct['1000'], flip = false) {
 }
 
 beforeAll(async () => {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Bank ${rnd()} (safe to delete)`, name: 'Owner', email: `bank-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Bank ${rnd()} (safe to delete)`, name: 'Owner', email: `bank-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   office = r.json.token;
   companyId = (await db`select "companyId" from users where id = ${r.json.user.id}`)[0].companyId;
   expect((await call('PATCH', `/admin/companies/${companyId}/books-beta`, '', { on: true }, { 'x-admin-token': ADMIN })).status).toBe(200);

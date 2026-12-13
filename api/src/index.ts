@@ -35,7 +35,7 @@ const app = new Hono();
 const log = logger();
 app.use('*', (c, next) => (c.req.path.startsWith('/t/') || c.req.path.startsWith('/tt/') ? next() : log(c, next)));
 // The mobile app sends no Origin; the web build of the app does.
-app.use('/v1/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
+app.use('/v1/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
 app.route('/v1', api);
 // Plan 08: the broker's tracking page, served by the API (no app bundle).
 registerTrackingPages(app);

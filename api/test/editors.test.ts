@@ -83,10 +83,10 @@ describe('editors: load documents, combine, company documents, templates (HTTP)'
 
   test('setup: company, second company, driver, broker; health reports the CLIs', async () => {
     coName = `Editors ${rnd()} (safe to delete)`;
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: coName, mcNumber: 'MC 778899', name: 'Dana Ruiz', email: `ed-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: coName, mcNumber: 'MC 778899', name: 'Dana Ruiz', email: `ed-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     expect(r.status).toBe(200);
     office = r.json.token;
-    office2 = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Other ${rnd()} (safe to delete)`, name: 'Other', email: `ed2-${rnd()}@example.com`, password: 'password123' })).json.token;
+    office2 = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Other ${rnd()} (safe to delete)`, name: 'Other', email: `ed2-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' })).json.token;
     const p = `7${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
     driver.id = (await call('POST', '/drivers', office, { name: 'Marcus Lee', phone: p, pin: '4321' })).json.id;
     driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;

@@ -11,6 +11,8 @@ export const env = {
   setupKey: e('SETUP_KEY'),
   /** One-tap demo logins into a sample company. Turn off for a real launch. */
   demoMode: e('DEMO_MODE') === 'true',
+  /** Sample pages ("use a sample page") for every company, not just the demo. Test servers only. */
+  samplePages: e('SAMPLE_PAGES') === 'true',
   /** Let new carriers create their own company without the setup key. */
   openSignup: e('OPEN_SIGNUP') === 'true',
 

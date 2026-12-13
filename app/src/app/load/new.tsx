@@ -14,7 +14,7 @@ import { HoursLine, useEldHours } from '../../components/eld';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle, useWide } from '../../components/ui';
 import { LoadNeedsFields, QuoteSuggestedTrucks, emptyNeeds, needsBody, type NeedsForm } from '../../components/truckMatch';
 import { equipmentFromText } from '../../lib/equipment';
-import { capturePage, samplePage } from '../../lib/capture';
+import { capturePage, samplePage, samplesAllowed } from '../../lib/capture';
 import { useStore } from '../../store/AppStore';
 import { colors, radius } from '../../theme';
 import { ApiError } from '../../api/http';
@@ -155,7 +155,7 @@ export default function NewLoad() {
   }
 
   async function readRateCon(source: 'camera' | 'library' | 'sample') {
-    const page = source === 'sample' ? samplePage('ratecon') : await capturePage(source);
+    const page = source === 'sample' ? samplePage('ratecon') : await capturePage(source, { pdf: true, allowSample: samplesAllowed(session) });
     if (!page) return;
     setRateCon([page]);
     setAiMsg(null);
@@ -286,7 +286,7 @@ export default function NewLoad() {
               <Muted>{flags.size ? `Check the ${flags.size} highlighted fields before booking.` : 'Check the details before booking.'}</Muted>
               {readBy ? <Muted style={{ fontSize: 12 }}>{readBy}</Muted> : null}
             </View>
-            <Pressable accessibilityRole="button" onPress={() => { setRateCon([]); setFlags(new Set()); }} hitSlop={8}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove the rate con" onPress={() => { setRateCon([]); setFlags(new Set()); }} hitSlop={8}>
               <Icon name="close" color={colors.ink3} />
             </Pressable>
           </HStack>
@@ -301,9 +301,11 @@ export default function NewLoad() {
               <Button small title="Scan" icon="scan-outline" variant="dark" onPress={() => readRateCon('camera')} style={{ flex: 1 }} />
               <Button small title="Upload" icon="image-outline" variant="secondary" onPress={() => readRateCon('library')} style={{ flex: 1 }} />
             </HStack>
-            <Pressable accessibilityRole="button" onPress={() => readRateCon('sample')} hitSlop={6}>
-              <Muted style={{ textAlign: 'center', textDecorationLine: 'underline' }}>Try with a sample rate con</Muted>
-            </Pressable>
+            {samplesAllowed(session) ? (
+              <Pressable accessibilityRole="button" onPress={() => readRateCon('sample')} hitSlop={6}>
+                <Muted style={{ textAlign: 'center', textDecorationLine: 'underline' }}>Try with a sample rate con</Muted>
+              </Pressable>
+            ) : null}
           </>
         )}
       </Card>

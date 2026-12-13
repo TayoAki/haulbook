@@ -16,7 +16,7 @@ import { buildPacket } from './packet';
 import { PDFDocument } from 'pdf-lib';
 import * as qboSync from './qbo-sync';
 import { seedSample } from './seed';
-import { DEMO_CO, DEMO_USERS, demoEnabled, resetDemo } from './demo';
+import { DEMO_CO, DEMO_USERS, demoEnabled, resetDemo, samplesAllowed } from './demo';
 import * as plans from './plans';
 import * as stripe from './stripe';
 import { extFor, fileUrl, getFile, putFile, verifyFileSig } from './storage';
@@ -106,6 +106,8 @@ api.onError((err, c) => {
 /** Pull uploaded files out of a multipart body and store them. */
 async function storeUploads(companyId: string, prefix: string, files: unknown[], samples: unknown[] = []) {
   const pages: { key: string; contentType: string; width?: number; height?: number; sample?: string }[] = [];
+  // A sample page on a real company's load would go out in the invoice packet as if it were real paperwork.
+  if (samples.length && !samplesAllowed(companyId)) throw new HttpError(422, 'Sample pages are only for the demo. Take a photo or choose a file.');
   // "Sample page" from the demo (no camera): stored as a marker, drawn by the app and the PDF builder.
   for (const sm of samples) if (typeof sm === 'string' && ['pod', 'ratecon', 'receipt'].includes(sm)) pages.push({ key: '', contentType: 'image/jpeg', sample: sm });
   for (const f of files) {
@@ -206,7 +208,7 @@ publicAccountRoutes(api);
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
 api.post('/auth/setup', async (c) => {
   // use: "track" = Track plan trial (tracking only), anything else = the full office on the catalog's trial plan.
-  const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full' }>();
+  const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string }>();
   if (!env.openSignup && (!env.setupKey || b.setupKey !== env.setupKey)) return c.json(bad('Setup key is wrong.'), 403);
   if (!b.companyName?.trim() || !b.email?.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
   const email = b.email.trim().toLowerCase();
@@ -214,7 +216,8 @@ api.post('/auth/setup', async (c) => {
   if (exists) return c.json(bad('That email already has an account.'), 409);
   const companyId = id('co');
   const userId = id('u');
-  await sql`insert into companies (id, name, "mcNumber", settings) values (${companyId}, ${b.companyName.trim()}, ${b.mcNumber ?? ''}, ${json(defaultSettings())}::jsonb)`;
+  const factorName = typeof b.factorName === 'string' ? b.factorName.trim().slice(0, 80) : '';
+  await sql`insert into companies (id, name, "mcNumber", settings) values (${companyId}, ${b.companyName.trim()}, ${b.mcNumber ?? ''}, ${json({ ...defaultSettings(), factorName })}::jsonb)`;
   await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${userId}, ${companyId}, 'office', ${b.name?.trim() || 'Office'}, ${email}, ${await hashSecret(b.password)})`;
   await plans.startTrial(companyId, b.use === 'track' ? 'track' : undefined);
   await truckMap.afterSignup(companyId, b.use);
@@ -1067,6 +1070,9 @@ app.post('/loads/:id/packet', officeOnly, async (c) => {
   return c.json({ url: fileUrl(key, 1800), number: inv.number });
 });
 
+/** Invoices print "Remit to <factor>": without the factor's name the broker would be told to pay the wrong company. */
+const NO_FACTOR = "Add your factoring company's name in Settings first. It's printed as Remit to on every invoice.";
+
 app.post('/packets/send', officeOnly, async (c) => {
   const s = c.get('session');
   const { loadIds } = await c.req.json<{ loadIds: string[] }>();
@@ -1074,6 +1080,7 @@ app.post('/packets/send', officeOnly, async (c) => {
   const co = await company(s.companyId);
   const direct = co.settings.billingMode === 'direct';
   const method: 'email' | 'ftp' | 'broker_email' | 'export' = direct ? 'broker_email' : co.settings.factorMethod ?? 'export';
+  if (!direct && !co.settings.factorName?.trim()) return c.json(bad(NO_FACTOR), 422);
   if (method === 'export') return c.json(bad(`${co.settings.factorName || 'Your factor'} is set up for upload: export the packets and upload them in their portal.`), 409);
   // Billing brokers directly is plain invoicing (every plan); sending to a factor is factor-ready packets.
   if (!direct) await plans.requireFeature(s.companyId, 'factor_packets');
@@ -1212,6 +1219,8 @@ app.post('/packets/export', officeOnly, async (c) => {
   const { loadIds } = await c.req.json<{ loadIds: string[] }>();
   if (!loadIds?.length) return c.json(bad('Pick at least one load.'), 422);
   await plans.requireFeature(s.companyId, 'factor_packets');
+  const exportCo = await company(s.companyId);
+  if (exportCo.settings.billingMode !== 'direct' && !exportCo.settings.factorName?.trim()) return c.json(bad(NO_FACTOR), 422);
   const problems: string[] = [];
   for (const lid of loadIds) {
     const { load, docs, accs } = await loadContext(s.companyId, lid);
@@ -1367,6 +1376,10 @@ app.patch('/settings', officeOnly, async (c) => {
   if ('esignBol' in b) {
     if (b.esignBol === null) delete next.esignBol;
     else next.esignBol = b.esignBol === true;
+  }
+  if ('factorName' in b) {
+    if (typeof b.factorName !== 'string' || b.factorName.trim().length > 80) return c.json(bad('Factoring company name must be text, up to 80 characters.'), 422);
+    next.factorName = b.factorName.trim();
   }
   if (!['email', 'ftp', 'export', undefined].includes(next.factorMethod)) return c.json(bad('Factor method must be export, email or ftp'), 422);
   if (next.billingMode && !['factor', 'direct'].includes(next.billingMode)) return c.json(bad('Billing must be factor or direct'), 422);

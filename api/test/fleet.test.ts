@@ -44,7 +44,7 @@ describe('one fleet: booked load to paid invoice', () => {
   let office = '', companyId = '', driver = { id: '', token: '' }, loadId = '', invId = '';
 
   test('fleet login, driver, QuickBooks connected', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Fleet ${rnd()} (safe to delete)`, mcNumber: 'MC 1048837', name: 'Owner', email: `fleet-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Fleet ${rnd()} (safe to delete)`, mcNumber: 'MC 1048837', name: 'Owner', email: `fleet-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     expect(r.status).toBe(200);
     office = r.json.token;
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;

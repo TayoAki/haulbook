@@ -105,7 +105,7 @@ describe.skipIf(!ready)('GPS arrival and departure', () => {
   const FAR = { lat: 33.7561, lng: -84.5503, accuracyM: 15 };
 
   beforeAll(async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `GPS ${rnd()} (safe to delete)`, name: 'Owner', email: `gps-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `GPS ${rnd()} (safe to delete)`, name: 'Owner', email: `gps-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
     const mk = async (name: string) => {

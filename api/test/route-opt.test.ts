@@ -140,7 +140,7 @@ describe.skipIf(!ready)('route optimization', () => {
   beforeAll(async () => {
     await db`delete from route_matrix_cache`;
     await db`delete from route_cost_cache`;
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Routes ${rnd()} (safe to delete)`, name: 'Owner', email: `routes-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Routes ${rnd()} (safe to delete)`, name: 'Owner', email: `routes-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
   });

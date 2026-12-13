@@ -82,7 +82,7 @@ function pdfText(bytes: Uint8Array) {
 }
 
 async function company(name: string, settings: Record<string, unknown> = {}) {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()}`, mcNumber: 'MC 1048837', name: 'Owner', email: `col-${rnd()}${rnd()}@fleet.example`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()}`, mcNumber: 'MC 1048837', name: 'Owner', email: `col-${rnd()}${rnd()}@fleet.example`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   const token = r.json.token as string;
   if (Object.keys(settings).length) expect((await call('PATCH', '/settings', token, settings)).status).toBe(200);
