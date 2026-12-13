@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { apiBase, auth } from '../api/http';
+import { auth, webBase } from '../api/http';
 import { Banner, Body, Button, Card, Field, H1, HStack, Icon, Muted, Screen, SectionTitle, Toggle, type IconName } from '../components/ui';
 import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
@@ -26,7 +26,9 @@ export default function Setup() {
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
   // When the server allows sign-up, new carriers don't need a setup key.
   const [open, setOpen] = useState(false);
-  useEffect(() => { auth.health().then((h) => setOpen(!!h.signup)).catch(() => {}); }, []);
+  // Plan prices show only once billing is enforced on the server (BILLING_ENFORCE); hidden during the beta.
+  const [showPrices, setShowPrices] = useState(false);
+  useEffect(() => { auth.health().then((h) => { setOpen(!!h.signup); setShowPrices(!!h.billingEnforced); }).catch(() => {}); }, []);
 
   async function submit() {
     setBusy(true);
@@ -48,7 +50,7 @@ export default function Setup() {
     return (
       <Screen>
         <Banner tone="neutral" icon="globe-outline" title="Create your company on the web" body="Sign up in your browser, add your drivers, then sign in here with your email and password." />
-        <Button title="Open sign-up page" icon="open-outline" onPress={() => WebBrowser.openBrowserAsync(`${apiBase()}/setup`)} />
+        <Button title="Open sign-up page" icon="open-outline" onPress={() => WebBrowser.openBrowserAsync(`${webBase()}/setup`)} />
         <Button title="Back to sign in" variant="ghost" onPress={() => router.back()} />
       </Screen>
     );
@@ -84,7 +86,7 @@ export default function Setup() {
               <Icon name="chevron-forward" size={20} color={colors.ink3} />
             </HStack>
             <Body>{u.body}</Body>
-            <Muted>{u.price}</Muted>
+            {showPrices ? <Muted>{u.price}</Muted> : null}
           </Pressable>
         ))}
         <Button title="Back to sign in" variant="ghost" onPress={() => router.back()} />
@@ -107,7 +109,7 @@ export default function Setup() {
         <Icon name={chosen.icon} size={20} color={colors.accent} />
         <View style={{ flex: 1 }}>
           <Body style={{ fontWeight: '700' }}>{chosen.title}</Body>
-          <Muted>{chosen.price}</Muted>
+          {showPrices ? <Muted>{chosen.price}</Muted> : null}
         </View>
         <Button small variant="ghost" title="Change" onPress={() => setUse(null)} />
       </HStack>

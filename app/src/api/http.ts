@@ -19,6 +19,16 @@ export function apiBase() {
   return PRODUCTION_API;
 }
 
+/** Production web app (company sign-up and the office). Override with EXPO_PUBLIC_WEB_URL. It is a separate service from the API. */
+export const PRODUCTION_WEB = 'https://haulbook-web-production.up.railway.app';
+
+export function webBase() {
+  const fromEnv = process.env.EXPO_PUBLIC_WEB_URL;
+  if (fromEnv) return fromEnv.replace(/\/$/, '');
+  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.origin;
+  return PRODUCTION_WEB;
+}
+
 export class ApiError extends Error {
   /** status 0 = no connection (the request may or may not have reached the server). */
   constructor(public status: number, message: string, public data?: any) {
@@ -110,7 +120,7 @@ export const auth = {
   /** use: "track" = the Track plan (tracking only); otherwise the full office's trial. */
   setup: (b: { setupKey?: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full' }) =>
     request<AuthResult>(null, 'POST', '/auth/setup', b),
-  health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean; signup?: boolean; push?: boolean; minAppVersion?: string | null; storeUrls?: { ios: string | null; android: string | null } }>(null, 'GET', '/health'),
+  health: () => request<{ ok: boolean; ai: boolean; email: boolean; quickbooks: boolean; demo?: boolean; signup?: boolean; billingEnforced?: boolean; push?: boolean; minAppVersion?: string | null; storeUrls?: { ios: string | null; android: string | null } }>(null, 'GET', '/health'),
 };
 
 // ---------------------------------------------------------------- signed in
