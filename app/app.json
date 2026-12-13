@@ -55,9 +55,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "HaulBook uses your location when you tap \"I'm here\" or \"Leaving\" at a pickup or delivery, to record your arrival and departure times as proof for detention pay, and once where the receiver signs an e-signed POD when they tap Sign. Only while you're on a load.",
-          "locationAlwaysAndWhenInUsePermission": "HaulBook records when you arrive at and leave your pickups and deliveries, even when the app is closed, so your detention time is proven without tapping. Only while you're on a load assigned to you; never off duty.",
-          "locationAlwaysPermission": "HaulBook records when you arrive at and leave your pickups and deliveries, even when the app is closed. Only while you're on a load assigned to you.",
+          "locationWhenInUsePermission": "HaulBook uses your location on loads assigned to you: when you tap \"I'm here\" or \"Leaving\" to record arrival and departure times as proof for detention pay, to share your truck's location with the broker when your office turns on tracking, and once where a receiver signs an e-signed POD. Also while you're on duty, if your company turns on location sharing. Never while you're off duty.",
+          "locationAlwaysAndWhenInUsePermission": "HaulBook records when you arrive at and leave your pickups and deliveries, even when the app is closed, so detention time is proven without tapping, and shares your truck's location with the broker when your office turns on tracking. Only while you're on a load assigned to you, or on duty if your company turns on location sharing. Never while you're off duty.",
+          "locationAlwaysPermission": "HaulBook records when you arrive at and leave your pickups and deliveries, even when the app is closed, and shares your truck's location with the broker when your office turns on tracking. Only while you're on a load assigned to you, or on duty if your company turns on location sharing. Never while you're off duty.",
           "motionUsagePermission": false,
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
