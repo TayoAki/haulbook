@@ -549,6 +549,7 @@ export async function migrate() {
   await migrateFeedback();
   await migrateBooks();
   await migrateBooksBank();
+  await migrateBooksPayables();
 }
 
 /**
@@ -1619,5 +1620,107 @@ async function migrateBooksBank() {
     "reconciliationId" text not null references books_reconciliations(id)
   );
   create index if not exists books_reconciled_rec on books_reconciled ("reconciliationId");
+  `);
+}
+
+/**
+ * Books phase 2b (plan 17): vendors, bills and bill payments (A/P), invoice credit memos and short-pay write-offs,
+ * the account each driver advance was paid from, and the document a ledger line belongs to (for A/P, A/R per invoice
+ * and cash-basis reports).
+ */
+async function migrateBooksPayables() {
+  await sql.unsafe(`
+  -- The document a line belongs to: bill:<id> or invoice:<id> on payable and receivable lines. Sync lines don't
+  -- carry it; books_doc_v1 derives theirs from the entry's sourceKey.
+  alter table books_lines add column if not exists "docKey" text;
+  create index if not exists books_lines_doc on books_lines ("companyId", "docKey") where "docKey" is not null;
+  do $$ begin
+    if not exists (select 1 from pg_proc where proname = 'books_doc_v1') then
+      create function books_doc_v1(sk text, dk text) returns text language sql immutable as $f$
+        select coalesce(dk, case
+          when sk ~ '^(invoice|funded|paid|reserve):' then 'invoice:' || substr(sk, strpos(sk, ':') + 1)
+          when sk ~ '^(settlement|settlement-paid):' then 'settlement:' || substr(sk, strpos(sk, ':') + 1)
+        end)
+      $f$;
+    end if;
+  end $$;
+  create table if not exists books_vendors (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    name text not null,
+    "termsDays" integer check ("termsDays" between 0 and 365),
+    active boolean not null default true,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists books_vendors_name on books_vendors ("companyId", lower(name));
+  create table if not exists books_bills (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "vendorId" text not null references books_vendors(id),
+    number text not null default '',
+    date date not null,
+    "dueDate" date not null,
+    "totalCents" bigint not null check ("totalCents" > 0),
+    lines jsonb not null,
+    memo text not null default '',
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists books_bills_number on books_bills ("companyId", "vendorId", lower(number)) where number <> '' and "voidedAt" is null;
+  create index if not exists books_bills_company on books_bills ("companyId", "dueDate");
+  create table if not exists books_bill_payments (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "vendorId" text not null references books_vendors(id),
+    date date not null,
+    "fundingAccountId" text not null references books_accounts(id),
+    "totalCents" bigint not null check ("totalCents" > 0),
+    reference text not null default '',
+    memo text not null default '',
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_bill_payments_company on books_bill_payments ("companyId", date desc);
+  create table if not exists books_bill_applications (
+    "paymentId" text not null references books_bill_payments(id),
+    "billId" text not null references books_bills(id),
+    "companyId" text not null references companies(id),
+    "amountCents" bigint not null check ("amountCents" > 0),
+    primary key ("paymentId", "billId")
+  );
+  create index if not exists books_bill_applications_bill on books_bill_applications ("billId");
+  create table if not exists books_invoice_adjustments (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "invoiceId" text not null references invoices(id),
+    kind text not null check (kind in ('credit', 'write-off')),
+    date date not null,
+    "amountCents" bigint not null check ("amountCents" > 0),
+    "accountId" text not null references books_accounts(id),
+    reason text not null default '',
+    "entryId" text not null references books_entries(id),
+    "voidedAt" timestamptz,
+    "voidEntryId" text references books_entries(id),
+    "createdBy" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create index if not exists books_invoice_adjustments_invoice on books_invoice_adjustments ("companyId", "invoiceId");
+  -- How a driver advance was paid, when not from Operating checking on the day it was recorded: the register (an
+  -- express code on the fuel card) and the day the money left (the bank line's date).
+  create table if not exists books_advance_funding (
+    "deductionId" text primary key,
+    "companyId" text not null references companies(id),
+    "accountId" text references books_accounts(id),
+    date date
+  );
+  -- Escrow returns reach the driver as an adjustment on the next statement. Mark them so Books posts them against
+  -- Driver escrow held; ones made before this carry the "Escrow returned" note escrowOut gives them.
+  update deductions set source = 'escrow' where kind = 'adjustment' and source = 'office' and "sourceRef" is null and note like 'Escrow returned%';
   `);
 }

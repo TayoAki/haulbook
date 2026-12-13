@@ -5,7 +5,10 @@ import { ownerOf } from './account';
 import { officeOnly, type Env } from './auth';
 import * as books from './books';
 import * as bank from './books-bank';
+import * as drivers from './books-drivers';
 import * as expenses from './books-expenses';
+import * as payables from './books-payables';
+import * as receivables from './books-receivables';
 import * as reports from './books-reports';
 import { sweep } from './books-sync';
 import { json, sql } from './db';
@@ -55,11 +58,14 @@ export function registerBooks(app: Hono<Env>) {
     return c.json(await books.updateAccount(x.cid, c.req.param('id')!, await c.req.json<any>()));
   });
 
-  /** Reports: trial-balance | profit-loss (?by=truck|load|driver) | balance-sheet | general-ledger (?accountId) | checks. */
+  /**
+   * Reports: trial-balance | profit-loss (?by=truck|load|driver) | balance-sheet | general-ledger (?accountId) | checks.
+   * Trial balance, profit and loss and the balance sheet take ?basis=cash (phase 2b).
+   */
   app.get('/books/reports/:name', officeOnly, async (c) => {
     const x = await ctx(c);
     await sweep(x.cid, x);
-    const q = { from: day(c.req.query('from')), to: day(c.req.query('to')), by: c.req.query('by') || undefined, accountId: c.req.query('accountId') || undefined };
+    const q = { from: day(c.req.query('from')), to: day(c.req.query('to')), by: c.req.query('by') || undefined, accountId: c.req.query('accountId') || undefined, basis: c.req.query('basis') || undefined };
     switch (c.req.param('name')) {
       case 'trial-balance': return c.json(await reports.trialBalance(x.cid, q, x.today));
       case 'profit-loss': return c.json(await reports.profitLoss(x.cid, q, x.today));
@@ -193,6 +199,86 @@ export function registerBooksBank(app: Hono<Env>) {
     const x = await ctx(c);
     if ((await ownerOf(x.cid)) !== x.userId) throw new books.BooksError(403, 'Only the company owner can reopen a reconciled statement.');
     return c.json(await bank.reopen(x.cid, c.req.param('id')!));
+  });
+}
+
+/** Books phase 2b: vendors, bills and bill payments, A/P aging, receivables corrections, driver advances and escrow. */
+export function registerBooksPayables(app: Hono<Env>) {
+  // ---- vendors and bills
+  app.get('/books/vendors', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ vendors: await payables.listVendors(x.cid) });
+  });
+  app.patch('/books/vendors/:id', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payables.updateVendor(x.cid, c.req.param('id')!, await c.req.json<any>()));
+  });
+  app.get('/books/bills', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ bills: await payables.listBills(x.cid, { status: c.req.query('status') || undefined, vendorId: c.req.query('vendorId') || undefined, today: x.today }) });
+  });
+  app.post('/books/bills', officeOnly, async (c) => {
+    const x = await ctx(c);
+    await books.ensureBooks(x.cid);
+    return c.json(await payables.createBill(x.cid, await c.req.json<any>(), x.userId), 201);
+  });
+  app.post('/books/bills/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payables.voidBill(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.get('/books/bill-payments', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ payments: await payables.listPayments(x.cid, { vendorId: c.req.query('vendorId') || undefined }) });
+  });
+  app.post('/books/bill-payments', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payables.payBills(x.cid, await c.req.json<any>(), x.userId), 201);
+  });
+  app.post('/books/bill-payments/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payables.voidPayment(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+  app.get('/books/ap-aging', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await payables.apAging(x.cid, day(c.req.query('asOf')) ?? x.today));
+  });
+
+  // ---- receivables: credit memos and short-pay write-offs
+  app.get('/books/receivables', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ invoices: await receivables.listReceivables(x.cid, { all: c.req.query('all') === '1' }) });
+  });
+  app.post('/books/receivables/:invoiceId/adjust', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await receivables.createAdjustment(x.cid, c.req.param('invoiceId')!, await c.req.json<any>(), x.userId, x.today), 201);
+  });
+  app.post('/books/adjustments/:id/void', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await receivables.voidAdjustment(x.cid, c.req.param('id')!, x.userId, x.today));
+  });
+
+  // ---- driver advances and escrow
+  app.get('/books/drivers', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json({ drivers: await drivers.driverMoney(x.cid) });
+  });
+  app.post('/books/advances', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await drivers.giveAdvance(x.cid, await c.req.json<any>()), 201);
+  });
+  app.patch('/books/advances/:id', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await drivers.updateAdvance(x.cid, c.req.param('id')!, await c.req.json<any>()));
+  });
+
+  // ---- the bank review's two 2b actions
+  app.post('/books/bank/lines/:id/pay-bill', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.payBill(x.cid, c.req.param('id')!, String((await c.req.json<any>())?.billId ?? ''), x.userId));
+  });
+  app.post('/books/bank/lines/:id/advance', officeOnly, async (c) => {
+    const x = await ctx(c);
+    return c.json(await bank.addAdvance(x.cid, c.req.param('id')!, await c.req.json<any>()));
   });
 }
 

@@ -60,12 +60,12 @@ balance equity.
 | 1000 | Operating checking | asset | bank |
 | 1100 | Accounts receivable | asset | ar (control) |
 | 1150 | Factor reserve receivable | asset | factor-reserve (control) |
-| 1200 | Driver advances | asset | driver-advances |
+| 1200 | Driver advances | asset | driver-advances (control from 2b) |
 | 1500 | Trucks and trailers | asset | equipment |
 | 1510 | Accumulated depreciation | asset | accumulated-depreciation |
 | 2000 | Accounts payable | liability | ap (control) |
 | 2100 | Driver pay payable | liability | driver-pay-payable (control) |
-| 2150 | Driver escrow held | liability | escrow |
+| 2150 | Driver escrow held | liability | escrow (control from 2b) |
 | 2200 | Fuel card payable | liability | fuel-card |
 | 2400 | Equipment loans | liability | equipment-loans |
 | 3000 | Owner equity | equity | equity |
@@ -89,7 +89,7 @@ balance equity.
 | 6200 | Bad debt and short pays | expense | bad-debt |
 | 6300 | Depreciation | expense | depreciation |
 
-Control accounts (`ar`, `factor-reserve`, `ap`, `driver-pay-payable`) are written only by their subledgers. Manual
+Control accounts (`ar`, `factor-reserve`, `ap`, `driver-pay-payable`, and from 2b `driver-advances` and `escrow`) are written only by their subledgers. Manual
 journals can't touch them, and Books Check compares each with its subledger.
 
 ## Reports
@@ -110,7 +110,7 @@ journals can't touch them, and Books Check compares each with its subledger.
    - Sync for invoices, factoring, broker payments, settlements, fuel and IFTA.
    - Reports and Books Check; `/books` routes behind the flag; a Books screen in the office app.
 2. **Expenses and bank.** Split in two:
-   - **2a (this phase): expenses and bank import.**
+   - **2a (done): expenses and bank import.**
      - **Bank and card registers:** accounts flagged `register = 'bank' | 'card'`. 1000 Operating checking and 2200 Fuel card payable come flagged; more can be added.
      - **Expenses paid now:** a payee, the bank or card it came from, split lines to any account but a control account, and truck, load and driver tags. Void = reversal.
      - **Bank import:** CSV or Excel with flexible columns (one signed amount, or separate debit and credit columns; ISO or US dates), and OFX/QFX. Duplicates are keyed on the bank's id, the OFX FITID, or a hash of date, description and amount plus its count within the file. Preview first, then import.
@@ -121,11 +121,70 @@ journals can't touch them, and Books Check compares each with its subledger.
        - undo a match or an add.
      - **Rules:** case-insensitive "contains", by direction and optionally by account. Rules only suggest a category; "apply rules" adds every suggested line in one transaction.
      - **Reconciliation (MCPBooks rules):** opening (the last statement's ending) + the cleared lines must equal the statement's ending balance exactly. Only the latest statement can be reopened, by the owner. Matched or reconciled lines can't be reversed.
-   - **2b (next):**
-     - vendor bills with due dates and bill payments (A/P);
-     - short-pay write-off and credit memo (rebill) for invoices;
-     - driver advances and escrow returns posted properly;
-     - cash-basis reports.
+   - **2b (this phase): payables, invoice corrections, driver money, cash basis.**
+     - **Vendors and bills (A/P):**
+       - A vendor is a name with optional payment terms in days. Typing a new name on a bill adds the vendor.
+       - A bill has a vendor, the vendor's bill number, a date, a due date (the vendor's terms, else the bill date)
+         and split lines with truck, load and driver tags. It posts Dr each line / Cr Accounts payable (source
+         `bill`).
+       - A bill number can be entered once per vendor, so a bill isn't entered twice.
+       - A bill payment pays one vendor's open bills from a bank or card register, as one check, ACH or card charge:
+         Dr Accounts payable per bill / Cr the register (source `bill-payment`). It can't pay more than a bill's
+         open balance.
+       - Voiding:
+         - a bill can be voided only while no payment is applied to it;
+         - a payment can be voided unless it is matched to a bank line or reconciled.
+         - Both void with a reversal, from Bills only.
+       - In the bank review, a money-out line that equals an open bill offers "Pay bill N". It records the payment
+         from that register and matches the line.
+       - **A/P aging:** open bills by vendor, in buckets by days past due: current, 1–30, 31–60, 61–90, over 90.
+       - Books Check: Accounts payable vs the open balances of bills.
+     - **Invoice corrections:**
+       - **Credit memo:** lowers what a broker owes on an invoice: Dr a revenue account (linehaul by default) /
+         Cr A/R. A rebilled load is fixed with a credit memo for the first invoice's whole open balance.
+         The Receivables list flags loads that were billed again.
+       - **Short-pay write-off:** clears what a broker won't pay: Dr Bad debt and short pays / Cr A/R.
+       - Both are allowed only up to the invoice's open A/R in the ledger. Once the factor funds an invoice, its
+         A/R is cleared, so factored invoices are refused. Factor short pays and chargebacks stay a gap.
+       - Both carry the load's truck, load and driver tags, and are voided by reversal.
+       - Collections stops chasing what was credited or written off: an invoice's balance there is its total less
+         payments, credits and write-offs.
+       - Books Check: A/R vs open invoices less credits and write-offs.
+     - **Driver advances:**
+       - Every cash advance HaulBook records (a deduction of kind `advance`) posts its payout: component
+         `advance:<deduction>`, Dr Driver advances / Cr the account it was paid from, tagged with the driver. The
+         account is Operating checking unless the office picks another register, such as the fuel card for an
+         express code.
+       - The settlement's advance deduction credits Driver advances back, as in phase 1.
+       - From Books, "Give an advance" adds the deduction (it lands on the driver's next statement) and the payout.
+         In the bank review, a money-out line can be added as a driver advance the same way, and is matched.
+       - The account can't be changed once the payout is matched or reconciled.
+       - Driver advances becomes a control account. Books Check: its balance vs advances not yet taken back on an
+         approved statement. Phase 1 told offices to post payouts as journals; those now count twice and should be
+         reversed. The check shows the difference until they are.
+     - **Escrow:**
+       - An escrow return reaches the driver as an adjustment on their next statement. That line now posts
+         Dr Driver escrow held instead of driver pay: the deduction it comes from is marked `source = 'escrow'`, and
+         older escrow returns are recognized by their "Escrow returned" note.
+       - Escrow applied to a charge (a withdrawal outside a statement) posts `escrow-applied:<id>`:
+         Dr Driver escrow held / Cr Other income.
+       - Driver escrow held becomes a control account. Books Check: its balance vs HaulBook's escrow balances,
+         plus returns not yet on an approved statement.
+       - **Drivers tab:** per driver, advances outstanding and escrow held from the ledger.
+     - **Cash basis** (MCPBooks' method): profit and loss (also by truck, load or driver) and the balance sheet can
+       be run on a cash basis.
+       - Document entries (invoices, bills, settlements and credit memos) leave the cash ledger.
+       - Payment entries keep their bank and fee lines. Their receivable and payable lines are replaced by the
+         document's own lines, in proportion to the part of the document settled.
+       - Shares are cumulative and rounded by largest remainder, so a document paid in parts recognizes exactly its
+         amounts once paid in full.
+       - Settling events are broker payments, factor funding (less the reserve held), reserve releases, bill payments
+         and settlement payouts.
+       - Credit memos change the document, so the revenue mix stays exact. Write-offs are left out entirely: cash
+         basis shows the cash that came in, with no bad debt.
+       - Documents with a zero total pass through unchanged.
+       - Shares use each document's final state, so a credit memo added later can move cash revenue in earlier
+         periods. QuickBooks recomputes the same way.
 3. **Assets, loans and taxes.**
    - Trucks and trailers as fixed assets with depreciation (straight-line and MACRS-style declining), and equipment
      loans with interest.
@@ -143,11 +202,12 @@ journals can't touch them, and Books Check compares each with its subledger.
 | Released reserve and extra factor fees are only in `paymentNote` text. | The reserve release posts the full reserve. | Numeric columns from factor import (2) |
 | Chargebacks (recourse) are text, with no amount. | Not posted. | Numeric chargeback column (2) |
 | One `amountPaid` per invoice, with no payment history. | Each payment change posts as a delta on the latest paid date. | Payments table (2) |
-| No void, credit memo or rebill. | A rebill posts a second invoice; the first stays in A/R. | Void and credit memo (2) |
+| No void, credit memo or rebill. | A rebill posts a second invoice; the first stays in A/R. | Credit memo and write-off in Books (2b) |
 | No expense table for tolls or repairs. | Phase 1 has no such expenses. | Expenses (2) |
 | No truck cost data. | No depreciation. | Assets (3) |
-| Cash advances paid to drivers aren't recorded (only the deduction is). | The advance deduction credits Driver advances, so enter the payout as a journal: Dr Driver advances / Cr bank. | Advances in expenses and bank (2) |
-| An escrow return is an adjustment line with no link to the escrow. | It posts as driver pay instead of reducing Driver escrow held. | Escrow returns (2) |
+| Cash advances paid to drivers aren't recorded (only the deduction is). | The advance deduction credits Driver advances. | Each advance deduction posts its payout (2b) |
+| An escrow return is an adjustment line with no link to the escrow. | It posts as driver pay instead of reducing Driver escrow held. | Marked `source = 'escrow'` (2b) |
+| Factor short pays and chargebacks after funding. | A/R was cleared at funding, so there is nothing to write off. | Numeric columns from factor import (later) |
 
 ## Testing
 

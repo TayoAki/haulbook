@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance, BooksBankLine, BooksExpense, BooksImportPreview, BooksReconcileView, BooksReconciliation, BooksRegister, BooksRule } from '../types';
+import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance, BooksBankLine, BooksExpense, BooksImportPreview, BooksReconcileView, BooksReconciliation, BooksRegister, BooksRule, BooksVendor, BooksBill, BooksBillPayment, BooksApAging, BooksReceivable, BooksDriverMoney } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import { noteApiError } from '../lib/feedbackCore';
@@ -385,6 +385,23 @@ export function httpApi(token: string): HaulbookApi {
     booksReconcile: (accountId, r) => call<{ id: string }>('POST', `/books/bank/${encodeURIComponent(accountId)}/reconcile`, r),
     booksReconciliations: async (accountId) => (await call<{ reconciliations: BooksReconciliation[] }>('GET', `/books/bank/${encodeURIComponent(accountId)}/reconciliations`)).reconciliations,
     booksReopen: async (id) => void (await call('DELETE', `/books/bank/reconciliations/${encodeURIComponent(id)}`)),
+    booksVendors: async () => (await call<{ vendors: BooksVendor[] }>('GET', '/books/vendors')).vendors,
+    booksUpdateVendor: async (id, v) => void (await call('PATCH', `/books/vendors/${encodeURIComponent(id)}`, v)),
+    booksBills: async (status) => (await call<{ bills: BooksBill[] }>('GET', `/books/bills?${qs({ status })}`)).bills,
+    booksAddBill: (b) => call<{ id: string; dueDate: string }>('POST', '/books/bills', b),
+    booksVoidBill: async (id) => void (await call('POST', `/books/bills/${encodeURIComponent(id)}/void`, {})),
+    booksBillPayments: async () => (await call<{ payments: BooksBillPayment[] }>('GET', '/books/bill-payments')).payments,
+    booksPayBills: (p) => call<{ id: string }>('POST', '/books/bill-payments', p),
+    booksVoidBillPayment: async (id) => void (await call('POST', `/books/bill-payments/${encodeURIComponent(id)}/void`, {})),
+    booksApAging: (asOf) => call<BooksApAging>('GET', `/books/ap-aging?${qs({ asOf })}`),
+    booksReceivables: async () => (await call<{ invoices: BooksReceivable[] }>('GET', '/books/receivables')).invoices,
+    booksAdjustInvoice: (invoiceId, a) => call<{ id: string; openCents: number }>('POST', `/books/receivables/${encodeURIComponent(invoiceId)}/adjust`, a),
+    booksVoidAdjustment: async (id) => void (await call('POST', `/books/adjustments/${encodeURIComponent(id)}/void`, {})),
+    booksDrivers: async () => (await call<{ drivers: BooksDriverMoney[] }>('GET', '/books/drivers')).drivers,
+    booksGiveAdvance: (a) => call<{ id: string }>('POST', '/books/advances', a),
+    booksUpdateAdvance: async (id, a) => void (await call('PATCH', `/books/advances/${encodeURIComponent(id)}`, a)),
+    booksPayBillFromBank: async (id, billId) => void (await call('POST', `/books/bank/lines/${encodeURIComponent(id)}/pay-bill`, { billId })),
+    booksBankLineAdvance: async (id, a) => void (await call('POST', `/books/bank/lines/${encodeURIComponent(id)}/advance`, a)),
   };
 }
 

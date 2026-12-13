@@ -31,7 +31,7 @@ export async function createExpense(companyId: string, b: ExpenseIn, actorId: st
     if (lines.some((l) => l.accountId === fund.id)) throw new BooksError(400, 'A line can’t go to the account it was paid from.');
     const accts = await tx`select id, purpose from books_accounts where "companyId" = ${companyId} and id in ${tx([...new Set(lines.map((l) => l.accountId))])}`;
     if (accts.some((a: any) => a.purpose && CONTROL.has(a.purpose))) {
-      throw new BooksError(422, 'Receivables, factor reserve, payables and driver pay payable are kept by HaulBook. Pick an expense account.');
+      throw new BooksError(422, 'HaulBook keeps receivables, payables, driver pay, advances and escrow. Pick an expense account, or give an advance from Drivers.');
     }
     const expenseId = id('bx');
     const entryId = await postIn(tx, companyId, {

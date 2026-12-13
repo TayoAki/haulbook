@@ -83,6 +83,8 @@ export interface OpenInvoice {
   id: string; number: string; loadId: string; loadNumber: string; brokerId?: string;
   sentAt: string; dueAt?: string; dueOn?: string; total: number; paid: number; balance: number;
   daysLate: number; bucket: Bucket; shortPaid: boolean; status: string; billedTo: 'broker' | 'factor';
+  /** Credit memos and write-offs from Books, already taken off balance. */
+  credited?: number;
   fundedAt?: string; fundedAmount?: number; packetKey?: string;
 }
 export interface Stat { median: number; p75: number; invoices: number; companies?: number }
@@ -94,7 +96,9 @@ export interface BrokerAging {
 async function openInvoices(companyId: string, tz: string, day: string) {
   const r = rows<any>(await sql`select i.id, i.number, i."loadId", i.total, i.status, i."sentAt", i."dueAt", i."sentVia", i."billedTo", i."amountPaid", i."paidAt",
       i."fundedAt", i."fundedAmount", i."packetKey", l."loadNumber", l."brokerId", b.name as "brokerName", b.email as "brokerEmail", b.mc as "brokerMc",
-      b."termsDays", b."emailBouncedAt", b.fmcsa
+      b."termsDays", b."emailBouncedAt", b.fmcsa,
+      -- Credit memos and short-pay write-offs made in Books (plan 17): no longer owed, so not chased.
+      coalesce((select sum(x."amountCents") from books_invoice_adjustments x where x."invoiceId" = i.id and x."voidedAt" is null), 0)::bigint as "adjustedCents"
     from invoices i join loads l on l.id = i."loadId" left join brokers b on b.id = l."brokerId"
     where i."companyId" = ${companyId} and i."sentAt" is not null
       and (i.status = 'sent' or (i.status = 'paid' and i."amountPaid" is not null and i."amountPaid" < i.total))`);
@@ -109,9 +113,11 @@ async function openInvoices(companyId: string, tz: string, day: string) {
     const dueOn = localDay(dueAt, tz);
     const daysLate = dayNum(day) - dayNum(dueOn);
     const paid = round2(x.amountPaid ?? 0);
+    const credited = Number(x.adjustedCents ?? 0) / 100;
+    if (round2(x.total - paid - credited) <= 0) continue;
     out.push({
       id: x.id, number: x.number, loadId: x.loadId, loadNumber: x.loadNumber, brokerId: x.brokerId, sentAt: x.sentAt, dueAt, dueOn,
-      total: x.total, paid, balance: round2(x.total - paid), daysLate, bucket: bucketOf(daysLate), shortPaid, status: x.status, billedTo,
+      total: x.total, paid, balance: round2(x.total - paid - credited), ...(credited ? { credited: round2(credited) } : {}), daysLate, bucket: bucketOf(daysLate), shortPaid, status: x.status, billedTo,
       fundedAt: x.fundedAt, fundedAmount: x.fundedAmount, packetKey: x.packetKey,
       brokerName: x.brokerName, brokerEmail: x.brokerEmail, brokerMc: x.brokerMc, termsDays: x.termsDays, emailBouncedAt: x.emailBouncedAt, fmcsa: x.fmcsa,
     });

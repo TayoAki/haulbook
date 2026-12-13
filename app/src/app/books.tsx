@@ -4,18 +4,21 @@ import { getApi } from '../api';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Muted, Pill, Row, Screen, SectionTitle } from '../components/ui';
 import { AccountPick, TYPE_LABELS, errText, money } from '../components/BooksParts';
 import { BooksBank } from '../components/BooksBank';
+import { BooksBills } from '../components/BooksBills';
+import { BooksDrivers } from '../components/BooksDrivers';
 import { BooksExpenses } from '../components/BooksExpenses';
+import { BooksReceivables } from '../components/BooksReceivables';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import type {
-  BooksAccount, BooksAccountType, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitBy, BooksProfitLoss, BooksStatus, BooksTrialBalance,
+  BooksAccount, BooksAccountType, BooksBalanceSheet, BooksBasis, BooksChecks, BooksEntry, BooksLedger, BooksProfitBy, BooksProfitLoss, BooksStatus, BooksTrialBalance,
 } from '../types';
 
 /**
  * Books (plan 17): the company's own ledger. Invoices, factoring, payments, settlements and company fuel post
  * themselves; the office reads the reports, adds journal entries (opening balances, loans) and closes months.
  */
-type Tab = 'pl' | 'bs' | 'tb' | 'gl' | 'expenses' | 'bank' | 'accounts' | 'journal';
+type Tab = 'pl' | 'bs' | 'tb' | 'gl' | 'expenses' | 'bills' | 'receivables' | 'drivers' | 'bank' | 'accounts' | 'journal';
 type Preset = 'month' | 'lastMonth' | 'year' | 'lastYear' | 'custom';
 
 
@@ -41,6 +44,7 @@ export default function Books() {
   const [err, setErr] = useState<string | null>(null);
   const [preset, setPreset] = useState<Preset>('year');
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [basis, setBasis] = useState<BooksBasis>('accrual');
 
   const refresh = useCallback(() => getApi().booksStatus()
     .then(async (st) => {
@@ -84,6 +88,9 @@ export default function Books() {
           { value: 'tb', label: 'Trial balance' },
           { value: 'gl', label: 'Ledger' },
           { value: 'expenses', label: 'Expenses' },
+          { value: 'bills', label: 'Bills' },
+          { value: 'receivables', label: 'Receivables' },
+          { value: 'drivers', label: 'Drivers' },
           { value: 'bank', label: 'Bank' },
           { value: 'accounts', label: 'Accounts' },
           { value: 'journal', label: 'New entry' },
@@ -101,11 +108,20 @@ export default function Books() {
         </Card>
       ) : null}
 
-      {tab === 'pl' ? <ProfitLoss range={range} onError={setErr} /> : null}
-      {tab === 'bs' ? <BalanceSheet to={status.today} onError={setErr} /> : null}
-      {tab === 'tb' ? <TrialBalance to={status.today} onError={setErr} /> : null}
+      {tab === 'pl' || tab === 'bs' || tab === 'tb' ? (
+        <HStack gap={8} style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <Chips<BooksBasis> value={basis} onChange={setBasis} options={[{ value: 'accrual', label: 'Accrual' }, { value: 'cash', label: 'Cash basis' }]} />
+          <Muted style={{ flex: 1, minWidth: 220 }}>{basis === 'cash' ? 'Income when paid, costs when paid. Unpaid invoices and bills are left out.' : 'Income when invoiced, costs when billed or approved.'}</Muted>
+        </HStack>
+      ) : null}
+      {tab === 'pl' ? <ProfitLoss range={range} basis={basis} onError={setErr} /> : null}
+      {tab === 'bs' ? <BalanceSheet to={status.today} basis={basis} onError={setErr} /> : null}
+      {tab === 'tb' ? <TrialBalance to={status.today} basis={basis} onError={setErr} /> : null}
       {tab === 'gl' ? <Ledger range={range} accounts={accounts} onError={setErr} onChanged={refresh} /> : null}
       {tab === 'expenses' ? <BooksExpenses accounts={accounts} range={range} today={status.today} onChanged={refresh} /> : null}
+      {tab === 'bills' ? <BooksBills accounts={accounts} today={status.today} onChanged={refresh} /> : null}
+      {tab === 'receivables' ? <BooksReceivables accounts={accounts} today={status.today} onChanged={refresh} /> : null}
+      {tab === 'drivers' ? <BooksDrivers accounts={accounts} today={status.today} onChanged={refresh} /> : null}
       {tab === 'bank' ? <BooksBank accounts={accounts} today={status.today} isOwner={status.isOwner} onChanged={refresh} /> : null}
       {tab === 'accounts' ? <Accounts accounts={accounts} onChanged={refresh} status={status} checks={checks} /> : null}
       {tab === 'journal' ? <Journal accounts={accounts} today={status.today} onPosted={() => { refresh(); setTab('gl'); }} /> : null}
@@ -137,13 +153,13 @@ function Amounts({ title, rows, totalLabel, totalCents }: { title: string; rows:
   );
 }
 
-function ProfitLoss({ range, onError }: { range: { from: string; to: string }; onError: (e: string) => void }) {
+function ProfitLoss({ range, basis, onError }: { range: { from: string; to: string }; basis: BooksBasis; onError: (e: string) => void }) {
   const [by, setBy] = useState<'company' | BooksProfitBy>('company');
-  const key = `${range.from}|${range.to}|${by}`;
+  const key = `${range.from}|${range.to}|${by}|${basis}`;
   const [res, setRes] = useState<{ key: string; pl: BooksProfitLoss } | null>(null);
   useEffect(() => {
-    getApi().booksProfitLoss({ ...range, by: by === 'company' ? undefined : by }).then((pl) => setRes({ key, pl })).catch((e) => onError(errText(e, 'Could not load the report.')));
-  }, [key, range, by, onError]);
+    getApi().booksProfitLoss({ ...range, by: by === 'company' ? undefined : by, basis }).then((pl) => setRes({ key, pl })).catch((e) => onError(errText(e, 'Could not load the report.')));
+  }, [key, range, by, basis, onError]);
   const pl = res?.key === key ? res.pl : null;
   return (
     <>
@@ -179,9 +195,11 @@ function ProfitLoss({ range, onError }: { range: { from: string; to: string }; o
   );
 }
 
-function BalanceSheet({ to, onError }: { to: string; onError: (e: string) => void }) {
-  const [bs, setBs] = useState<BooksBalanceSheet | null>(null);
-  useEffect(() => { getApi().booksBalanceSheet({ to }).then(setBs).catch((e) => onError(errText(e, 'Could not load the report.'))); }, [to, onError]);
+function BalanceSheet({ to, basis, onError }: { to: string; basis: BooksBasis; onError: (e: string) => void }) {
+  const key = `${to}|${basis}`;
+  const [res, setRes] = useState<{ key: string; bs: BooksBalanceSheet } | null>(null);
+  useEffect(() => { getApi().booksBalanceSheet({ to, basis }).then((bs) => setRes({ key, bs })).catch((e) => onError(errText(e, 'Could not load the report.'))); }, [key, to, basis, onError]);
+  const bs = res?.key === key ? res.bs : null;
   if (!bs) return <Muted>Loading…</Muted>;
   return (
     <>
@@ -193,9 +211,11 @@ function BalanceSheet({ to, onError }: { to: string; onError: (e: string) => voi
   );
 }
 
-function TrialBalance({ to, onError }: { to: string; onError: (e: string) => void }) {
-  const [tb, setTb] = useState<BooksTrialBalance | null>(null);
-  useEffect(() => { getApi().booksTrialBalance({ to }).then(setTb).catch((e) => onError(errText(e, 'Could not load the report.'))); }, [to, onError]);
+function TrialBalance({ to, basis, onError }: { to: string; basis: BooksBasis; onError: (e: string) => void }) {
+  const key = `${to}|${basis}`;
+  const [res, setRes] = useState<{ key: string; tb: BooksTrialBalance } | null>(null);
+  useEffect(() => { getApi().booksTrialBalance({ to, basis }).then((tb) => setRes({ key, tb })).catch((e) => onError(errText(e, 'Could not load the report.'))); }, [key, to, basis, onError]);
+  const tb = res?.key === key ? res.tb : null;
   if (!tb) return <Muted>Loading…</Muted>;
   return (
     <>

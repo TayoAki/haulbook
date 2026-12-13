@@ -13,13 +13,15 @@
 //   settlement-paid:<id>    Dr driver pay payable / Cr bank                     (paid)
 //   fuel:<id>               Dr fuel / Cr fuel card payable                       (confirmed, paid by the company)
 //   ifta:<quarter>          Dr IFTA fuel tax / Cr bank                           (amount paid at filing)
+//   advance:<deduction>     Dr driver advances / Cr the register it was paid from (a cash advance recorded, phase 2b)
+//   escrow-applied:<id>     Dr driver escrow held / Cr other income              (escrow kept for a charge, phase 2b)
 import { accountsByPurpose, ensureBooks, localDay, lockBooks, nextDay, postIn, toCents } from './books';
 import { sql } from './db';
 
 type Tx = any;
 
-/** One desired ledger line, by account purpose, with its dimensions. */
-export interface Want { purpose: string; cents: number; truckId?: string | null; loadId?: string | null; driverId?: string | null; memo?: string }
+/** One desired ledger line, by account purpose (or a given account), with its dimensions. */
+export interface Want { purpose: string; accountId?: string; cents: number; truckId?: string | null; loadId?: string | null; driverId?: string | null; memo?: string }
 export interface Component { key: string; date: string; description: string; lines: Want[] }
 
 const parse = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
@@ -110,6 +112,8 @@ export function settlementPurpose(line: { key?: string; kind: string; deductionI
     }
     return 'reimbursements';
   }
+  // An escrow return reaches the driver as an adjustment; it comes out of escrow held, not driver pay (phase 2b).
+  if (line.kind === 'adjustment' && line.deductionId && deductions.get(line.deductionId)?.source === 'escrow') return 'escrow';
   if (line.kind === 'deduction') {
     const d = line.deductionId ? deductions.get(line.deductionId) : undefined;
     if (d?.kind === 'escrow') return 'escrow';
@@ -184,6 +188,34 @@ export async function desiredFor(companyId: string, tz: string, today: string): 
     });
   }
 
+  // Cash advances: each advance HaulBook records was paid out to the driver. The settlement's advance deduction
+  // credits it back. Paid from Operating checking unless the office picked another register.
+  const advances = await sql`select d.id, d."driverId", d.amount, d.note, d."createdAt", u.name as "driverName", f."accountId", f.date::text as "paidOn"
+    from deductions d join users u on u.id = d."driverId" left join books_advance_funding f on f."deductionId" = d.id
+    where d."companyId" = ${companyId} and d.kind = 'advance' and d.active and d.amount > 0`;
+  for (const a of advances) {
+    const cents = toCents(a.amount);
+    out.push({
+      key: `advance:${a.id}`, date: a.paidOn ?? day(a.createdAt, tz), description: `Advance to ${a.driverName}${a.note ? ` · ${a.note}` : ''}`,
+      lines: [
+        { purpose: 'driver-advances', cents, driverId: a.driverId },
+        { purpose: 'bank', ...(a.accountId ? { accountId: a.accountId } : {}), cents: -cents, driverId: a.driverId },
+      ],
+    });
+  }
+
+  // Escrow applied to a charge outside a statement (escrowOut 'withdrawal'). A voided statement's withdrawal carries
+  // its settlementId and is undone with the settlement itself.
+  const applied = await sql`select e.id, e."driverId", e.amount, e.note, e."createdAt", u.name as "driverName" from escrow_ledger e join users u on u.id = e."driverId"
+    where e."companyId" = ${companyId} and e.kind = 'withdrawal' and e."settlementId" is null and e.amount < 0`;
+  for (const e of applied) {
+    const cents = -toCents(e.amount);
+    out.push({
+      key: `escrow-applied:${e.id}`, date: day(e.createdAt, tz), description: `Escrow applied · ${e.driverName}${e.note ? ` · ${e.note}` : ''}`,
+      lines: [{ purpose: 'escrow', cents, driverId: e.driverId }, { purpose: 'other-income', cents: -cents, driverId: e.driverId }],
+    });
+  }
+
   const ifta = await sql`select quarter, "filedAt", "amountPaid" from ifta_quarters
     where "companyId" = ${companyId} and "amountPaid" is not null and "amountPaid" <> 0`;
   for (const q of ifta) {
@@ -250,7 +282,7 @@ export async function sweep(companyId: string, opts: { tz?: string; today?: stri
       seen.add(c.key);
       const want = new Map<string, number>(), memos = new Map<string, string>();
       for (const w of c.lines) {
-        const accountId = acct.get(w.purpose);
+        const accountId = w.accountId ?? acct.get(w.purpose);
         if (!accountId) throw new Error(`Books account for "${w.purpose}" is missing`);
         const k = dimKey(accountId, w);
         want.set(k, (want.get(k) ?? 0) + w.cents);
