@@ -671,8 +671,10 @@ export async function escrowOut(companyId: string, driverId: string, b: { kind?:
   if (amount > balance) throw new SettleError(422, `Escrow balance is only ${money(balance)}.`);
   const note = String(b.note ?? '').trim().slice(0, 200);
   if (kind === 'withdrawal' && !note) throw new SettleError(422, 'Say what the escrow is applied to.');
-  await sql`insert into escrow_ledger (id, "companyId", "driverId", amount, kind, note) values (${id('esc')}, ${companyId}, ${driverId}, ${-amount}, ${kind}, ${note || 'Escrow returned'})`;
-  if (kind === 'return') await addDeduction(companyId, driverId, { kind: 'adjustment', amount, note: note ? `Escrow returned: ${note}` : 'Escrow returned' });
+  const escrowId = id('esc');
+  await sql`insert into escrow_ledger (id, "companyId", "driverId", amount, kind, note) values (${escrowId}, ${companyId}, ${driverId}, ${-amount}, ${kind}, ${note || 'Escrow returned'})`;
+  // source 'escrow': Books posts the returned money against escrow held, not as driver pay (plan 17).
+  if (kind === 'return') await addDeduction(companyId, driverId, { kind: 'adjustment', amount, note: note ? `Escrow returned: ${note}` : 'Escrow returned', source: 'escrow', sourceRef: escrowId });
   // Stop taking escrow from a driver whose escrow was returned.
   if (kind === 'return') await sql`update deductions set active = false where "companyId" = ${companyId} and "driverId" = ${driverId} and kind = 'escrow' and recurring is not null`;
   return escrowFor(companyId, driverId);

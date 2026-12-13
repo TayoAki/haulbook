@@ -8,6 +8,8 @@
 // liability) a purchase is - and a payment +. Card files that show charges as positive are flipped at upload.
 import { createHash } from 'node:crypto';
 import { BooksError, CONTROL, isDay, lockBooks, postIn, reverseIn } from './books';
+import { giveAdvance } from './books-drivers';
+import { payBillsIn } from './books-payables';
 import { parseCsv } from './csv';
 import { id, sql } from './db';
 import { day as parseDay, money as parseMoney } from './factor-import';
@@ -266,7 +268,15 @@ export async function listLines(companyId: string, accountId: string, state?: st
     from books_bank_lines b where b."accountId" = ${acct.id} and (${state ?? null}::text is null or b.state = ${state ?? null})
     order by (b.state = 'review') desc, b.date desc, b.id limit 500`;
   const review = lines.filter((l: any) => l.state === 'review');
-  let open: RegLine[] = [], rules: Rule[] = [];
+  let open: RegLine[] = [], rules: Rule[] = [], bills: { id: string; vendor: string; number: string; dueDate: string; openCents: number }[] = [];
+  if (review.some((l: any) => Number(l.cents) < 0)) {
+    // Open bills, for "Pay bill N" on money-out lines of the same amount (phase 2b).
+    bills = (await sql`select b.id, v.name as vendor, b.number, b."dueDate"::text as "dueDate",
+        (b."totalCents" - coalesce((select sum(a."amountCents") from books_bill_applications a join books_bill_payments p on p.id = a."paymentId"
+          where a."billId" = b.id and p."voidedAt" is null), 0))::bigint as open
+      from books_bills b join books_vendors v on v.id = b."vendorId" where b."companyId" = ${companyId} and b."voidedAt" is null`)
+      .map((b: any) => ({ id: b.id, vendor: b.vendor, number: b.number, dueDate: b.dueDate, openCents: Number(b.open) })).filter((b: any) => b.openCents > 0);
+  }
   if (review.length) {
     const dates = review.map((l: any) => l.date as string).sort();
     const from = new Date(Date.parse(`${dates[0]}T00:00:00Z`) - 30 * 86_400_000).toISOString().slice(0, 10);
@@ -281,7 +291,10 @@ export async function listLines(companyId: string, accountId: string, state?: st
     const base = { id: l.id, date: l.date, description: l.description, amountCents: Number(l.cents), state: l.state, entryId: l.entryId ?? undefined, linkedLines: linked.get(l.id) ?? 0 };
     if (l.state !== 'review') return base;
     const rule = ruleFor({ accountId: acct.id, description: l.description, amountCents: Number(l.cents) }, rules);
-    return { ...base, candidates: candidatesFor({ date: l.date, amountCents: Number(l.cents) }, open), rule: rule ? { id: rule.id, categoryAccountId: rule.categoryAccountId, categoryName: names.get(rule.categoryAccountId), truckId: rule.truckId } : undefined };
+    const billMatches = Number(l.cents) < 0 ? bills.filter((b) => b.openCents === -Number(l.cents)).slice(0, 3)
+      .map((b) => ({ billId: b.id, vendor: b.vendor, number: b.number || undefined, dueDate: b.dueDate, openCents: b.openCents })) : [];
+    return { ...base, candidates: candidatesFor({ date: l.date, amountCents: Number(l.cents) }, open), bills: billMatches.length ? billMatches : undefined,
+      rule: rule ? { id: rule.id, categoryAccountId: rule.categoryAccountId, categoryName: names.get(rule.categoryAccountId), truckId: rule.truckId } : undefined };
   });
 }
 
@@ -324,7 +337,7 @@ async function addIn(tx: Tx, companyId: string, closedThrough: string | null, b:
   if (!cat || !cat.active) throw new BooksError(400, 'Pick the account this goes to.');
   if (cat.id === b.accountId) throw new BooksError(400, 'Pick another account than the bank account itself.');
   if (cat.purpose && CONTROL.has(cat.purpose)) {
-    throw new BooksError(422, 'This looks like an invoice payment, factor deposit or settlement payout. Match it to the entry HaulBook already made instead.');
+    throw new BooksError(422, 'HaulBook keeps this account. Match the line to the entry HaulBook made, pay a bill with it, or add it as a driver advance.');
   }
   const date = a.date && isDay(a.date) ? a.date : b.date;
   const entryId = await postIn(tx, companyId, {
@@ -346,6 +359,37 @@ export async function add(companyId: string, bankLineId: string, a: AddIn, actor
     const b = await bankLine(tx, companyId, bankLineId);
     return { id: b.id, state: 'added', entryId: await addIn(tx, companyId, closedThrough, b, a, actorId) };
   });
+}
+
+/** Pay an open bill with a money-out bank line: the payment is recorded from this register and the line matched to it. */
+export async function payBill(companyId: string, bankLineId: string, billId: string, actorId: string) {
+  return sql.begin(async (tx: Tx) => {
+    const { closedThrough } = await lockBooks(tx, companyId);
+    const b = await bankLine(tx, companyId, bankLineId);
+    if (b.state !== 'review') throw new BooksError(409, 'This bank line is already handled. Undo it first.');
+    if (b.amountCents >= 0) throw new BooksError(400, 'Only money going out can pay a bill.');
+    const p = await payBillsIn(tx, companyId, closedThrough, { date: b.date, fundingAccountId: b.accountId, reference: b.description.slice(0, 60), bills: [{ billId, amount: -b.amountCents / 100 }] }, actorId);
+    await tx`insert into books_bank_matches ("lineId", "bankLineId", "companyId") values (${p.registerLineId}, ${b.id}, ${companyId})`;
+    await tx`update books_bank_lines set state = 'matched' where id = ${b.id}`;
+    return { id: b.id, state: 'matched', paymentId: p.id };
+  });
+}
+
+/**
+ * A money-out bank line that was a cash advance to a driver: the advance is recorded (taken back on their next
+ * statement), paid from this register on the bank date, and the line is matched to its payout.
+ */
+export async function addAdvance(companyId: string, bankLineId: string, a: { driverId?: string; note?: string }) {
+  const b = await bankLine(sql, companyId, bankLineId);
+  if (b.state !== 'review') throw new BooksError(409, 'This bank line is already handled. Undo it first.');
+  if (b.amountCents >= 0) throw new BooksError(400, 'Only money going out can be an advance.');
+  const adv = await giveAdvance(companyId, { driverId: a.driverId, amount: -b.amountCents / 100, note: a.note?.trim() || b.description, accountId: b.accountId, date: b.date });
+  const [reg] = await sql`select l.id from books_lines l join books_entries e on e.id = l."entryId"
+    where e."companyId" = ${companyId} and e.source = 'sync' and e."sourceKey" = ${`advance:${adv.id}`} and l."accountId" = ${b.accountId} and l."amountCents" = ${b.amountCents}
+    order by e."createdAt" desc limit 1`;
+  if (!reg) throw new BooksError(409, 'The advance was recorded, but its payout was not found to match. Match it from the review list.');
+  await match(companyId, b.id, [reg.id]);
+  return { id: b.id, state: 'matched', advanceId: adv.id };
 }
 
 /** Add every line in review on an account that a rule covers, all in one transaction. */

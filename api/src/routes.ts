@@ -26,7 +26,7 @@ import { assignByText } from './trucks';
 import * as settle from './settlements';
 import { registerSettlements } from './settlementRoutes';
 import { BooksError } from './books';
-import { registerBooks, registerBooksAdmin, registerBooksBank } from './books-routes';
+import { registerBooks, registerBooksAdmin, registerBooksBank, registerBooksPayables } from './books-routes';
 import { sweepAll as booksSweepAll } from './books-sync';
 import { fmcsaConfigured } from './fmcsa';
 import { BoardError, LOAD_SOURCES, SOURCE_ERROR, checkPosting, cleanBoards, linkPosting, registerBoardRoutes } from './boards';
@@ -1636,6 +1636,7 @@ registerFactorImport(app);
 // ---- Books (plan 17): src/books-routes.ts
 registerBooks(app);
 registerBooksBank(app);
+registerBooksPayables(app);
 registerBillingLag(app);
 truckMap.registerTruckMap(app);
 registerRouting(app, { request: (path, init) => api.request(path, init) });

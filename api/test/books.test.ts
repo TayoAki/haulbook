@@ -150,6 +150,8 @@ describe('settlements and company fuel', () => {
     const sid = `stl_t${rnd()}`;
     await db`insert into settlements (id, "companyId", "driverId", number, "periodStart", "periodEnd", status, lines, gross, reimbursements, deductions, net, "approvedAt")
       values (${sid}, ${companyId}, ${driverId}, ${`S-${rnd()}`}, ${TODAY}, ${TODAY}, 'approved', ${JSON.stringify(lines)}::jsonb, 800, 120, 130, 790, now())`;
+    // What approve() records in the escrow ledger (Books Check ties escrow held to it).
+    await db`insert into escrow_ledger (id, "companyId", "driverId", amount, kind, "settlementId", note) values (${`esc_t${rnd()}`}, ${companyId}, ${driverId}, 50, 'deposit', ${sid}, 'test')`;
     let by = await tb();
     expect(by.get('5010')).toBe(80000); // contractor pay (no pay type set)
     expect(by.get('5100')).toBe(12000 - 8000); // driver-paid fuel reimbursed, less the fuel card recovered

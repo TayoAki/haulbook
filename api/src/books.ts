@@ -1,8 +1,8 @@
 // Books (plan 17): the ledger core. Rules ported from MCPBooks (books.js post / reverse / openPeriod), in Postgres.
 //   Money is integer cents; a line's amount is signed: + is a debit, - is a credit. Every entry balances.
 //   Entries never change: a mistake gets a reversing entry (once). Nothing posts on or before closedThrough.
-//   Control accounts (receivables, factor reserve, payables, driver pay payable) are written only by their
-//   subledgers (books-sync.ts), never by a manual journal.
+//   Control accounts (receivables, factor reserve, payables, driver pay payable, driver advances, escrow held) are
+//   written only by their subledgers (books-sync.ts, bills, invoice corrections), never by a manual journal.
 // Posting holds a per-company row lock (books_settings ... for update), so concurrent posts can't interleave.
 import { id, sql } from './db';
 
@@ -54,8 +54,8 @@ export const CHART: ChartAccount[] = [
   { code: '6300', name: 'Depreciation', type: 'expense', purpose: 'depreciation' },
 ];
 
-/** Accounts only their subledger may post to. */
-export const CONTROL = new Set(['ar', 'factor-reserve', 'ap', 'driver-pay-payable']);
+/** Accounts only their subledger may post to. Driver advances and escrow held joined in phase 2b. */
+export const CONTROL = new Set(['ar', 'factor-reserve', 'ap', 'driver-pay-payable', 'driver-advances', 'escrow']);
 
 const MAX_CENTS = 100_000_000_000; // $1 billion, as in MCPBooks
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -75,7 +75,8 @@ export const localDay = (at: string | number | Date, tz = 'America/Chicago') =>
 
 export const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
-export interface LineIn { accountId: string; amountCents: number; memo?: string; truckId?: string | null; loadId?: string | null; driverId?: string | null }
+/** docKey: the document a payable or receivable line belongs to (bill:<id>, invoice:<id>). */
+export interface LineIn { accountId: string; amountCents: number; memo?: string; truckId?: string | null; loadId?: string | null; driverId?: string | null; docKey?: string | null }
 export interface EntryIn { date: string; description: string; source: string; sourceKey?: string | null; reversesId?: string | null; actorId?: string | null; lines: LineIn[] }
 type Tx = any; // a Bun SQL transaction
 
@@ -122,15 +123,15 @@ export async function postIn(tx: Tx, companyId: string, e: EntryIn, opts: { clos
   if (accts.length !== ids.length) throw new BooksError(400, 'An account in this entry does not exist.');
   if (!opts.allowControl) {
     const ctl = accts.find((a: any) => a.purpose && CONTROL.has(a.purpose));
-    if (ctl) throw new BooksError(422, 'Receivables, factor reserve, payables and driver pay payable are kept by HaulBook. Change the invoice, settlement or bill instead.');
+    if (ctl) throw new BooksError(422, 'Receivables, factor reserve, payables, driver pay payable, driver advances and escrow are kept by HaulBook. Change the invoice, settlement, bill or advance instead.');
     if (accts.some((a: any) => !a.active)) throw new BooksError(422, 'An account in this entry is inactive.');
   }
   const entryId = id('be');
   await tx`insert into books_entries (id, "companyId", date, description, source, "sourceKey", "reversesId", "actorId")
     values (${entryId}, ${companyId}, ${e.date}, ${(e.description || '').slice(0, 300)}, ${e.source}, ${e.sourceKey ?? null}, ${e.reversesId ?? null}, ${e.actorId ?? null})`;
   for (const l of lines) {
-    await tx`insert into books_lines (id, "companyId", "entryId", "accountId", "amountCents", memo, "truckId", "loadId", "driverId")
-      values (${id('bl')}, ${companyId}, ${entryId}, ${l.accountId}, ${l.amountCents}, ${(l.memo ?? '').slice(0, 300)}, ${l.truckId ?? null}, ${l.loadId ?? null}, ${l.driverId ?? null})`;
+    await tx`insert into books_lines (id, "companyId", "entryId", "accountId", "amountCents", memo, "truckId", "loadId", "driverId", "docKey")
+      values (${id('bl')}, ${companyId}, ${entryId}, ${l.accountId}, ${l.amountCents}, ${(l.memo ?? '').slice(0, 300)}, ${l.truckId ?? null}, ${l.loadId ?? null}, ${l.driverId ?? null}, ${l.docKey ?? null})`;
   }
   return entryId;
 }
@@ -163,28 +164,38 @@ export async function reverse(companyId: string, entryId: string, opts: { date?:
   });
 }
 
+/** Entries made by a Books screen, and the message pointing there. They reverse only through that screen (via). */
+const OWNED: Record<string, string> = {
+  expense: 'This is an expense. Void it from Expenses.',
+  bank: 'This came from a bank line. Undo it in Bank.',
+  bill: 'This is a bill. Void it from Bills.',
+  'bill-payment': 'This is a bill payment. Void it from Bills.',
+  'credit-memo': 'This is a credit memo. Void it from Receivables.',
+  'write-off': 'This is a write-off. Void it from Receivables.',
+};
+export type ReverseVia = 'expense' | 'bank' | 'bill' | 'bill-payment' | 'credit-memo' | 'write-off';
+
 /**
- * reverse() inside a transaction that holds the lock. Expenses and bank lines reverse only through their own screens
- * (via), so the expense list and the bank review never disagree with the ledger.
+ * reverse() inside a transaction that holds the lock. Expenses, bank lines, bills, bill payments and invoice
+ * corrections reverse only through their own screens (via), so those lists never disagree with the ledger.
  */
 export async function reverseIn(tx: Tx, companyId: string, entryId: string,
-  o: { date?: string; actorId?: string; today: string; closedThrough: string | null; via?: 'expense' | 'bank' }): Promise<string> {
+  o: { date?: string; actorId?: string; today: string; closedThrough: string | null; via?: ReverseVia }): Promise<string> {
   const [e] = await tx`select id, date::text as date, description, source from books_entries where id = ${entryId} and "companyId" = ${companyId}`;
   if (!e) throw new BooksError(404, 'Entry not found.');
   if (e.source === 'reverse') throw new BooksError(409, 'A reversal cannot be reversed. Post a new entry instead.');
   if (e.source === 'sync') throw new BooksError(409, 'This entry comes from an invoice, settlement or fuel purchase. Change it there and Books follows.');
-  if (e.source === 'expense' && o.via !== 'expense') throw new BooksError(409, 'This is an expense. Void it from Expenses.');
-  if (e.source === 'bank' && o.via !== 'bank') throw new BooksError(409, 'This came from a bank line. Undo it in Bank.');
+  if (OWNED[e.source] && o.via !== e.source) throw new BooksError(409, OWNED[e.source]);
   const [done] = await tx`select id from books_entries where "reversesId" = ${entryId}`;
   if (done) throw new BooksError(409, 'This entry is already reversed.');
   await assertUnlinked(tx, entryId, o.via === 'bank');
   const date = o.date ?? (o.closedThrough && o.today <= o.closedThrough ? nextDay(o.closedThrough) : o.today < e.date ? e.date : o.today);
   if (!isDay(date)) throw new BooksError(400, 'Pick a valid date.');
   if (date < e.date) throw new BooksError(400, 'A reversal is dated on or after the entry it reverses.');
-  const lines = await tx`select "accountId", "amountCents"::bigint as cents, memo, "truckId", "loadId", "driverId" from books_lines where "entryId" = ${entryId}`;
+  const lines = await tx`select "accountId", "amountCents"::bigint as cents, memo, "truckId", "loadId", "driverId", "docKey" from books_lines where "entryId" = ${entryId}`;
   return postIn(tx, companyId, {
     date, description: `Reversal: ${e.description}`, source: 'reverse', reversesId: entryId, actorId: o.actorId,
-    lines: lines.map((l: any) => ({ accountId: l.accountId, amountCents: -Number(l.cents), memo: l.memo, truckId: l.truckId, loadId: l.loadId, driverId: l.driverId })),
+    lines: lines.map((l: any) => ({ accountId: l.accountId, amountCents: -Number(l.cents), memo: l.memo, truckId: l.truckId, loadId: l.loadId, driverId: l.driverId, docKey: l.docKey })),
   }, { closedThrough: o.closedThrough, allowControl: true });
 }
 
@@ -268,6 +279,12 @@ export async function purgeBooks(companyId: string) {
     await tx`delete from books_bank_imports where "companyId" = ${companyId}`;
     await tx`delete from books_bank_rules where "companyId" = ${companyId}`;
     await tx`delete from books_expenses where "companyId" = ${companyId}`;
+    await tx`delete from books_bill_applications where "companyId" = ${companyId}`;
+    await tx`delete from books_bill_payments where "companyId" = ${companyId}`;
+    await tx`delete from books_bills where "companyId" = ${companyId}`;
+    await tx`delete from books_vendors where "companyId" = ${companyId}`;
+    await tx`delete from books_invoice_adjustments where "companyId" = ${companyId}`;
+    await tx`delete from books_advance_funding where "companyId" = ${companyId}`;
     await tx`delete from books_lines where "companyId" = ${companyId}`;
     await tx`delete from books_entries where "companyId" = ${companyId}`;
     await tx`delete from books_accounts where "companyId" = ${companyId}`;
