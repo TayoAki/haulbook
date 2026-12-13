@@ -691,6 +691,8 @@ export interface AccessorialRule {
 }
 
 export interface Settings {
+  /** Books (plan 17): the company's own ledger is on (beta, set by HaulBook). */
+  booksBeta?: boolean;
   companyName: string;
   mcNumber: string;
   factorName: string;
@@ -1273,3 +1275,19 @@ export interface AppliedSuggestion {
   before?: { driverId: string | null; coDriverId: string | null; truckId: string | null; driverPay: number | null; coDriverPay: number | null };
 }
 export interface TruckMatchQuoteInput { pickupCity: string; deliveryCity: string; pickupAt: string; deliveryAt: string; rate?: number; miles?: number | null; needsEquipment?: Equipment | null; needsHazmat?: boolean; maxHeightCm?: number | null }
+
+// ---- Books (plan 17): HaulBook's own ledger. Amounts are integer cents.
+export type BooksAccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export interface BooksStatus { closedThrough: string | null; lastSyncAt: string | null; synced: { posted: number; components: number }; today: string; isOwner: boolean }
+export interface BooksAccount { id: string; code: string; name: string; type: BooksAccountType; purpose: string | null; active: boolean; control: boolean; balanceCents: number }
+export interface BooksAmountRow { id: string; code: string; name: string; cents: number }
+export interface BooksProfitGroup { key: string | null; label: string; incomeCents: number; expenseCents: number; netCents: number }
+export interface BooksProfitLoss { from: string; to: string; income: BooksAmountRow[]; expense: BooksAmountRow[]; incomeCents: number; expenseCents: number; netCents: number; groups?: BooksProfitGroup[] }
+export interface BooksBalanceSheet { to: string; assets: BooksAmountRow[]; liabilities: BooksAmountRow[]; equity: BooksAmountRow[]; earningsCents: number; assetsCents: number; liabilitiesCents: number; equityCents: number; balanced: boolean }
+export interface BooksTrialBalance { to: string; rows: { id: string; code: string; name: string; type: BooksAccountType; debitCents: number; creditCents: number }[]; debitCents: number; creditCents: number; balanced: boolean }
+export interface BooksLedgerLine { id: string; entryId: string; date: string; description: string; memo?: string; source: string; debitCents: number; creditCents: number; balanceCents: number }
+export interface BooksLedger { from: string; to: string; accounts: { id: string; code: string; name: string; type: BooksAccountType; openingCents: number; closingCents: number; lines: BooksLedgerLine[] }[] }
+export interface BooksChecks { rows: { key: string; label: string; ledgerCents: number; recordsCents: number; differenceCents: number }[]; unbalancedEntries: number; ok: boolean }
+export interface BooksEntry { id: string; date: string; description: string; source: string; sourceKey?: string | null; reversesId?: string | null; reversedBy: string | null; lines: { id: string; accountId: string; code: string; name: string; debitCents: number; creditCents: number; memo?: string }[] }
+export interface BooksJournalLine { accountId: string; debit?: number; credit?: number; memo?: string }
+export type BooksProfitBy = 'truck' | 'load' | 'driver';

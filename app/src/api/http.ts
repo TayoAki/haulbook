@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement } from '../types';
+import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import { noteApiError } from '../lib/feedbackCore';
@@ -28,6 +28,9 @@ export function webBase() {
   if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.origin;
   return PRODUCTION_WEB;
 }
+
+/** Query string from the defined values of an object. */
+const qs = (q: Record<string, string | undefined>) => new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
 
 export class ApiError extends Error {
   /** status 0 = no connection (the request may or may not have reached the server). */
@@ -350,6 +353,18 @@ export function httpApi(token: string): HaulbookApi {
     connectFuelFeed: (provider, accountId) => call<FuelCardFeed>('POST', `/fuel-cards/feeds/${provider}`, { accountId }),
     disconnectFuelFeed: async (provider) => void (await call('DELETE', `/fuel-cards/feeds/${provider}`)),
     myCardFuel: async () => (await call<{ purchases: MyCardFuel[] }>('GET', '/fuel-cards/mine')).purchases,
+    booksStatus: () => call<BooksStatus>('GET', '/books'),
+    booksAccounts: async () => (await call<{ accounts: BooksAccount[] }>('GET', '/books/accounts')).accounts,
+    booksAddAccount: (a) => call<{ id: string }>('POST', '/books/accounts', a),
+    booksProfitLoss: (q) => call<BooksProfitLoss>('GET', `/books/reports/profit-loss?${qs(q)}`),
+    booksBalanceSheet: (q) => call<BooksBalanceSheet>('GET', `/books/reports/balance-sheet?${qs(q)}`),
+    booksTrialBalance: (q) => call<BooksTrialBalance>('GET', `/books/reports/trial-balance?${qs(q)}`),
+    booksLedger: (q) => call<BooksLedger>('GET', `/books/reports/general-ledger?${qs(q)}`),
+    booksChecks: () => call<BooksChecks>('GET', '/books/reports/checks'),
+    booksEntry: (id) => call<BooksEntry>('GET', `/books/entries/${encodeURIComponent(id)}`),
+    booksJournal: (j) => call<{ id: string }>('POST', '/books/journal', j),
+    booksReverse: (id) => call<{ id: string }>('POST', `/books/entries/${encodeURIComponent(id)}/reverse`, {}),
+    booksClose: (through) => call<{ closedThrough: string }>('PUT', '/books/close', { through }),
   };
 }
 

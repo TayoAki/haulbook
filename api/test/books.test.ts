@@ -123,6 +123,7 @@ describe('invoices, factoring and payments post themselves', () => {
     await checksOk();
     const gl = await call('GET', `/books/reports/general-ledger?accountId=${(await call('GET', '/books/accounts', office)).json.accounts.find((a: any) => a.code === '6000').id}&from=2000-01-01`, office);
     expect(gl.json.accounts[0].lines.length).toBe(2); // the fee, then its reversal: history kept
+    expect(gl.json.accounts[0].lines[1].description).toMatch(/^Invoice INV-.*funded by the factor \(undone\)$/);
   });
   test('billed straight to the broker and short paid: the rest stays in A/R', async () => {
     const direct = await invoice({ billedTo: 'broker', total: 1000, lines: [{ kind: 'linehaul', amount: 1000 }] });
@@ -180,7 +181,7 @@ describe('settlements and company fuel', () => {
     expect(truckId).toBeTruthy();
     const pl = await call('GET', '/books/reports/profit-loss?by=truck', office);
     const g = pl.json.groups.find((x: any) => x.key === truckId);
-    expect(g.expenseCents).toBe(30000);
+    expect(g.expenseCents).toBe(30000 + 80000); // its fuel, and the driver pay on its load
     expect(g.incomeCents).toBe(215000 + 100000);
   });
 });

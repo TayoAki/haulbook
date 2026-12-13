@@ -134,6 +134,8 @@ journals can't touch them, and Books Check compares each with its subledger.
 | No void, credit memo or rebill. | A rebill posts a second invoice; the first stays in A/R. | Void and credit memo (2) |
 | No expense table for tolls or repairs. | Phase 1 has no such expenses. | Expenses (2) |
 | No truck cost data. | No depreciation. | Assets (3) |
+| Cash advances paid to drivers aren't recorded (only the deduction is). | The advance deduction credits Driver advances, so enter the payout as a journal: Dr Driver advances / Cr bank. | Advances in expenses and bank (2) |
+| An escrow return is an adjustment line with no link to the escrow. | It posts as driver pay instead of reducing Driver escrow held. | Escrow returns (2) |
 
 ## Testing
 

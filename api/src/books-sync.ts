@@ -120,11 +120,12 @@ export function settlementPurpose(line: { key?: string; kind: string; deductionI
   return pay; // load pay, extras, adjustments
 }
 
-export function settlementComponents(s: SettlementRow, deductions: Map<string, { kind: string; source: string }>, extras: Map<string, string>, tz: string, today: string): Component[] {
+export function settlementComponents(s: SettlementRow, deductions: Map<string, { kind: string; source: string }>, extras: Map<string, string>, tz: string, today: string,
+  truckOf: (line: { key?: string; loadId?: string }) => string | null = () => null): Component[] {
   if (s.status !== 'approved' && s.status !== 'paid') return [];
   const lines = (parse(s.lines) as { key?: string; kind: string; amount: number; loadId?: string; deductionId?: string; label?: string }[] | null) ?? [];
   const wants: Want[] = lines.map((l) => ({
-    purpose: settlementPurpose(l, s.payType, deductions, extras), cents: toCents(l.amount), driverId: s.driverId, loadId: l.loadId ?? null, memo: l.label,
+    purpose: settlementPurpose(l, s.payType, deductions, extras), cents: toCents(l.amount), driverId: s.driverId, loadId: l.loadId ?? null, truckId: truckOf(l), memo: l.label,
   }));
   const net = wants.reduce((sum, w) => sum + w.cents, 0);
   const label = `Settlement ${s.number}${s.driverName ? ` · ${s.driverName}` : ''}`;
@@ -162,7 +163,14 @@ export async function desiredFor(companyId: string, tz: string, today: string): 
       (await sql`select id, kind, source from deductions where "companyId" = ${companyId}`).map((d: any) => [d.id, { kind: d.kind, source: d.source }]));
     const extras = new Map<string, string>(
       (await sql`select id, type from accessorials where "companyId" = ${companyId}`).map((a: any) => [a.id, a.type]));
-    for (const s of settlements) out.push(...settlementComponents(s as SettlementRow, deductions, extras, tz, today));
+    // Pay on a load goes to that load's truck, driver-paid fuel to the purchase's truck, so profit by truck includes them.
+    const loadTruck = new Map<string, string>(
+      (await sql`select id, "truckId" from loads where "companyId" = ${companyId} and "truckId" is not null`).map((l: any) => [l.id, l.truckId]));
+    const fuelTruck = new Map<string, string>(
+      (await sql`select id, "truckId" from fuel_purchases where "companyId" = ${companyId} and "truckId" is not null`).map((f: any) => [f.id, f.truckId]));
+    const truckOf = (l: { key?: string; loadId?: string }) =>
+      (l.loadId ? loadTruck.get(l.loadId) : l.key?.startsWith('fuel:') ? fuelTruck.get(l.key.slice(5)) : undefined) ?? null;
+    for (const s of settlements) out.push(...settlementComponents(s as SettlementRow, deductions, extras, tz, today, truckOf));
   }
 
   const fuel = await sql`select id, "truckId", "driverId", "loadId", "purchasedAt", "totalAmount", jurisdiction from fuel_purchases
@@ -210,17 +218,19 @@ export async function sweep(companyId: string, opts: { tz?: string; today?: stri
 
     // What is already posted, by component key and account + dimensions.
     const rows = await tx`select e."sourceKey" as key, l."accountId", l."truckId", l."loadId", l."driverId",
-        sum(l."amountCents")::bigint as cents, max(e.date)::text as last
+        sum(l."amountCents")::bigint as cents, max(e.date)::text as last, (array_agg(e.description order by e."createdAt"))[1] as first
       from books_lines l join books_entries e on e.id = l."entryId"
       where e."companyId" = ${companyId} and e.source = 'sync' group by 1, 2, 3, 4, 5`;
     const postedBy = new Map<string, Map<string, number>>();
     const lastBy = new Map<string, string>();
+    const firstBy = new Map<string, string>();
     for (const r of rows) {
       const m = postedBy.get(r.key) ?? new Map<string, number>();
       const k = dimKey(r.accountId, r);
       m.set(k, (m.get(k) ?? 0) + Number(r.cents));
       postedBy.set(r.key, m);
       if (!lastBy.has(r.key) || r.last > lastBy.get(r.key)!) lastBy.set(r.key, r.last);
+      if (!firstBy.has(r.key) && r.first) firstBy.set(r.key, r.first);
     }
 
     const seen = new Set<string>();
@@ -254,7 +264,7 @@ export async function sweep(companyId: string, opts: { tz?: string; today?: stri
       if (seen.has(key)) continue;
       const total = [...postedBy.get(key)!.values()].some((v) => v !== 0);
       if (!total) continue;
-      await apply(key, lastBy.get(key) ?? today, `Reversed: ${key.split(':')[0]} no longer applies`, new Map(), new Map());
+      await apply(key, lastBy.get(key) ?? today, `${firstBy.get(key) ?? key} (undone)`, new Map(), new Map());
     }
     await tx`update books_settings set "lastSyncAt" = now() where "companyId" = ${companyId}`;
   });
