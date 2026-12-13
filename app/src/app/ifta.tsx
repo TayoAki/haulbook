@@ -4,6 +4,7 @@ import { getApi } from '../api';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Muted, PaperThumb, Pill, Row, Screen, SectionTitle, Segmented, useWide } from '../components/ui';
 import { formatMoney } from '../lib/format';
 import { useStore } from '../store/AppStore';
+import { fmtDayTime } from '../lib/format';
 import type { FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet } from '../types';
 
 type Tab = 'worksheet' | 'fuel' | 'miles' | 'rates';
@@ -257,7 +258,7 @@ function FuelCard({ f, trucks, locked, wide, run }: { f: FuelPurchase; trucks: {
       <View style={{ flexDirection: wide ? 'row' : 'column', gap: 12 }}>
         {f.receipt.length ? <PaperThumb page={f.receipt[0]} width={wide ? 120 : 90} /> : <Muted>No receipt image ({f.source === 'card_csv' ? 'card line' : 'typed'})</Muted>}
         <View style={{ flex: 1, gap: 8 }}>
-          <Muted>{f.purchasedAt.slice(0, 16).replace('T', ' ')} UTC · {f.seller ?? 'Unknown seller'}{f.totalAmount ? ` · ${formatMoney(f.totalAmount)}` : ''} · {f.fuelType ?? 'fuel type?'}{f.paidBy === 'driver' ? ' · driver paid' : ''}</Muted>
+          <Muted>{fmtDayTime(f.purchasedAt)}{f.seller ? ` · ${f.seller}` : ''}{f.totalAmount ? ` · ${formatMoney(f.totalAmount)}` : ''} · {f.fuelType ?? 'fuel type?'}{f.paidBy === 'driver' ? ' · driver paid' : ''}</Muted>
           <View style={{ flexDirection: 'row', gap: 12 }}>
             <Field style={{ flex: 1 }} label="Gallons" value={gallons} onChangeText={setGallons} keyboardType="decimal-pad" flagged={f.missing.includes('gallons')} />
             <Field style={{ flex: 1 }} label="State" value={state} onChangeText={(v) => setState(v.toUpperCase().slice(0, 2))} flagged={f.missing.includes('state')} />

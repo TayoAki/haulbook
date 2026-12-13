@@ -53,7 +53,8 @@ interface Store {
   markPaid(invoiceId: string, amount?: number, note?: string): Promise<void>;
   exportPackets(loadIds: string[]): Promise<PacketExport>;
   markSubmitted(invoiceIds: string[], reference?: string): Promise<void>;
-  markFunded(invoiceId: string, amount?: number): Promise<void>;
+  markFunded(invoiceId: string, amount?: number, split?: { fee?: number; reserve?: number }): Promise<void>;
+  voidInvoice(invoiceId: string, reason: string): Promise<void>;
   syncQuickBooks(invoiceId: string, opts?: { usePrefix?: boolean }): Promise<void>;
   requestPaperwork(loadId: string, types: DocType[], note?: string): Promise<void>;
   closePaperworkRequest(id: string): Promise<void>;
@@ -67,7 +68,7 @@ interface Store {
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<void>;
   addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }): Promise<Broker>;
   updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }): Promise<void>;
-  resendInvoice(invoiceId: string): Promise<void>;
+  resendInvoice(invoiceId: string, to?: string): Promise<void>;
   // Rate cons by email
   dismissRateConDraft(id: string): Promise<void>;
   attachRateConDraft(id: string, loadId?: string): Promise<void>;
@@ -264,7 +265,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       markPaid: after(async (id: string, amount?: number, note?: string) => void (await getApi().markPaid(id, amount, note))),
       exportPackets: after((ids: string[]) => getApi().exportPackets(ids)),
       markSubmitted: after(async (ids: string[], ref?: string) => void (await getApi().markSubmitted(ids, ref))),
-      markFunded: after(async (id: string, amount?: number) => void (await getApi().markFunded(id, amount))),
+      markFunded: after(async (id: string, amount?: number, split?: { fee?: number; reserve?: number }) => void (await getApi().markFunded(id, amount, split))),
+      voidInvoice: after(async (id: string, reason: string) => void (await getApi().voidInvoice(id, reason))),
       syncQuickBooks: after(async (id: string, opts?: { usePrefix?: boolean }) => void (await getApi().syncQuickBooks(id, opts))),
       requestPaperwork: after(async (loadId: string, types: DocType[], note?: string) => void (await getApi().requestPaperwork(loadId, types, note))),
       closePaperworkRequest: after(async (id: string) => void (await getApi().closePaperworkRequest(id))),
@@ -277,7 +279,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateDriver: after(async (id: string, patch: Partial<Driver> & { pin?: string }) => void (await getApi().updateDriver(id, patch))),
       addBroker: after((input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }) => getApi().addBroker(input)),
       updateBroker: after(async (id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }) => void (await getApi().updateBroker(id, patch))),
-      resendInvoice: after(async (id: string) => void (await getApi().resendInvoice(id))),
+      resendInvoice: after(async (id: string, to?: string) => void (await getApi().resendInvoice(id, to))),
       dismissRateConDraft: after((id: string) => getApi().dismissRateConDraft(id)),
       attachRateConDraft: after((id: string, loadId?: string) => getApi().attachRateConDraft(id, loadId)),
       sampleRateConDraft: after(() => getApi().sampleRateConDraft()),

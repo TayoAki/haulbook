@@ -2,6 +2,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { BillingPaperwork } from '../../components/BillingPaperwork';
+import { InvoiceFollowUp } from '../../components/InvoiceFollowUp';
 import { InvoiceLines } from '../../components/domain';
 import { Banner, Body, Button, Card, Empty, Field, H2, HStack, Icon, Muted, PaperThumb, Pill, Screen, SectionTitle } from '../../components/ui';
 import { buildInvoiceLines, sumLines } from '../../lib/billing';
@@ -24,7 +25,8 @@ export default function InvoicePacket() {
   if (!data.settings) return null; // opened from a link: wait for the first load
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
 
-  const existing = data.invoices.find((i) => i.loadId === load.id && i.status !== 'draft');
+  const existing = data.invoices.find((i) => i.loadId === load.id && i.status !== 'draft' && i.status !== 'void');
+  const voided = data.invoices.filter((i) => i.loadId === load.id && i.status === 'void');
   const lines = existing?.lines ?? buildInvoiceLines(load, data.accessorials);
   const total = existing?.total ?? sumLines(lines);
   const number = existing?.number ?? 'Draft';
@@ -59,7 +61,7 @@ export default function InvoicePacket() {
           existing!.status === 'sent' ? (
             paying ? (
               <Button
-                title={Number(paying.amount) < existing!.total ? `Record short pay · ${formatMoney(Number(paying.amount) || 0)}` : 'Record payment in full'}
+                title={existing!.fundedAt ? `Record it · reserve ${formatMoney(reserveOf(existing!))} released` : Number(paying.amount) < existing!.total ? `Record short pay · ${formatMoney(Number(paying.amount) || 0)}` : 'Record payment in full'}
                 icon="cash-outline"
                 variant="dark"
                 disabled={!(Number(paying.amount) > 0)}
@@ -74,19 +76,19 @@ export default function InvoicePacket() {
                 }}
               />
             ) : (
-              <Button title="Mark as paid" icon="cash-outline" variant="dark" onPress={() => setPaying({ amount: existing!.total.toFixed(2), note: '' })} />
+              <Button title={existing!.fundedAt ? `Broker paid ${data.settings.factorName || 'the factor'}` : 'Mark as paid'} icon="cash-outline" variant="dark" onPress={() => setPaying({ amount: existing!.total.toFixed(2), note: '' })} />
             )
           ) : undefined
         ) : (
           <Button
             title={
-              data.settings.billingMode === 'direct'
+              data.settings.billingMode === 'direct' || broker?.billDirect
                 ? `Email to ${broker?.name ?? 'the broker'}`
                 : (data.settings.factorMethod ?? 'export') === 'export'
                   ? `Export for ${data.settings.factorName || 'your factor'}`
                   : `Send to ${data.settings.factorName}`
             }
-            icon={data.settings.billingMode !== 'direct' && (data.settings.factorMethod ?? 'export') === 'export' ? 'download-outline' : 'paper-plane'}
+            icon={data.settings.billingMode !== 'direct' && !broker?.billDirect && (data.settings.factorMethod ?? 'export') === 'export' ? 'download-outline' : 'paper-plane'}
             disabled={!r.ready}
             onPress={() => router.push({ pathname: '/send', params: { ids: load.id } })}
           />
@@ -121,7 +123,17 @@ export default function InvoicePacket() {
         <Banner tone="red" title="Not ready to send" body={r.blockers.join(' · ')} action="Fix" onAction={() => router.push(`/load/${load.id}`)} />
       ) : null}
 
-      {paying ? (
+      {voided.map((v) => <Muted key={v.id}>{`${v.number} was voided${v.voidedAt ? ` ${fmtDay(v.voidedAt)}` : ''}: ${v.voidReason ?? ''}`}</Muted>)}
+      {sent && !paying ? <InvoiceFollowUp inv={existing!} broker={broker} factorName={data.settings.factorName} /> : null}
+      {paying && existing!.fundedAt ? (
+        <Card style={{ gap: 10 }}>
+          <Body style={{ fontWeight: '700' }}>The broker paid {data.settings.factorName || 'the factor'}</Body>
+          <Muted>{`${data.settings.factorName || 'The factor'} advanced ${formatMoney(existing!.fundedAmount ?? existing!.total)} already. What comes to you now is the reserve: ${formatMoney(reserveOf(existing!))}.`}</Muted>
+          <Field label="Note (optional)" value={paying.note} onChangeText={(v) => setPaying({ ...paying, note: v })} placeholder="Reserve released on the Dec 20 statement" />
+          {payErr ? <Muted style={{ color: colors.red }}>{payErr}</Muted> : null}
+          <Button small variant="secondary" title="Cancel" style={{ alignSelf: 'flex-start' }} onPress={() => setPaying(null)} />
+        </Card>
+      ) : paying ? (
         <Card style={{ gap: 10 }}>
           <Body style={{ fontWeight: '700' }}>Payment received</Body>
           <Field label="Amount" prefix="$" value={paying.amount} onChangeText={(v) => setPaying({ ...paying, amount: v })} keyboardType="decimal-pad"
@@ -183,4 +195,9 @@ export default function InvoicePacket() {
       <Muted>Readable and signed checks come from the AI review of the POD scan.</Muted>
     </Screen>
   );
+}
+
+/** What the factor still holds: the reserve on the funding notice, or what the advance and fee leave of the total. */
+function reserveOf(i: { total: number; fundedAmount?: number; fundedFee?: number; reserveAmount?: number }) {
+  return i.reserveAmount ?? Math.max(0, Math.round((i.total - (i.fundedAmount ?? i.total) - (i.fundedFee ?? 0)) * 100) / 100);
 }

@@ -20,6 +20,19 @@ export async function matchBroker(companyId: string, r: { brokerMc?: string; bro
   return brokers.find((b) => (mc && norm(b.mc) === mc) || (name && norm(b.name) === name)) as { id: string; name: string; mc: string; email: string } | undefined;
 }
 
+const sameText = (a?: string, b?: string) => (a ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === (b ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Stops between the first pickup and the final delivery. Readers sometimes list the pickup and the delivery again
+ * as stops: one in the same city at the same address (or with no address to tell them apart) is dropped.
+ */
+export function extraStops(r: Pick<RateCon, 'stops' | 'pickupCity' | 'deliveryCity' | 'pickupAddress' | 'deliveryAddress'>) {
+  const repeats = (x: RateCon['stops'][number], city: string, address?: string) =>
+    sameText(x.city, city) && (!x.address || !address || sameText(x.address, address));
+  const out = (r.stops ?? []).filter((x) => !repeats(x, r.pickupCity, r.pickupAddress) && !repeats(x, r.deliveryCity, r.deliveryAddress));
+  return out.length ? out.map((x) => ({ city: x.city, type: x.type, ...(x.address ? { address: x.address } : {}), ...(x.name ? { name: x.name } : {}) })) : undefined;
+}
+
 /**
  * The reader's answer as Book a load's form fields. Appointment times on a rate con are the stop's own local time,
  * so each is read in the stop's time zone (from its state); companyTz is used when the state can't be found.
@@ -35,8 +48,14 @@ export function rateConForm(r: Omit<RateCon, 'cost'>, brokerId?: string, company
       // Plan 07: facility addresses and names, when the rate con prints them.
       pickupAddress: r.pickupAddress || undefined, pickupFacilityName: r.pickupName || undefined,
       deliveryAddress: r.deliveryAddress || undefined, deliveryFacilityName: r.deliveryName || undefined,
+      // For pay and the invoice (fuel surcharge is part of the rate), and for the driver.
+      fuelSurcharge: Number(r.fuelSurcharge) > 0 && Number(r.fuelSurcharge) < Number(r.rate) ? Number(r.fuelSurcharge) : undefined,
+      deliveryNumber: r.deliveryNumber?.trim().slice(0, 40) || undefined,
+      needsEquipment: r.equipment || undefined,
+      temperature: r.temperature?.trim().slice(0, 40) || undefined,
+      notes: r.instructions?.trim().slice(0, 300) || undefined,
     },
-    stops: r.stops?.length ? r.stops.map((x) => ({ city: x.city, type: x.type, ...(x.address ? { address: x.address } : {}), ...(x.name ? { name: x.name } : {}) })) : undefined,
+    stops: extraStops(r),
     lowConfidence: r.lowConfidence,
     // "rules" = read from the PDF's own text, no AI. Otherwise the model that read it.
     source: r.source,
@@ -97,6 +116,8 @@ export function brokerOut(r: any, settings: any) {
   if (b.emailBouncedAt) out.emailBouncedAt = b.emailBouncedAt;
   // Collections (plan 09): payment terms, and authority as Collections shows it.
   out.termsDays = b.termsDays ?? 30;
+  if (b.address) out.address = b.address;
+  out.billDirect = !!b.billDirect;
   // E-signed POD (plan 06): this broker wants the receiver's own paper POD.
   out.needsPaperPod = !!b.needsPaperPod;
   // Tracking link (plan 08): email the broker a live tracking link when the driver picks up.
@@ -282,7 +303,7 @@ export function brokerRoutes(app: Hono<Env>) {
 
   app.post('/brokers/:id/fmcsa-check', officeOnly, async (c) => {
     const s = c.get('session');
-    if (!fmcsaConfigured()) return c.json({ error: 'FMCSA checks are not set up on this server.' }, 501);
+    if (!fmcsaConfigured()) return c.json({ error: 'FMCSA checks aren\'t turned on yet.' }, 501);
     const [b] = await sql`select * from brokers where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
     if (!b) return c.json({ error: 'Not found' }, 404);
     if (!normMc(b.mc)) return c.json({ error: 'Add the broker\'s MC number first.' }, 422);

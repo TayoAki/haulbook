@@ -17,7 +17,12 @@ export class SettleError extends Error {
 // ---------------------------------------------------------------- types
 
 export type PayType = 'employee' | 'contractor' | 'owner_operator';
-export type PayBasis = { kind: 'per_load' | 'per_mile' | 'percent'; rate: number };
+/**
+ * Percent pay and the fuel surcharge (part of the rate): include = percent of the whole rate (the default),
+ * exclude = percent of the line haul only, all = percent of the line haul plus the whole fuel surcharge.
+ */
+export type FscRule = 'include' | 'exclude' | 'all';
+export type PayBasis = { kind: 'per_load' | 'per_mile' | 'percent'; rate: number; fsc?: FscRule };
 export type LineKind = 'load' | 'extra' | 'reimbursement' | 'deduction' | 'adjustment';
 export type DeductionKind = 'advance' | 'escrow' | 'chargeback' | 'recurring' | 'adjustment';
 export const DEDUCTION_KINDS: DeductionKind[] = ['advance', 'escrow', 'chargeback', 'recurring', 'adjustment'];
@@ -111,7 +116,8 @@ export function cleanBasis(v: any): PayBasis | null {
   if (!['per_load', 'per_mile', 'percent'].includes(v.kind)) throw new SettleError(422, 'Pay basis must be per load, per mile or percent.');
   const rate = Number(v.rate);
   if (!(rate >= 0) || (v.kind === 'percent' && rate > 100)) throw new SettleError(422, v.kind === 'percent' ? 'Percent must be between 0 and 100.' : 'Enter a pay rate.');
-  return { kind: v.kind, rate };
+  if (v.fsc !== undefined && v.fsc !== null && !['include', 'exclude', 'all'].includes(v.fsc)) throw new SettleError(422, 'Fuel surcharge must be include, exclude or all.');
+  return v.kind === 'percent' && v.fsc && v.fsc !== 'include' ? { kind: v.kind, rate, fsc: v.fsc } : { kind: v.kind, rate };
 }
 
 /** Driver pay type and default pay basis. Any person on the company can drive (owner-operators sign in as office). */
@@ -131,14 +137,19 @@ export async function setPay(companyId: string, userId: string, b: { payType?: u
 }
 
 /** Driver pay on a load from the driver's default: per load, per mile (load miles) or percent of the line haul. */
-export function payFromBasis(basis: PayBasis | null | undefined, load: { rate?: unknown; miles?: unknown }) {
+export function payFromBasis(basis: PayBasis | null | undefined, load: { rate?: unknown; miles?: unknown; fuelSurcharge?: unknown }) {
   if (!basis) return null;
   if (basis.kind === 'per_load') return r2(basis.rate);
   if (basis.kind === 'per_mile') return Number(load.miles) > 0 ? r2(basis.rate * Number(load.miles)) : null;
-  return Number(load.rate) > 0 ? r2((basis.rate / 100) * Number(load.rate)) : null;
+  const rate = Number(load.rate);
+  if (!(rate > 0)) return null;
+  const fsc = Math.min(Math.max(Number(load.fuelSurcharge) || 0, 0), rate);
+  if (basis.fsc === 'exclude') return r2((basis.rate / 100) * (rate - fsc));
+  if (basis.fsc === 'all') return r2((basis.rate / 100) * (rate - fsc) + fsc);
+  return r2((basis.rate / 100) * rate);
 }
 
-export async function defaultPay(companyId: string, userId: unknown, load: { rate?: unknown; miles?: unknown }) {
+export async function defaultPay(companyId: string, userId: unknown, load: { rate?: unknown; miles?: unknown; fuelSurcharge?: unknown }) {
   if (!userId) return null;
   const [u] = await sql`select "payBasis" from users where id = ${String(userId)} and "companyId" = ${companyId}`;
   return payFromBasis(parse(u?.payBasis), load);

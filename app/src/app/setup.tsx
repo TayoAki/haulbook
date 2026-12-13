@@ -101,7 +101,7 @@ export default function Setup() {
         <Muted>Create your company. It takes a minute, and you can add drivers right after.</Muted>
       ) : (
         <>
-          <Muted>You'll get the setup key from whoever runs your HaulBook server (it's the SETUP_KEY variable on Railway).</Muted>
+          <Muted>Sign-up is by invitation right now. Ask HaulBook support for your setup key.</Muted>
           <Field label="Setup key" value={f.setupKey} onChangeText={set('setupKey')} autoCapitalize="none" secureTextEntry />
         </>
       )}

@@ -25,7 +25,7 @@ export function milesOnCreate(b: any) {
 export async function milesOnPatch(load: any, b: any): Promise<Record<string, unknown>> {
   const touches = 'miles' in b || 'milesSource' in b;
   if (!touches) return {};
-  const [inv] = await sql`select 1 from invoices where "loadId" = ${load.id} and status <> 'draft' limit 1`;
+  const [inv] = await sql`select 1 from invoices where "loadId" = ${load.id} and status not in ('draft', 'void') limit 1`;
   if (inv) throw new MileageError(422, 'Miles are fixed once the invoice is exported or sent.');
   if (!('miles' in b) || (b.miles === load.miles && b.milesSource && b.milesSource !== load.milesSource)) {
     if (b.milesSource === 'here' || b.milesSource === 'routed')
@@ -69,7 +69,7 @@ export async function afterLoadSaved(companyId: string, loadId: string) {
 }
 
 /** Fields a driver may see: miles, never the rate or where the miles came from. */
-export const OFFICE_ONLY_LOAD_FIELDS = ['rate', 'invoiceId', 'rateConMiles', 'routedMiles', 'deadheadMiles', 'deadheadFrom', 'routedAt', 'routeVersion', 'routeHash', 'milesNote', 'milesLocked', 'milesSource'] as const;
+export const OFFICE_ONLY_LOAD_FIELDS = ['rate', 'fuelSurcharge', 'invoiceId', 'rateConMiles', 'routedMiles', 'deadheadMiles', 'deadheadFrom', 'routedAt', 'routeVersion', 'routeHash', 'milesNote', 'milesLocked', 'milesSource'] as const;
 export const driverLoad = (l: Record<string, unknown>) => {
   const out = { ...l };
   for (const k of OFFICE_ONLY_LOAD_FIELDS) delete out[k];

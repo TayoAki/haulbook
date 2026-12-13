@@ -542,6 +542,17 @@ export async function migrate() {
   alter table trucks add column if not exists equipment text;
   alter table loads add column if not exists "needsEquipment" text;
   alter table loads add column if not exists "needsHazmat" boolean not null default false;
+  -- Beta fixes: fuel surcharge kept apart from line haul (pay, invoice), and what the driver needs at delivery.
+  alter table loads add column if not exists "fuelSurcharge" numeric(12,2);
+  alter table loads add column if not exists "deliveryNumber" text;
+  alter table loads add column if not exists temperature text;
+  -- The broker's billing (mailing) address, printed under Bill to on invoices.
+  alter table brokers add column if not exists address text;
+  -- A factoring carrier that bills this one broker directly (by email) instead of through the factor.
+  alter table brokers add column if not exists "billDirect" boolean not null default false;
+  -- Void and reissue: a sent invoice that was wrong keeps its number, marked void; the load is billed again.
+  alter table invoices add column if not exists "voidedAt" timestamptz;
+  alter table invoices add column if not exists "voidReason" text;
   alter table loads add column if not exists "maxHeightCm" integer;
   `);
   await migrateTrackPlan();
@@ -1343,7 +1354,7 @@ async function migrateTrackPlan() {
   `);
 }
 
-const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'fundedFee', 'reserveAmount', 'quantity', 'customerRate', 'driverRate', 'total']);
+const NUMERIC = new Set(['rate', 'driverPay', 'coDriverPay', 'amountPaid', 'fundedAmount', 'fundedFee', 'reserveAmount', 'fuelSurcharge', 'quantity', 'customerRate', 'driverRate', 'total']);
 
 /** Normalise a row: numeric strings -> numbers, Dates -> ISO strings, null -> undefined. */
 export function row<T = any>(r: Record<string, unknown>): T {

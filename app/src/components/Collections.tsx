@@ -81,7 +81,7 @@ export function Collections() {
       </Card>
 
       <Label>Reminders due today ({queue.reminders.length})</Label>
-      {!queue.email ? <Banner tone="amber" title="Email isn't set up" body="Reminders can be reviewed here but not sent until email sending is set up on the server." /> : null}
+      {!queue.email ? <Banner tone="amber" title="Email isn't set up" body="Reminders can be reviewed here but not sent until email sending is turned on." /> : null}
       {queue.reminders.length ? (
         <>
           <Muted>Nothing goes to a broker until you send it. Open a reminder to read or change the email.</Muted>

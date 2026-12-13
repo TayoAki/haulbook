@@ -51,6 +51,15 @@ export function DutyCard() {
   const { duty, busy, err, level, toggle } = useDuty();
   if (!duty?.available) return null;
   const on = duty.onDuty;
+  // A browser can't send location in the background: say so before the driver goes on duty, not after.
+  if (Platform.OS === 'web' && !on) {
+    return (
+      <Card style={{ gap: 6 }}>
+        <Body style={{ fontWeight: '800' }}>{t('Location sharing')}</Body>
+        <Muted>{t('Your company shares truck location while drivers are on duty. Install the HaulBook phone app to go on duty; a browser can\'t send your location.')}</Muted>
+      </Card>
+    );
+  }
   const since = duty.since ? new Date(duty.since).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   return (
     <Card style={[{ gap: 10 }, on && { borderColor: colors.green, borderWidth: 2 }]}>

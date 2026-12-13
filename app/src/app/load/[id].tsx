@@ -41,7 +41,7 @@ export default function LoadDetail() {
   const eldOn = session?.mode === 'live' && session?.role === 'office' && !!data.settings?.integrations.eld?.connected.length;
 
   // Mobbin MD §8 (ZARA stage tracker): every stage from booked to paid, dated where we know it.
-  const inv = data.invoices.find((i) => i.loadId === load.id && i.status !== 'draft');
+  const inv = data.invoices.find((i) => i.loadId === load.id && i.status !== 'draft' && i.status !== 'void');
   const podDoc = data.documents.find((d) => d.loadId === load.id && d.type === 'pod');
   const stages = loadStages(load, { paperworkAt: r.ready || inv ? podDoc?.uploadedAt ?? null : null, invoicedAt: inv?.sentAt ?? inv?.exportedAt ?? null, paidAt: inv?.paidAt ?? null });
   const current = stages.reduce((n, s, i) => (s.done ? i : n), 0);

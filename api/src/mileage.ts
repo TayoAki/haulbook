@@ -267,7 +267,7 @@ async function withTimeout(companyId: string, input: RouteInput, settings: any):
 
 /** Is the load's invoice out of draft (exported, sent or paid)? Then its miles are fixed. */
 async function invoiceLocked(loadId: string) {
-  const [i] = await sql`select 1 from invoices where "loadId" = ${loadId} and status <> 'draft' limit 1`;
+  const [i] = await sql`select 1 from invoices where "loadId" = ${loadId} and status not in ('draft', 'void') limit 1`;
   return !!i;
 }
 

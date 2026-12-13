@@ -85,8 +85,8 @@ const keys = () => keyring(env.qbo.tokenKey, env.qbo.tokenKeyPrevious);
 
 /** Why Connect is off on this server, in plain words. null = ready. */
 export function setupProblem() {
-  if (!env.qbo.clientId || !env.qbo.clientSecret || !env.publicUrl) return 'QuickBooks is not set up on this server yet.';
-  if (!keys().current) return 'QuickBooks is not set up on this server yet (the token encryption key is missing).';
+  if (!env.qbo.clientId || !env.qbo.clientSecret || !env.publicUrl) return 'QuickBooks isn\'t available yet.';
+  if (!keys().current) return 'QuickBooks isn\'t available yet.';
   return null;
 }
 

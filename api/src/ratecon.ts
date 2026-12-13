@@ -27,6 +27,28 @@ export interface RateConFields {
   pickupName?: string;
   deliveryAddress?: string;
   deliveryName?: string;
+  /** Fuel surcharge included in rate (dollars), 0 when the rate con doesn't split it out. */
+  fuelSurcharge?: number;
+  /** For the driver: the consignee's delivery / appointment number, trailer type, reefer setting and special instructions. */
+  deliveryNumber?: string;
+  equipment?: Equipment | '';
+  temperature?: string;
+  instructions?: string;
+}
+
+export const EQUIPMENT_TYPES = ['van', 'reefer', 'flatbed', 'step_deck', 'tanker', 'power_only', 'other'] as const;
+export type Equipment = (typeof EQUIPMENT_TYPES)[number];
+
+/** "Reefer 53'", "53' Dry Van", "Step deck" as one of the equipment types (truck match uses the same list). */
+export function equipmentFrom(text: string): Equipment | '' {
+  const t = text.toLowerCase();
+  if (/reefer|refrigerat|temp(?:erature)?[- ]controlled/.test(t)) return 'reefer';
+  if (/step\s*-?\s*deck|drop\s*deck/.test(t)) return 'step_deck';
+  if (/flat\s*-?\s*bed/.test(t)) return 'flatbed';
+  if (/tanker/.test(t)) return 'tanker';
+  if (/power\s*-?\s*only/.test(t)) return 'power_only';
+  if (/\bvan\b|dry\s*van/.test(t)) return 'van';
+  return '';
 }
 
 const STREET = /^\s*(\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.' -]{2,40}?\b(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Hwy|Highway|Pkwy|Parkway|Ln|Lane|Way|Ct|Court|Pl|Place|Cir|Circle|Trl|Trail|Fwy|Freeway|Loop|Pike|Row|Sq)\b\.?(?:\s+(?:N|S|E|W|NE|NW|SE|SW))?(?:,?\s*(?:Suite|Ste|Unit|Bldg|Dock|#)\s*[A-Za-z0-9-]+)?)\s*,?\s*$/i;
@@ -172,6 +194,16 @@ export function parseRateCon(text: string, carrierMc = '', carrierCompany = ''):
   if (weight) f.weightLbs = amt(weight[1]);
   const commodity = flat.match(/\bCommodity\s*:?\s*([A-Za-z][A-Za-z ]{2,30}?)(?=\s*(?:[·,;]|Weight|\d|$))/i);
   if (commodity) f.commodity = commodity[1].trim();
+
+  // Fuel surcharge printed as its own line under the total: part of the rate, kept apart for pay and the invoice.
+  const fsc = flat.match(/\bFuel\s*(?:Surcharge|SC)\b\s*:?\s*\$\s?([\d,]+(?:\.\d{2})?)/i);
+  if (fsc && f.rate && amt(fsc[1]) > 0 && amt(fsc[1]) < f.rate) f.fuelSurcharge = amt(fsc[1]);
+  const del = flat.match(/\b(?:Delivery|Del|Consignee|Appt|Appointment)\s*(?:#|No\.?|Number)\s*:?\s*([A-Z0-9][A-Z0-9-]{2,20})\b/i);
+  if (del) f.deliveryNumber = del[1].toUpperCase();
+  const equip = flat.match(/\b(?:Equipment|Trailer(?:\s*type)?)\s*:\s*(.{2,30})/);
+  if (equip) f.equipment = equipmentFrom(equip[1]);
+  const temp = flat.match(/\b(?:set at|temp(?:erature)?\s*:?|maintain)\s*(-?\d{1,2})\s*°?\s*F\b/i);
+  if (temp) { f.temperature = `${temp[1]}°F`; if (!f.equipment) f.equipment = 'reefer'; }
   return f;
 }
 

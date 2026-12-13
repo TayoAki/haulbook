@@ -12,7 +12,8 @@ export default function EndOfDay() {
   const missing = data.loads.filter((l) => l.status === 'delivered' && readinessOf(l).missingDocs.length);
   const sent = data.invoices.filter((i) => i.sentAt && sameDay(i.sentAt, today));
   const tomorrow = new Date(today.getTime() + 864e5);
-  const pickups = data.loads.filter((l) => sameDay(l.pickupAt, tomorrow));
+  // Only loads still waiting to be picked up (a load moved forward early isn't tomorrow's pickup).
+  const pickups = data.loads.filter((l) => l.status === 'booked' && sameDay(l.pickupAt, tomorrow));
 
   return (
     <Screen>

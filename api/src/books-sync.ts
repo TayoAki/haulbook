@@ -46,7 +46,8 @@ const day = (v: unknown, tz: string) => localDay(v instanceof Date ? v : String(
 
 /** The ledger components of one invoice (accrual basis). */
 export function invoiceComponents(i: InvoiceRow, billingMode: string, tz: string, today: string): Component[] {
-  if (i.status === 'draft') return [];
+  // A voided invoice (void and reissue) never happened in the books: what it posted is reversed.
+  if (i.status === 'draft' || i.status === 'void') return [];
   const dims = { truckId: i.truckId ?? null, loadId: i.loadId, driverId: i.driverId ?? null };
   const label = `Invoice ${i.number}${i.loadNumber ? ` · load ${i.loadNumber}` : ''}`;
   const out: Component[] = [];

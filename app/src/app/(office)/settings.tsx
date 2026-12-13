@@ -37,7 +37,7 @@ export default function Settings() {
   // Intuit's reconnect link opens Settings with ?quickbooks=reconnect.
   const reconnectLink = useLocalSearchParams<{ quickbooks?: string }>().quickbooks === 'reconnect';
   const s = data.settings;
-  const [company, setCompany] = useState({ name: s?.companyName ?? '', mc: s?.mcNumber ?? '' });
+  const [company, setCompany] = useState({ name: s?.companyName ?? '', mc: s?.mcNumber ?? '', address: s?.companyAddress ?? '', phone: s?.companyPhone ?? '', remit: s?.remitInstructions ?? '' });
   const [factorEmail, setFactorEmail] = useState(s?.factorEmail ?? '');
   const [factorName, setFactorName] = useState(s?.factorName ?? '');
   const [checks, setChecks] = useState({ days: String(s?.brokerChecks?.recheckDays ?? 30), url: s?.brokerChecks?.factorCreditUrl ?? '' });
@@ -65,12 +65,12 @@ export default function Settings() {
   useEffect(() => { if (session?.mode === 'live') getApi().emailStatus().then(setMailStatus).catch(() => {}); }, [session?.token]);
   useEffect(() => {
     if (s) {
-      setCompany({ name: s.companyName, mc: s.mcNumber });
+      setCompany({ name: s.companyName, mc: s.mcNumber, address: s.companyAddress ?? '', phone: s.companyPhone ?? '', remit: s.remitInstructions ?? '' });
       setFactorEmail(s.factorEmail);
       setFactorName(s.factorName ?? '');
       setChecks({ days: String(s.brokerChecks?.recheckDays ?? 30), url: s.brokerChecks?.factorCreditUrl ?? '' });
     }
-  }, [s?.companyName, s?.mcNumber, s?.factorEmail, s?.factorName, s?.brokerChecks?.recheckDays, s?.brokerChecks?.factorCreditUrl]);
+  }, [s?.companyName, s?.mcNumber, s?.companyAddress, s?.companyPhone, s?.remitInstructions, s?.factorEmail, s?.factorName, s?.brokerChecks?.recheckDays, s?.brokerChecks?.factorCreditUrl]);
   if (!s) return null;
   // Track plan: tracking-only settings.
   if (isTrackOffice(data.plan)) return <TrackOfficeSettings />;
@@ -116,8 +116,16 @@ export default function Settings() {
           <Field style={wide ? { flex: 2 } : undefined} label="Carrier name (on invoices)" value={company.name} onChangeText={(v) => setCompany({ ...company, name: v })} />
           <Field style={wide ? { flex: 1 } : undefined} label="MC number" value={company.mc} onChangeText={(v) => setCompany({ ...company, mc: v })} />
         </View>
+        <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
+          <Field style={wide ? { flex: 2 } : undefined} label="Mailing address (on invoices)" value={company.address} onChangeText={(v) => setCompany({ ...company, address: v })} multiline placeholder={'4120 Commerce St\nDallas, TX 75226'} />
+          <Field style={wide ? { flex: 1 } : undefined} label="Billing phone" value={company.phone} onChangeText={(v) => setCompany({ ...company, phone: v })} keyboardType="phone-pad" placeholder="(214) 555-0100" />
+        </View>
+        {s.billingMode === 'direct' ? (
+          <Field label="How brokers pay you (on invoices)" value={company.remit} onChangeText={(v) => setCompany({ ...company, remit: v })} multiline
+            placeholder={'ACH: First National Bank, routing 111000025, account ending 4321\nChecks: mail to the address above'} hint="Printed under How to pay on every invoice you email to a broker." />
+        ) : null}
         <Button small variant="secondary" title="Save company" style={{ alignSelf: 'flex-start' }} loading={busy === 'co'}
-          onPress={() => run('co', () => updateSettings({ companyName: company.name, mcNumber: company.mc }), 'Company saved.')} />
+          onPress={() => run('co', () => updateSettings({ companyName: company.name, mcNumber: company.mc, companyAddress: company.address.trim(), companyPhone: company.phone.trim(), remitInstructions: company.remit.trim() }), 'Company saved.')} />
       </Card>
 
       <SectionTitle title="Invoicing" />
@@ -146,6 +154,11 @@ export default function Settings() {
       <SectionTitle title="GPS arrival times" />
       <GpsSettingsCard s={s} save={updateSettings} />
       <TrackingSettingsCard s={s} save={updateSettings} />
+      <Card style={{ paddingVertical: 0 }}>
+        <Row label="Share location while on duty" icon="phone-portrait-outline"
+          sub="Trucks without an ELD show on the Map from the driver's phone, only while the driver is on duty. Drivers need the HaulBook phone app for this."
+          right={<Toggle label="Share location while on duty" value={!!s.shareOnDuty} onChange={(v) => run('duty', () => updateSettings({ shareOnDuty: v }), v ? 'Drivers can go on duty in the app now.' : 'Phone location sharing is off. Every driver went off duty.')} />} last />
+      </Card>
 
       <SectionTitle title="Truck miles" />
       <TruckMilesSettings settings={s} wide={wide} save={updateSettings} />
@@ -189,7 +202,7 @@ export default function Settings() {
           <>
             <Field label="Factor's submission email" value={factorEmail} onChangeText={setFactorEmail} autoCapitalize="none" keyboardType="email-address" placeholder="schedules@yourfactor.com" />
             <Button small variant="secondary" title="Save email" style={{ alignSelf: 'flex-start' }} loading={busy === 'fe'} onPress={() => run('fe', () => updateSettings({ factorEmail }), 'Factor email saved.')} />
-            {live && s.integrations.email === false ? <Muted style={{ color: colors.amber }}>The server can't send email yet (RESEND_API_KEY isn't set on Railway).</Muted> : null}
+            {live && s.integrations.email === false ? <Muted style={{ color: colors.amber }}>Sending email isn't turned on yet. Export the packets instead, or contact HaulBook support.</Muted> : null}
           </>
         ) : (
           <>
@@ -243,7 +256,7 @@ export default function Settings() {
                   onAction={() => { setRotateAsk(false); run('rot', rotateInboundAddress, 'New address made. Update your forwarding.'); }} />
               ) : null}
               {s.inboundEmail.retired.length ? <Muted>Retired: {s.inboundEmail.retired.map((r) => r.address).join(', ')}</Muted> : null}
-              {!s.inboundEmail.enabled ? <Muted style={{ color: colors.amber }}>Receiving isn't fully set up on the server yet (Resend webhook secret or API key).</Muted> : null}
+              {!s.inboundEmail.enabled ? <Muted style={{ color: colors.amber }}>Receiving rate con emails isn't turned on yet.</Muted> : null}
               <Body style={{ fontWeight: '700' }}>Gmail</Body>
               <Muted>Settings → Forwarding and POP/IMAP → Add a forwarding address → paste the address. A "Confirm Gmail forwarding" card shows up on Today: open its link. Then make a filter (for example, from your brokers, has attachment) → Forward it to this address.</Muted>
               <Body style={{ fontWeight: '700' }}>Outlook</Body>
@@ -269,7 +282,7 @@ export default function Settings() {
               right={<Toggle value={s.driverEmail.alsoEmailRequests} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, alsoEmailRequests: v } })} />} last />
           </View>
           <Muted>Add each driver's email on the Drivers page. Replies are in English or Spanish, set per driver.</Muted>
-          {!s.driverEmail.available ? <Muted style={{ color: colors.amber }}>Email in and out isn't fully set up on the server yet, so nothing is filed or sent.</Muted> : null}
+          {!s.driverEmail.available ? <Muted style={{ color: colors.amber }}>Driver email isn't turned on yet, so nothing is filed or sent.</Muted> : null}
           {wide ? null : <Button small variant="ghost" title="Drivers" icon="people-outline" style={{ alignSelf: 'flex-start' }} onPress={() => router.push('/drivers')} />}
         </Card>
       ) : null}
@@ -283,7 +296,7 @@ export default function Settings() {
         </View>
         <Button small variant="secondary" title="Save broker checks" style={{ alignSelf: 'flex-start' }} loading={busy === 'bc'}
           onPress={() => run('bc', () => updateSettings({ brokerChecks: { ...s.brokerChecks!, recheckDays: Number(checks.days) || 30, factorCreditUrl: checks.url.trim() } }), 'Broker checks saved.')} />
-        <Muted>{s.integrations.fmcsa ? 'FMCSA authority is checked when you add a broker, when a rate con is read, and weekly for brokers with open loads.' : 'FMCSA checks are off on this server (needs FMCSA_WEBKEY).'}</Muted>
+        <Muted>{s.integrations.fmcsa ? 'FMCSA authority is checked when you add a broker, when a rate con is read, and weekly for brokers with open loads.' : 'FMCSA authority checks aren\'t turned on yet. Check new brokers on the FMCSA website meanwhile.'}</Muted>
       </Card>
 
       <SectionTitle title="Office team" />
@@ -330,7 +343,7 @@ export default function Settings() {
           onPress={() => router.push('/eld')}
         />
         <GroupLabel text="Accounting" />
-        <QuickBooksRows s={s} live={live} wide={wide} />
+        {s.integrations.quickbooksComingSoon && !s.integrations.quickbooks ? null : <QuickBooksRows s={s} live={live} wide={wide} />}
         <GroupLabel text="Fuel and routing" />
         <Row label="Fuel cards" sub="Link cards to drivers, import statements, fuel off owner-operator pay" icon="card-outline" onPress={() => router.push('/fuel-cards')} />
         <Row label="Routes" sub="Daily multi-drop routes, stop order, fuel and toll costs" icon="git-network-outline" onPress={() => router.push('/routes')} />

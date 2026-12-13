@@ -8,7 +8,7 @@ export function basisLabel(b?: PayBasis) {
   if (!b) return 'Set on each load';
   if (b.kind === 'per_load') return `$${b.rate} per load`;
   if (b.kind === 'per_mile') return `$${b.rate} per mile`;
-  return `${b.rate}% of line haul`;
+  return `${b.rate}% of line haul${b.fsc === 'exclude' ? ', fuel surcharge kept' : b.fsc === 'all' ? ' + all of the fuel surcharge' : ''}`;
 }
 
 /** YYYY-MM-DD arithmetic in UTC (pay weeks are calendar days, not instants). */

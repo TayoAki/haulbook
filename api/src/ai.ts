@@ -134,10 +134,15 @@ const rateConPrompt = (today: Date) => `This is a freight broker's rate confirma
 Rules:
 - loadNumber: the broker's load / order / shipment number.
 - pickupNumber: the shipper's pickup / PU / confirmation number (not the load number). Empty string if none.
-- Cities as "City, ST". pickupCity is the first pickup, deliveryCity the final delivery; any stops in between go in stops, in order.
+- Cities as "City, ST". pickupCity is the first pickup, deliveryCity the final delivery; any stops in between go in stops, in order. Never repeat the first pickup or the final delivery in stops: a two-stop load has stops = [].
 - pickupAddress / deliveryAddress and each stop's address: the facility's street address as printed, "Street, City, ST ZIP". pickupName / deliveryName and each stop's name: the shipper / consignee / facility name. "" if not printed; never the broker's own office address.
 - pickupAt / deliveryAt: the scheduled appointment as local time "YYYY-MM-DDTHH:mm" (no timezone). If only a date, use 08:00. Today is ${today.toISOString().slice(0, 10)}; infer the year from it.
 - rate: the total agreed carrier pay in US dollars, all in (line haul plus fuel if it is part of the agreed total). Never a detention, layover, TONU or penalty amount.
+- fuelSurcharge: the fuel surcharge in dollars when the rate con lists it as its own line that is part of the total rate; 0 if not listed separately.
+- deliveryNumber: the consignee's delivery / appointment / PO number the driver gives at delivery (not the load or pickup number). "" if none.
+- equipment: the trailer type required: van, reefer, flatbed, step_deck, tanker, power_only or other. "" if not stated.
+- temperature: for reefer loads, the setting as printed, like "34°F" or "-10°F to 0°F". "" if none.
+- instructions: up to 300 characters of instructions the driver must follow (check-in calls, tarps, seals, lumper, no-touch, appointment rules). Not payment, invoicing or legal terms. "" if none.
 - Use "" or 0 for anything the document does not state.
 - lowConfidence: list every field you guessed, inferred, or could not read clearly.`;
 
@@ -150,10 +155,11 @@ const RATE_CON_SCHEMA = {
     pickupCity: str, pickupAt: str, deliveryCity: str, deliveryAt: str,
     rate: num, miles: num, commodity: str, weightLbs: num,
     pickupAddress: str, pickupName: str, deliveryAddress: str, deliveryName: str,
+    fuelSurcharge: num, deliveryNumber: str, equipment: { type: 'string', enum: ['', 'van', 'reefer', 'flatbed', 'step_deck', 'tanker', 'power_only', 'other'] }, temperature: str, instructions: str,
     stops: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { city: str, type: { type: 'string', enum: ['pickup', 'delivery'] }, address: str, name: str }, required: ['city', 'type', 'address', 'name'] } },
     lowConfidence: { type: 'array', items: { type: 'string', enum: [...FIELDS] } },
   },
-  required: ['loadNumber', 'pickupNumber', 'brokerName', 'brokerEmail', 'brokerMc', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'miles', 'commodity', 'weightLbs', 'pickupAddress', 'pickupName', 'deliveryAddress', 'deliveryName', 'stops', 'lowConfidence'],
+  required: ['loadNumber', 'pickupNumber', 'brokerName', 'brokerEmail', 'brokerMc', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'miles', 'commodity', 'weightLbs', 'pickupAddress', 'pickupName', 'deliveryAddress', 'deliveryName', 'fuelSurcharge', 'deliveryNumber', 'equipment', 'temperature', 'instructions', 'stops', 'lowConfidence'],
 };
 
 /** Map validate()'s field names onto the form's. */

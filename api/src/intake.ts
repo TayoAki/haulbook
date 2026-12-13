@@ -332,7 +332,7 @@ export function officeRoutes(app: Hono<Env>, demoReading: () => any) {
 
   app.post('/settings/inbound-address/rotate', officeOnly, async (c) => {
     const s = c.get('session');
-    if (!env.inboundDomain) return c.json({ error: 'Rate cons by email is not set up on the server (INBOUND_EMAIL_DOMAIN).' }, 501);
+    if (!env.inboundDomain) return c.json({ error: 'Rate cons by email isn\'t turned on yet.' }, 501);
     if (s.companyId === DEMO_CO) return c.json(await inboundInfo(s.companyId));
     return c.json(await rotateAddress(s.companyId));
   });

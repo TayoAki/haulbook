@@ -163,6 +163,10 @@ export interface Broker {
   name: string;
   email: string;
   mc: string;
+  /** Billing (mailing) address, printed under Bill to on invoices. */
+  address?: string;
+  /** A factoring company that bills this broker itself: invoices are emailed to the broker, not sent to the factor. */
+  billDirect?: boolean;
   /** The last invoice email to this billing address bounced. Cleared when the email is changed. */
   emailBouncedAt?: string;
   dot?: string;
@@ -332,6 +336,12 @@ export interface Load {
   commodity?: string;
   weightLbs?: number;
   notes?: string;
+  /** Part of the rate: shown as its own invoice line; percent pay can leave it out or pass it through. */
+  fuelSurcharge?: number;
+  /** The consignee's delivery / appointment number, for the driver. */
+  deliveryNumber?: string;
+  /** Reefer setting, e.g. "34°F". */
+  temperature?: string;
   /** Truck match: what the load needs. Blank = not known (no check). Max height is checked against the truck's routing height. */
   needsEquipment?: Equipment | null;
   needsHazmat?: boolean;
@@ -594,7 +604,7 @@ export interface PaperworkRequest {
 export interface LoadStop { city: string; type: 'pickup' | 'delivery'; at?: string; ref?: string; facilityId?: string; /** write-only: matched to a facility */ address?: string; name?: string }
 
 /** draft → exported (downloaded for the factor's portal) → sent (submitted) → paid. Funded is tracked on its own. */
-export type InvoiceStatus = 'draft' | 'exported' | 'sent' | 'paid';
+export type InvoiceStatus = 'draft' | 'exported' | 'sent' | 'paid' | 'void';
 
 export interface InvoiceLine {
   label: string;
@@ -610,6 +620,9 @@ export interface Invoice {
   lines: InvoiceLine[];
   total: number;
   status: InvoiceStatus;
+  /** Void and reissue. */
+  voidedAt?: string;
+  voidReason?: string;
   exportedAt?: string;
   /** Submitted to the factor (or emailed to the broker). */
   sentAt?: string;
@@ -738,6 +751,10 @@ export interface Settings {
   /** Plan 07: "GPS arrival times" for the company (off by default), and the visit rules. */
   gpsArrival?: boolean;
   /** Track plan: drivers' phones share location while on duty, no load needed. */
+  /** On invoices: the company's mailing address, billing phone, and how brokers pay it (billing directly). */
+  companyAddress?: string;
+  companyPhone?: string;
+  remitInstructions?: string;
   shareOnDuty?: boolean;
   gps?: GpsSettings;
   /** Plan 08: "Broker tracking links" (off by default). map / email: set up on the server. */
@@ -808,7 +825,9 @@ export interface QuickBooksMapping {
 // ---------------------------------------------------------------- driver settlements (plan 10)
 
 export type PayType = 'employee' | 'contractor' | 'owner_operator';
-export interface PayBasis { kind: 'per_load' | 'per_mile' | 'percent'; rate: number }
+/** Percent pay and the fuel surcharge: include = % of the whole rate, exclude = % of line haul only, all = % of line haul + the whole surcharge. */
+export type FscRule = 'include' | 'exclude' | 'all';
+export interface PayBasis { kind: 'per_load' | 'per_mile' | 'percent'; rate: number; fsc?: FscRule }
 export interface SettlementSettings { enabled: boolean; podRequired: boolean; weekStartsOn: number }
 export type StatementLineKind = 'load' | 'extra' | 'reimbursement' | 'deduction' | 'adjustment';
 export interface StatementLine {

@@ -25,7 +25,7 @@ const TAB_NAMES: Record<Tab, string> = { ready: 'Ready', missing: 'Needs work', 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
   const wide = useWide();
-  const { data, readinessOf, markPaid, markFunded, syncQuickBooks, resendInvoice, session, refresh } = useStore();
+  const { data, readinessOf, markPaid, syncQuickBooks, resendInvoice, session, refresh } = useStore();
   const clearFactorProblem = async (invoiceId: string) => {
     if (session?.mode !== 'live' || !session.token) throw new Error('This needs the live server.');
     await factorApi.clearProblem(session.token, invoiceId);
@@ -208,7 +208,7 @@ export default function Billing() {
                       <Link label="Mark submitted" busy={rowBusy === `s${inv.id}`} onPress={() => router.push({ pathname: '/submitted', params: { ids: inv.id } })} />
                     ) : null}
                     {inv.status === 'sent' && !inv.fundedAt && data.settings.billingMode !== 'direct' ? (
-                      <Link label="Mark funded" busy={rowBusy === `f${inv.id}`} onPress={() => act(`f${inv.id}`, () => markFunded(inv.id))} />
+                      <Link label="Record funding" onPress={() => router.push(`/invoice/${inv.loadId}`)} />
                     ) : null}
                     {inv.sentVia === 'broker_email' && (inv.emailStatus?.status === 'bounced' || inv.emailStatus?.status === 'failed') ? (
                       <Link label="Fix email and resend" busy={rowBusy === `r${inv.id}`} onPress={() => {
@@ -218,6 +218,7 @@ export default function Billing() {
                       }} />
                     ) : null}
                     {inv.factorProblem ? <Link label="Clear problem" busy={rowBusy === `c${inv.id}`} onPress={() => act(`c${inv.id}`, () => clearFactorProblem(inv.id))} /> : null}
+                    {inv.status === 'void' ? <Muted>{`Void: ${inv.voidReason ?? ''}`}</Muted> : null}
                     {inv.status === 'sent' ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => act(`p${inv.id}`, () => markPaid(inv.id))} /> : null}
                     {data.settings.integrations.quickbooks && qb !== 'synced' && inv.qboErrorCode !== 'number_clash' ? (
                       <Link label={qb === 'error' ? 'Retry QuickBooks' : 'Sync to QuickBooks'} busy={rowBusy === `q${inv.id}`} onPress={() => act(`q${inv.id}`, () => syncQuickBooks(inv.id))} />
@@ -259,6 +260,8 @@ function emailPill(st: NonNullable<Invoice['emailStatus']>['status']): { label: 
 function statusPill(inv: Invoice): { label: string; tone: 'green' | 'amber' | 'blue' | 'neutral' } {
   if (inv.status === 'paid') return { label: inv.amountPaid !== undefined && inv.amountPaid < inv.total ? `Paid ${formatMoney(inv.amountPaid)} (short)` : 'Paid', tone: 'green' };
   if (inv.status === 'exported') return { label: 'Exported · upload pending', tone: 'amber' };
+  if (inv.status === 'void') return { label: 'Void', tone: 'neutral' };
+  if (inv.sentVia === 'broker_email') return { label: 'Awaiting broker payment', tone: 'amber' };
   return { label: inv.fundedAt ? 'Awaiting broker payment' : 'Submitted · awaiting funding', tone: 'amber' };
 }
 

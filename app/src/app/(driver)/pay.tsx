@@ -32,7 +32,10 @@ export default function Pay() {
   const approved = data.accessorials.filter((a) => thisWeek.has(a.loadId) && a.status === 'approved' && a.payDriver);
   const pending = data.accessorials.filter((a) => allMine.has(a.loadId) && a.status === 'pending');
   const loadPay = mine.reduce((s, l) => s + myPay(l), 0);
-  const extraPay = approved.reduce((s, a) => s + myExtra(a), 0);
+  // Lumper and fuel are money paid back, not pay: shown apart, as on the statement.
+  const payback = (a: Accessorial) => a.type === 'fuel' || a.type === 'lumper';
+  const extraPay = approved.filter((a) => !payback(a)).reduce((s, a) => s + myExtra(a), 0);
+  const paidBack = approved.filter(payback).reduce((s, a) => s + myExtra(a), 0);
   // IFTA (plan 12): fuel the driver paid for, waiting for the office or to be paid back.
   const fuelOn = !!data.settings?.ifta;
   const [fuel, setFuel] = useState<FuelPurchase[]>([]);
@@ -44,9 +47,9 @@ export default function Pay() {
   return (
     <Screen safeTop>
       <Muted style={{ marginTop: 4 }}>{t('This week so far')}</Muted>
-      <H1>{formatMoney(loadPay + extraPay)}</H1>
+      <H1>{formatMoney(loadPay + extraPay + paidBack)}</H1>
       <Muted>{t('Week of')} {monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – {addDays(monday, 6).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Muted>
-      <Muted>{t('Load pay')} {formatMoney(loadPay)} · {t('extras')} {formatMoney(extraPay)}</Muted>
+      <Muted>{[`${t('Load pay')} ${formatMoney(loadPay)}`, extraPay ? `${t('extras')} ${formatMoney(extraPay)}` : '', paidBack ? `${t('paid back')} ${formatMoney(paidBack)}` : ''].filter(Boolean).join(' · ')}</Muted>
 
       <SectionTitle title={`${t('Delivered this week')} · ${mine.length}`} />
       <Card style={{ paddingVertical: 0 }}>

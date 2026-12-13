@@ -106,6 +106,8 @@ export default function Drivers() {
     }
   }
 
+  // The company's trucks (in service): the driver's truck is picked, not typed, so it matches Trucks and the Map.
+  const trucks = (data.trucks ?? []).filter((t) => t.active !== false);
   const form = adding ? (
     <Card style={{ gap: 12 }}>
       <Body style={{ fontWeight: '700' }}>New driver</Body>
@@ -113,8 +115,14 @@ export default function Drivers() {
         <Field style={wide ? { flex: 1 } : undefined} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
         <Field style={wide ? { flex: 1 } : undefined} label="Phone (their sign-in)" value={f.phone} onChangeText={(v) => setF({ ...f, phone: v })} keyboardType="phone-pad" />
         <Field style={wide ? { flex: 1 } : undefined} label="PIN (4–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
-        <Field style={wide ? { flex: 1 } : undefined} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" />
+        {trucks.length ? null : <Field style={wide ? { flex: 1 } : undefined} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" hint="Add trucks on the Trucks page to pick from a list." />}
       </View>
+      {trucks.length ? (
+        <>
+          <Muted>Truck</Muted>
+          <Chips<string> value={f.truck} onChange={(v) => setF({ ...f, truck: v })} options={[{ value: '', label: 'None yet' }, ...trucks.map((t) => ({ value: t.unit, label: t.unit }))]} />
+        </>
+      ) : null}
       <Field label="Email (optional)" value={f.email} onChangeText={(v) => setF({ ...f, email: v })} autoCapitalize="none" keyboardType="email-address" placeholder="driver@gmail.com"
         hint="Photos they email from this address to your HaulBook address are filed on their load." />
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}

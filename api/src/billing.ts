@@ -91,7 +91,11 @@ const shortCity = (c: string) => c.split(',').slice(0, 2).join(',').trim();
 export interface Line { label: string; detail?: string; amount: number; kind: 'linehaul' | 'accessorial' }
 
 export function buildInvoiceLines(load: any, accessorials: any[]): Line[] {
-  const lines: Line[] = [{ kind: 'linehaul', label: 'Line haul', detail: `${shortCity(load.pickupCity)} → ${shortCity(load.deliveryCity)}`, amount: load.rate }];
+  // A fuel surcharge on the rate con is part of the rate: shown as its own line, the line haul is the rest.
+  const rate = Number(load.rate);
+  const fsc = Number(load.fuelSurcharge) > 0 && Number(load.fuelSurcharge) < rate ? Math.round(Number(load.fuelSurcharge) * 100) / 100 : 0;
+  const lines: Line[] = [{ kind: 'linehaul', label: 'Line haul', detail: `${shortCity(load.pickupCity)} → ${shortCity(load.deliveryCity)}`, amount: fsc ? Math.round((rate - fsc) * 100) / 100 : load.rate }];
+  if (fsc) lines.push({ kind: 'linehaul', label: 'Fuel surcharge', amount: fsc });
   for (const a of accessorials) {
     if (a.loadId !== load.id || a.status !== 'approved' || !a.billCustomer) continue;
     const amt = Math.round(a.quantity * a.customerRate * 100) / 100;

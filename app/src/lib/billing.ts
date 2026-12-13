@@ -108,14 +108,17 @@ export function describeAccessorial(a: Accessorial): string {
 
 /** Invoice lines: line haul + every approved accessorial billed to the customer. */
 export function buildInvoiceLines(load: Load, accessorials: Accessorial[]): InvoiceLine[] {
+  // A fuel surcharge (part of the rate) is its own line; the line haul is the rest. Same as the server's invoice.
+  const fsc = Number(load.fuelSurcharge) > 0 && Number(load.fuelSurcharge) < load.rate ? Math.round(Number(load.fuelSurcharge) * 100) / 100 : 0;
   const lines: InvoiceLine[] = [
     {
       kind: 'linehaul',
       label: 'Line haul',
       detail: `${shortCity(load.pickupCity)} → ${shortCity(load.deliveryCity)}`,
-      amount: load.rate,
+      amount: fsc ? Math.round((load.rate - fsc) * 100) / 100 : load.rate,
     },
   ];
+  if (fsc) lines.push({ kind: 'linehaul', label: 'Fuel surcharge', amount: fsc });
   for (const a of accessorials) {
     if (a.loadId !== load.id || a.status !== 'approved' || !a.billCustomer) continue;
     const amt = customerAmount(a);

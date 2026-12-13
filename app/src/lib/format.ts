@@ -84,4 +84,4 @@ export const bookedFromLabel = (source: LoadSource) =>
 
 /** Short label for how a rate con was read. */
 export const rateConSourceLabel = (source?: string) =>
-  !source ? '' : source === 'rules' ? "Read from the PDF's text" : source === 'sample' ? 'Sample reading (demo)' : `Read by AI (${source.split('/').pop()})`;
+  !source ? '' : source === 'rules' ? "Read from the PDF's text" : source === 'sample' ? 'Sample reading (demo)' : 'Read by AI';

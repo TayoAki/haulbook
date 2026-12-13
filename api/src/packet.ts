@@ -13,8 +13,8 @@ const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigi
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/Chicago' }) : '-');
 
 interface PacketInput {
-  company: { name: string; mcNumber: string; factorName: string };
-  broker?: { name: string; email: string; mc: string };
+  company: { name: string; mcNumber: string; factorName: string; address?: string; phone?: string; remitInstructions?: string; direct?: boolean };
+  broker?: { name: string; email: string; mc: string; address?: string | null; termsDays?: number };
   load: { loadNumber: string; pickupNumber: string; pickupCity: string; deliveryCity: string; pickupAt: string; deliveredAt?: string; deliveryAt: string };
   invoice: { number: string; lines: Line[]; total: number; date: string };
   /** rate con pages first, then POD pages */
@@ -158,6 +158,16 @@ function drawDetention(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInp
   t('Times and positions were recorded by the HaulBook driver app on the driver\'s phone.', L, 60, 9, font, grey);
 }
 
+/** "MC 1234567" whether the number was typed with or without "MC". */
+const mcText = (mc?: string | null) => (!mc?.trim() ? '' : /^\s*mc\b/i.test(mc) ? mc.trim() : `MC ${mc.trim()}`);
+/** Simple word wrap by characters (the invoice font is close to fixed width at 9.5 pt). */
+const wrap = (s: string, n: number) => s.split('\n').flatMap((para) => {
+  const out: string[] = []; let cur = '';
+  for (const w of para.split(/\s+/)) { if ((cur + ' ' + w).trim().length > n) { if (cur) out.push(cur); cur = w; } else cur = (cur + ' ' + w).trim(); }
+  if (cur) out.push(cur);
+  return out;
+});
+
 function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput) {
   const L = 54;
   const R = LETTER[0] - 54;
@@ -175,10 +185,16 @@ function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput
     text(title, x, y, 8, bold, grey);
     lines.forEach((l, i) => text(l, x, y - 14 - i * 13, 10, i === 0 ? bold : font));
   };
-  col('FROM', [p.company.name, p.company.mcNumber], L);
-  col('BILL TO', [p.broker?.name ?? '', p.broker?.email ?? '', p.broker?.mc ?? ''].filter(Boolean), L + 180);
-  col('LOAD', [`#${p.load.loadNumber}`, `Pickup ${p.load.pickupNumber || '-'}`, `Delivered ${day(p.load.deliveredAt ?? p.load.deliveryAt)}`], L + 360);
-  y -= 70;
+  const addr = (a?: string | null) => (a ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const from = [p.company.name, ...addr(p.company.address), p.company.phone ?? '', mcText(p.company.mcNumber)].filter(Boolean);
+  const to = [p.broker?.name ?? '', ...addr(p.broker?.address), p.broker?.email ?? '', mcText(p.broker?.mc)].filter(Boolean);
+  col('FROM', from, L);
+  col('BILL TO', to, L + 180);
+  // Payment terms and the due date: the broker's terms from the invoice date.
+  const terms = p.broker?.termsDays ?? 30;
+  const due = new Date(Date.parse(p.invoice.date) + terms * 864e5).toISOString();
+  col('LOAD', [`#${p.load.loadNumber}`, `Pickup ${p.load.pickupNumber || '-'}`, `Delivered ${day(p.load.deliveredAt ?? p.load.deliveryAt)}`, `Terms Net ${terms}`, `Due ${day(due)}`], L + 360);
+  y -= 14 + 13 * Math.max(from.length, to.length, 5) + 8;
   text(`${p.load.pickupCity}  ->  ${p.load.deliveryCity}`, L, y, 11, bold);
   y -= 28;
 
@@ -202,6 +218,12 @@ function drawInvoice(page: PDFPage, font: PDFFont, bold: PDFFont, p: PacketInput
   right(money(p.invoice.total), R, y, 16, bold);
   y -= 40;
   text(`Remit to ${p.company.factorName || '(add your factoring company in Settings)'}. Rate confirmation and signed proof of delivery are attached.`, L, y, 9, font, grey);
+  // Billing the broker directly: how to pay (ACH details or a check address), as the carrier wrote it in Settings.
+  if (p.company.direct && p.company.remitInstructions?.trim()) {
+    y -= 18;
+    text('HOW TO PAY', L, y, 8, bold, grey);
+    for (const l of wrap(p.company.remitInstructions.trim(), 95).slice(0, 6)) { y -= 13; text(l, L, y, 9.5); }
+  }
 }
 
 /** A drawn stand-in for demo pages that have no photo. Clearly marked as a sample. */

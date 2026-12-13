@@ -291,7 +291,7 @@ async function candidates(companyId: string): Promise<Candidate[]> {
   const r = await sql`select i.id, i.number, i."qboDocNumber", i.total::float as total, i.status, i."sentAt", i."exportedAt", i."createdAt", i."fundedAt", i."paidAt", i."factorProblem",
       l."loadNumber", l."pickupNumber", coalesce(b.name, '') as "brokerName"
     from invoices i join loads l on l.id = i."loadId" left join brokers b on b.id = l."brokerId"
-    where i."companyId" = ${companyId} and i.status <> 'draft' and i."createdAt" > now() - interval '540 days'`;
+    where i."companyId" = ${companyId} and i.status not in ('draft', 'void') and i."createdAt" > now() - interval '540 days'`;
   const iso = (v: any) => (v ? new Date(v).toISOString() : null);
   return r.map((x: any) => ({ ...x, total: Number(x.total), sentAt: iso(x.sentAt), exportedAt: iso(x.exportedAt), createdAt: iso(x.createdAt)!, fundedAt: iso(x.fundedAt), paidAt: iso(x.paidAt) }));
 }
