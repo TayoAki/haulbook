@@ -138,7 +138,7 @@ function LocationRow() {
     <>
       <SectionTitle title={t('Location')} />
       <Card style={{ paddingVertical: 0 }}>
-        <Row label={on ? `${t('On for load')} ${loads}` : t('Not recording now')} sub={`${levelText}. ${t('Only while you are on a load.')}`} icon={on ? 'location' : 'location-outline'}
+        <Row label={on ? `${t('On for load')} ${loads}` : t('Not recording now')} sub={`${levelText}. ${t('Only on loads, or on duty if your company turns on sharing.')}`} icon={on ? 'location' : 'location-outline'}
           onPress={() => router.push('/location')} />
         <Row label={t('Phone settings')} sub={st.queued ? `${st.queued} ${t('waiting to send')}` : st.armed.lastUpload ? `${t('Last sent')} ${new Date(st.armed.lastUpload).toLocaleString()}` : undefined}
           icon="settings-outline" onPress={() => TripLocation.openSettings()} last />

@@ -66,12 +66,12 @@ export default function LocationConsent() {
       <H2>{t('Arrival times from your location')}</H2>
       <Card style={{ gap: 14 }}>
         <Body style={{ fontWeight: '700' }}>
-          {t("HaulBook collects location data to record arrival and departure times at your pickups and deliveries, and to share your truck's location with the broker when your office turns on tracking, even when the app is closed or not in use. Only while you're on a load.")}
+          {t("HaulBook collects location data to record arrival and departure times at your pickups and deliveries, and to share your truck's location with the broker when your office turns on tracking, even when the app is closed or not in use. Only while you're on a load, or while you're on duty if your company turns on location sharing.")}
         </Body>
         {point('time-outline', t('Your check-in and check-out times become proof for detention pay.'))}
-        {point('location-outline', t('Only from pickup to delivery on loads assigned to you. Never off duty, never between loads.'))}
-        {point('eye-off-outline', t('Your office sees arrival and departure times at stops. A notification shows while it is on.'))}
-        {point('trash-outline', t('Raw GPS points are deleted after 30 days.'))}
+        {point('location-outline', t('Only on loads assigned to you, from pickup to delivery, or while you\'re on duty if your company turns on sharing. Never off duty.'))}
+        {point('eye-off-outline', t('Your office sees your truck\'s location and your arrival and departure times at stops. A notification shows while it is on.'))}
+        {point('trash-outline', t('Raw GPS points are deleted after 30 days, or the period your company sets.'))}
       </Card>
       {level === 'while_using' ? (
         <Banner tone="blue" icon="information-circle-outline" title={t('One more step for automatic times')}
