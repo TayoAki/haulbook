@@ -113,6 +113,15 @@ import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, Equipm
   BooksAdjustmentIn,
   BooksDriverMoney,
   BooksAdvanceIn,
+  BooksAsset,
+  BooksAssetIn,
+  BooksLoan,
+  BooksLoanIn,
+  BooksHvut,
+  BooksHvutIn,
+  Books1099,
+  BooksTaxWorksheet,
+  BooksTaxForm,
   BooksImportPreview,
   BooksReconcileView,
   BooksReconciliation,
@@ -478,6 +487,27 @@ export interface HaulbookApi {
   booksUpdateAdvance(id: string, a: { accountId?: string; date?: string }): Promise<void>;
   booksPayBillFromBank(bankLineId: string, billId: string): Promise<void>;
   booksBankLineAdvance(bankLineId: string, a: { driverId: string; note?: string }): Promise<void>;
+  booksUpdateVendor1099(id: string, v: { is1099?: boolean; w9OnFile?: boolean }): Promise<void>;
+  // Books phase 3: fixed assets, equipment loans, HVUT, 1099 totals, tax worksheet.
+  booksAssets(scheduleFor?: string): Promise<BooksAsset[]>;
+  booksAddAsset(a: BooksAssetIn): Promise<{ id: string; loanId: string | null }>;
+  booksUpdateAsset(id: string, a: { name?: string; truckId?: string | null; method?: string; lifeMonths?: number; salvage?: number }): Promise<void>;
+  booksDisposeAsset(id: string, d: { date: string; proceeds?: number; fundingAccountId?: string }): Promise<{ gainCents: number }>;
+  booksUndoDisposal(id: string): Promise<void>;
+  booksVoidAsset(id: string): Promise<void>;
+  booksLoans(): Promise<BooksLoan[]>;
+  booksAddLoan(l: BooksLoanIn): Promise<{ id: string }>;
+  booksPayLoan(id: string, p: { date: string; amount?: number; fundingAccountId: string }): Promise<{ interestCents: number; principalCents: number }>;
+  booksVoidLoanPayment(id: string): Promise<void>;
+  booksVoidLoan(id: string): Promise<void>;
+  booksPayLoanFromBank(bankLineId: string, loanId: string): Promise<void>;
+  booksHvut(periodYear?: number): Promise<BooksHvut>;
+  booksRecordHvut(h: BooksHvutIn): Promise<{ id: string; totalCents: number }>;
+  booksVoidHvut(id: string): Promise<void>;
+  books1099(year: number, threshold?: number): Promise<Books1099>;
+  books1099Csv(year: number, threshold?: number): Promise<string>;
+  booksTaxWorksheet(q: { form: BooksTaxForm; year: number; basis: BooksBasis }): Promise<BooksTaxWorksheet>;
+  booksMapTaxLine(m: { form: BooksTaxForm; accountId: string; line?: string | null }): Promise<void>;
 }
 
 const booksLiveOnly = async (): Promise<never> => {
@@ -1156,6 +1186,26 @@ export const mockApi: HaulbookApi = {
   booksUpdateAdvance: booksLiveOnly,
   booksPayBillFromBank: booksLiveOnly,
   booksBankLineAdvance: booksLiveOnly,
+  booksUpdateVendor1099: booksLiveOnly,
+  booksAssets: booksLiveOnly,
+  booksAddAsset: booksLiveOnly,
+  booksUpdateAsset: booksLiveOnly,
+  booksDisposeAsset: booksLiveOnly,
+  booksUndoDisposal: booksLiveOnly,
+  booksVoidAsset: booksLiveOnly,
+  booksLoans: booksLiveOnly,
+  booksAddLoan: booksLiveOnly,
+  booksPayLoan: booksLiveOnly,
+  booksVoidLoanPayment: booksLiveOnly,
+  booksVoidLoan: booksLiveOnly,
+  booksPayLoanFromBank: booksLiveOnly,
+  booksHvut: booksLiveOnly,
+  booksRecordHvut: booksLiveOnly,
+  booksVoidHvut: booksLiveOnly,
+  books1099: booksLiveOnly,
+  books1099Csv: booksLiveOnly,
+  booksTaxWorksheet: booksLiveOnly,
+  booksMapTaxLine: booksLiveOnly,
 };
 
 export function resetOfflineDemo() {

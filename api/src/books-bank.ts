@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { BooksError, CONTROL, isDay, lockBooks, postIn, reverseIn } from './books';
 import { giveAdvance } from './books-drivers';
+import { payLoanIn } from './books-loans';
 import { payBillsIn } from './books-payables';
 import { parseCsv } from './csv';
 import { id, sql } from './db';
@@ -277,6 +278,13 @@ export async function listLines(companyId: string, accountId: string, state?: st
       from books_bills b join books_vendors v on v.id = b."vendorId" where b."companyId" = ${companyId} and b."voidedAt" is null`)
       .map((b: any) => ({ id: b.id, vendor: b.vendor, number: b.number, dueDate: b.dueDate, openCents: Number(b.open) })).filter((b: any) => b.openCents > 0);
   }
+  // Active loans, for "Loan payment" on money-out lines of the loan's monthly payment (phase 3).
+  let loans: { id: string; lender: string; paymentCents: number }[] = [];
+  if (review.some((l: any) => Number(l.cents) < 0)) {
+    loans = (await sql`select l.id, l.lender, l."paymentCents"::bigint as payment from books_loans l where l."companyId" = ${companyId} and l."voidedAt" is null
+        and l."principalCents" > coalesce((select sum(p."principalCents") from books_loan_payments p where p."loanId" = l.id and p."voidedAt" is null), 0)`)
+      .map((l: any) => ({ id: l.id, lender: l.lender, paymentCents: Number(l.payment) }));
+  }
   if (review.length) {
     const dates = review.map((l: any) => l.date as string).sort();
     const from = new Date(Date.parse(`${dates[0]}T00:00:00Z`) - 30 * 86_400_000).toISOString().slice(0, 10);
@@ -293,7 +301,9 @@ export async function listLines(companyId: string, accountId: string, state?: st
     const rule = ruleFor({ accountId: acct.id, description: l.description, amountCents: Number(l.cents) }, rules);
     const billMatches = Number(l.cents) < 0 ? bills.filter((b) => b.openCents === -Number(l.cents)).slice(0, 3)
       .map((b) => ({ billId: b.id, vendor: b.vendor, number: b.number || undefined, dueDate: b.dueDate, openCents: b.openCents })) : [];
+    const loanMatches = Number(l.cents) < 0 ? loans.filter((x) => x.paymentCents === -Number(l.cents)).map((x) => ({ loanId: x.id, lender: x.lender, paymentCents: x.paymentCents })) : [];
     return { ...base, candidates: candidatesFor({ date: l.date, amountCents: Number(l.cents) }, open), bills: billMatches.length ? billMatches : undefined,
+      loans: loanMatches.length ? loanMatches : undefined,
       rule: rule ? { id: rule.id, categoryAccountId: rule.categoryAccountId, categoryName: names.get(rule.categoryAccountId), truckId: rule.truckId } : undefined };
   });
 }
@@ -369,6 +379,20 @@ export async function payBill(companyId: string, bankLineId: string, billId: str
     if (b.state !== 'review') throw new BooksError(409, 'This bank line is already handled. Undo it first.');
     if (b.amountCents >= 0) throw new BooksError(400, 'Only money going out can pay a bill.');
     const p = await payBillsIn(tx, companyId, closedThrough, { date: b.date, fundingAccountId: b.accountId, reference: b.description.slice(0, 60), bills: [{ billId, amount: -b.amountCents / 100 }] }, actorId);
+    await tx`insert into books_bank_matches ("lineId", "bankLineId", "companyId") values (${p.registerLineId}, ${b.id}, ${companyId})`;
+    await tx`update books_bank_lines set state = 'matched' where id = ${b.id}`;
+    return { id: b.id, state: 'matched', paymentId: p.id };
+  });
+}
+
+/** A loan payment made from this register: recorded on the bank date (split into interest and principal) and matched. */
+export async function payLoanFromBank(companyId: string, bankLineId: string, loanId: string, actorId: string) {
+  return sql.begin(async (tx: Tx) => {
+    const { closedThrough } = await lockBooks(tx, companyId);
+    const b = await bankLine(tx, companyId, bankLineId);
+    if (b.state !== 'review') throw new BooksError(409, 'This bank line is already handled. Undo it first.');
+    if (b.amountCents >= 0) throw new BooksError(400, 'Only money going out can pay a loan.');
+    const p = await payLoanIn(tx, companyId, closedThrough, loanId, { date: b.date, amount: -b.amountCents / 100, fundingAccountId: b.accountId }, actorId);
     await tx`insert into books_bank_matches ("lineId", "bankLineId", "companyId") values (${p.registerLineId}, ${b.id}, ${companyId})`;
     await tx`update books_bank_lines set state = 'matched' where id = ${b.id}`;
     return { id: b.id, state: 'matched', paymentId: p.id };

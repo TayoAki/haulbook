@@ -1300,13 +1300,15 @@ export interface BooksImportPreview { accountId: string; format: 'csv' | 'xlsx' 
 export interface BooksMatchCandidate { lineIds: string[]; date: string; description: string; amountCents: number; count: number }
 export interface BooksBankLine { id: string; date: string; description: string; amountCents: number; state: 'review' | 'matched' | 'added' | 'excluded'; entryId?: string; linkedLines: number; candidates?: BooksMatchCandidate[];
   /** Open bills of the same amount (money-out lines): "Pay bill". */
-  bills?: { billId: string; vendor: string; number?: string; dueDate: string; openCents: number }[]; rule?: { id: string; categoryAccountId: string; categoryName?: string; truckId?: string | null } }
+  bills?: { billId: string; vendor: string; number?: string; dueDate: string; openCents: number }[];
+  /** Loans whose monthly payment is this amount (money-out lines): "Loan payment". */
+  loans?: { loanId: string; lender: string; paymentCents: number }[]; rule?: { id: string; categoryAccountId: string; categoryName?: string; truckId?: string | null } }
 export interface BooksRule { id: string; accountId: string | null; phrase: string; direction: 'in' | 'out' | 'either'; categoryAccountId: string; code: string; name: string; truckId: string | null }
 export interface BooksReconcileView { accountId: string; statementDate: string; lastStatementDate: string | null; openingCents: number; clearedCents: number; lines: { lineId: string; date: string; description: string; amountCents: number; cleared: boolean }[] }
 export interface BooksReconciliation { id: string; statementDate: string; openingCents: number; endingCents: number; lines: number }
 export interface BooksImportFile { accountId: string; file?: string; text?: string; filename?: string; flip?: boolean }
 // Books phase 2b: vendors, bills and payments, receivables corrections, driver advances and escrow.
-export interface BooksVendor { id: string; name: string; termsDays: number | null; active: boolean; owedCents: number }
+export interface BooksVendor { id: string; name: string; termsDays: number | null; active: boolean; is1099?: boolean; w9OnFile?: boolean; owedCents: number }
 export type BooksBillStatus = 'open' | 'partial' | 'paid' | 'void';
 export interface BooksBill { id: string; vendorId: string; vendor: string; number?: string; date: string; dueDate: string; totalCents: number; paidCents: number; openCents: number; status: BooksBillStatus; daysPastDue: number; memo?: string; entryId: string; lines: BooksExpenseLine[] }
 export interface BooksBillIn { vendor: string; termsDays?: number; number?: string; date: string; dueDate?: string; memo?: string; lines: { accountId: string; amount: number; memo?: string; truckId?: string }[] }
@@ -1320,3 +1322,39 @@ export interface BooksAdjustmentIn { kind: 'credit' | 'write-off'; amount?: numb
 export interface BooksDriverAdvance { id: string; date: string; amountCents: number; note?: string; paidFrom: string; accountId?: string; locked: boolean; takenBack?: string }
 export interface BooksDriverMoney { driverId: string; name: string; advancesCents: number; escrowHeldCents: number; escrowRecordsCents: number; advances: BooksDriverAdvance[] }
 export interface BooksAdvanceIn { driverId: string; amount: number; note?: string; accountId?: string; date?: string }
+// Books phase 3: fixed assets, equipment loans, HVUT, 1099 totals, tax worksheet.
+export type BooksDepMethod = 'straight-line' | 'double-declining' | 'macrs-3' | 'macrs-5' | 'macrs-7';
+export interface BooksAsset {
+  id: string; name: string; kind: 'truck' | 'trailer' | 'other'; truckId?: string; truckUnit?: string; acquiredOn: string; costCents: number; salvageCents: number;
+  method: BooksDepMethod; lifeMonths: number; openingDate?: string; priorCents: number; accumulatedCents: number; depreciatedCents: number; bookValueCents: number;
+  thisMonthCents: number; endsOn?: string; disposedOn?: string; proceedsCents?: number; voided: boolean; loanId?: string; lender?: string;
+  schedule?: { month: string; cents: number; posted: boolean }[];
+}
+export interface BooksLoanTerms { lender: string; name?: string; principal: number; ratePct: number; termMonths: number; firstPaymentDate?: string; payment?: number }
+export interface BooksAssetIn {
+  name: string; kind: 'truck' | 'trailer' | 'other'; truckId?: string; acquiredOn: string; cost: number; salvage?: number; method: BooksDepMethod; lifeMonths?: number;
+  funding: 'paid' | 'loan' | 'owner' | 'opening'; fundingAccountId?: string; loan?: BooksLoanTerms; openingDate?: string; prior?: number;
+}
+export interface BooksLoanPayment { id: string; date: string; amountCents: number; interestCents: number; principalCents: number; fundingName: string; voided: boolean }
+export interface BooksLoan {
+  id: string; lender: string; name?: string; assetId?: string; assetName?: string; truckId?: string; truckUnit?: string; funding: 'asset' | 'cash' | 'opening';
+  principalCents: number; ratePct: number; termMonths: number; paymentCents: number; startDate: string; firstPaymentDate: string; balanceCents: number; voided: boolean;
+  interestPaidCents: number; next: { date: string; paymentCents: number; interestCents: number; principalCents: number; balanceCents: number } | null;
+  paymentsLeft: number; interestLeftCents: number; payments: BooksLoanPayment[];
+}
+export interface BooksLoanIn extends BooksLoanTerms { funding: 'cash' | 'opening'; fundingAccountId?: string; startDate: string; truckId?: string }
+export interface BooksHvutLine { truckId: string; unit: string; weightLbs: number; firstUsedMonth: number; suspended: boolean; amountCents: number; dueDate: string }
+export interface BooksHvut {
+  periodYear: number; label: string; dueDate: string;
+  trucks: { truckId: string; unit: string; weightLbs: number | null; taxCents: number; paid: { filingId: string; amountCents: number } | null }[];
+  filings: { id: string; paidOn: string; totalCents: number; fundingName: string; voided: boolean; lines: BooksHvutLine[] }[];
+}
+export interface BooksHvutIn { periodYear: number; paidOn: string; fundingAccountId: string; lines: { truckId: string; weightLbs: number; firstUsedMonth: number; suspended?: boolean }[] }
+export interface Books1099Payee { kind: 'driver' | 'vendor'; id: string; name: string; payType: string | null; paidCents: number; reimbursementsCents: number; cardCents: number; w9OnFile: boolean | null; reportable: boolean }
+export interface Books1099 { year: number; thresholdCents: number; reportable: number; payees: Books1099Payee[] }
+export type BooksTaxForm = 'schedule-c' | '1065' | '1120' | '1120-s';
+export interface BooksTaxWorksheet {
+  form: BooksTaxForm; name: string; year: number; basis: BooksBasis; note: string; lines: { number: string; label: string; type: 'income' | 'expense'; cents: number }[];
+  accounts: { id: string; code: string; name: string; type: 'income' | 'expense'; cents: number; line: string | null; mapping: 'manual' | 'default' | 'unmapped' }[];
+  netCents: number; unmappedCents: number; unmappedCount: number; forms: { form: BooksTaxForm; name: string }[];
+}

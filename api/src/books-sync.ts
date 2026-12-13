@@ -15,7 +15,9 @@
 //   ifta:<quarter>          Dr IFTA fuel tax / Cr bank                           (amount paid at filing)
 //   advance:<deduction>     Dr driver advances / Cr the register it was paid from (a cash advance recorded, phase 2b)
 //   escrow-applied:<id>     Dr driver escrow held / Cr other income              (escrow kept for a charge, phase 2b)
+//   depreciation:<asset>:<YYYY-MM>  Dr depreciation / Cr accumulated depreciation (each month ended, phase 3)
 import { accountsByPurpose, ensureBooks, localDay, lockBooks, nextDay, postIn, toCents } from './books';
+import { assetRowOf, postedMonths } from './books-depreciation';
 import { sql } from './db';
 
 type Tx = any;
@@ -214,6 +216,20 @@ export async function desiredFor(companyId: string, tz: string, today: string): 
       key: `escrow-applied:${e.id}`, date: day(e.createdAt, tz), description: `Escrow applied · ${e.driverName}${e.note ? ` · ${e.note}` : ''}`,
       lines: [{ purpose: 'escrow', cents, driverId: e.driverId }, { purpose: 'other-income', cents: -cents, driverId: e.driverId }],
     });
+  }
+
+  // Depreciation of trucks and trailers on the books: one entry per asset per month that has ended, tagged with
+  // the truck. A changed method or life, a sale or a void changes these, and the difference posts.
+  const assets = await sql`select *, "acquiredOn"::text as "acquiredDay", "openingDate"::text as "openingDay", "disposedOn"::text as "disposedDay"
+    from books_assets where "companyId" = ${companyId} and "voidedAt" is null`;
+  for (const r of assets) {
+    const a = assetRowOf(r);
+    for (const p of postedMonths(a, today)) {
+      out.push({
+        key: `depreciation:${a.id}:${p.month}`, date: p.date, description: `Depreciation · ${a.name} · ${p.month}`,
+        lines: [{ purpose: 'depreciation', cents: p.cents, truckId: a.truckId }, { purpose: 'accumulated-depreciation', cents: -p.cents, truckId: a.truckId }],
+      });
+    }
   }
 
   const ifta = await sql`select quarter, "filedAt", "amountPaid" from ifta_quarters

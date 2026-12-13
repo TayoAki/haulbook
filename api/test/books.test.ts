@@ -78,7 +78,7 @@ describe('Books is off until the admin turns it on', () => {
     expect(s.status).toBe(200);
     expect(s.json.isOwner).toBe(true);
     const a = await call('GET', '/books/accounts', office);
-    expect(a.json.accounts.length).toBe(31);
+    expect(a.json.accounts.length).toBe(33);
     expect(a.json.accounts.find((x: any) => x.code === '1100')).toMatchObject({ name: 'Accounts receivable', control: true });
   });
 });
