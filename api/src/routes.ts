@@ -25,6 +25,9 @@ import { ROUTE_KEYS, afterLoadSaved, mileageErrorStatus, mileageSettings, mileag
 import { assignByText } from './trucks';
 import * as settle from './settlements';
 import { registerSettlements } from './settlementRoutes';
+import { BooksError } from './books';
+import { registerBooks, registerBooksAdmin } from './books-routes';
+import { sweepAll as booksSweepAll } from './books-sync';
 import { fmcsaConfigured } from './fmcsa';
 import { BoardError, LOAD_SOURCES, SOURCE_ERROR, checkPosting, cleanBoards, linkPosting, registerBoardRoutes } from './boards';
 import * as collections from './collections';
@@ -72,6 +75,7 @@ api.onError((err, c) => {
   if (err instanceof HttpError) return c.json(bad(err.message), err.status);
   if (err instanceof qboSync.QboHttpError) return c.json(bad(err.message), err.status);
   if (err instanceof settle.SettleError) return c.json(bad(err.message), err.status);
+  if (err instanceof BooksError) return c.json(bad(err.message), err.status);
   if (err instanceof esign.EsignError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
@@ -326,6 +330,8 @@ api.post('/cron/:job', async (c) => {
   if (c.req.param('job') === 'inbound') return c.json(await emailIn.retryInbound());
   // Push receipts are checked across all companies at once.
   if (c.req.param('job') === 'push-receipts') return c.json(await checkReceipts());
+  // Books (plan 17): bring every company's ledger in line with its invoices, settlements and fuel.
+  if (c.req.param('job') === 'books') return c.json(await booksSweepAll());
   // Plan 07: "free time ends in 30 minutes" (every 5 minutes) and deleting old raw GPS points (daily).
   // Per-broker detention terms: the same run raises the "Notify broker" office alert (GPS and ELD arrivals).
   if (c.req.param('job') === 'free-time-alerts') return c.json({ ...(await gps.freeTimeAlerts()), notices: await detentionNotices.job() });
@@ -433,6 +439,7 @@ admin.patch('/companies/:id/plan', async (c) => {
   return c.json(view);
 });
 qboSync.registerAdmin(admin);
+registerBooksAdmin(admin);
 registerFeedbackAdmin(admin);
 api.route('/admin', admin);
 
@@ -1626,6 +1633,8 @@ registerMatch(app, {
   },
 });
 registerFactorImport(app);
+// ---- Books (plan 17): src/books-routes.ts
+registerBooks(app);
 registerBillingLag(app);
 truckMap.registerTruckMap(app);
 registerRouting(app, { request: (path, init) => api.request(path, init) });

@@ -51,6 +51,8 @@ export default function OfficeLayout() {
     ...(mapOn ? [{ name: 'map', label: 'Map', icon: 'map-outline' as const, section: 'Work' }] : []),
     { name: 'routes', label: 'Routes', icon: 'git-network-outline', section: 'Work', href: '/routes' },
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
+    // Books (plan 17): the company's own ledger, while it is in beta for this company.
+    ...(data.settings?.booksBeta ? [{ name: 'books', label: 'Books', icon: 'calculator-outline' as const, section: 'Work', href: '/books' }] : []),
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
     { name: 'trucks', label: 'Trucks', icon: 'bus-outline', section: 'Company' },
     { name: 'brokers', label: 'Brokers', icon: 'business-outline', section: 'Company' },

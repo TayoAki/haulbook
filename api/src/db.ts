@@ -547,6 +547,7 @@ export async function migrate() {
   await migrateTrackPlan();
   await migrateRouting();
   await migrateFeedback();
+  await migrateBooks();
 }
 
 /**
@@ -1437,5 +1438,91 @@ async function migrateFeedback() {
   create index if not exists feedback_status on feedback (status, "createdAt");
   create index if not exists feedback_ip on feedback ("ipHash", "createdAt");
   create unique index if not exists feedback_client_key on feedback ("companyId", "userId", "clientKey") where "clientKey" is not null;
+  `);
+}
+
+/**
+ * Books (plan 17): HaulBook's own double-entry ledger. Integer cents, signed lines (+ debit, - credit).
+ * Entries and lines never change: a mistake is fixed with a reversing entry. Every entry balances (checked at commit).
+ * Deletes are refused unless the session sets hb.books_purge = 'on' (the company purge job).
+ */
+async function migrateBooks() {
+  await sql.unsafe(`
+  create table if not exists books_settings (
+    "companyId" text primary key references companies(id),
+    "closedThrough" date,
+    "lastSyncAt" timestamptz,
+    "createdAt" timestamptz not null default now()
+  );
+  create table if not exists books_accounts (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    code text not null,
+    name text not null,
+    type text not null check (type in ('asset', 'liability', 'equity', 'income', 'expense')),
+    purpose text,
+    active boolean not null default true,
+    "createdAt" timestamptz not null default now(),
+    unique ("companyId", code)
+  );
+  create unique index if not exists books_accounts_purpose on books_accounts ("companyId", purpose) where purpose is not null;
+  create table if not exists books_entries (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    date date not null,
+    description text not null default '',
+    -- sync (from HaulBook events, keyed by sourceKey) | journal | reverse | opening
+    source text not null,
+    "sourceKey" text,
+    "reversesId" text references books_entries(id),
+    "actorId" text,
+    "createdAt" timestamptz not null default now()
+  );
+  create unique index if not exists books_entries_reverses on books_entries ("reversesId") where "reversesId" is not null;
+  create index if not exists books_entries_key on books_entries ("companyId", "sourceKey");
+  create index if not exists books_entries_date on books_entries ("companyId", date);
+  create table if not exists books_lines (
+    id text primary key,
+    "companyId" text not null references companies(id),
+    "entryId" text not null references books_entries(id),
+    "accountId" text not null references books_accounts(id),
+    "amountCents" bigint not null check ("amountCents" <> 0 and abs("amountCents") <= 100000000000),
+    memo text not null default '',
+    "truckId" text,
+    "loadId" text,
+    "driverId" text
+  );
+  create index if not exists books_lines_entry on books_lines ("entryId");
+  create index if not exists books_lines_account on books_lines ("companyId", "accountId");
+  create index if not exists books_lines_truck on books_lines ("companyId", "truckId") where "truckId" is not null;
+  create index if not exists books_lines_load on books_lines ("companyId", "loadId") where "loadId" is not null;
+  do $$ begin
+    if not exists (select 1 from pg_proc where proname = 'hb_books_immutable_v1') then
+      create function hb_books_immutable_v1() returns trigger language plpgsql as $f$
+      begin
+        if tg_op = 'DELETE' and current_setting('hb.books_purge', true) = 'on' then return old; end if;
+        raise exception 'Books entries cannot be changed or deleted. Post a reversal instead.';
+      end $f$;
+    end if;
+    if not exists (select 1 from pg_proc where proname = 'hb_books_balanced_v1') then
+      create function hb_books_balanced_v1() returns trigger language plpgsql as $f$
+      declare total bigint; n integer;
+      begin
+        select coalesce(sum("amountCents"), 0), count(*) into total, n from books_lines where "entryId" = new."entryId";
+        if total <> 0 or n < 2 then raise exception 'Books entry % does not balance (% cents over % lines).', new."entryId", total, n; end if;
+        return null;
+      end $f$;
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'books_entries_immutable_v1') then
+      create trigger books_entries_immutable_v1 before update or delete on books_entries for each row execute function hb_books_immutable_v1();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'books_lines_immutable_v1') then
+      create trigger books_lines_immutable_v1 before update or delete on books_lines for each row execute function hb_books_immutable_v1();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'books_lines_balanced_v1') then
+      create constraint trigger books_lines_balanced_v1 after insert on books_lines deferrable initially deferred
+        for each row execute function hb_books_balanced_v1();
+    end if;
+  end $$;
   `);
 }

@@ -17,7 +17,7 @@ export const versionInfo = () => ({
 });
 
 /** The company's owner: its first office login. */
-async function ownerOf(companyId: string) {
+export async function ownerOf(companyId: string) {
   const [u] = await sql`select id from users where "companyId" = ${companyId} and role = 'office' order by "createdAt", id limit 1`;
   return u?.id as string | undefined;
 }

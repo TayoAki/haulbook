@@ -87,6 +87,17 @@ import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, Equipm
   DetentionNotice,
   DetentionTerms,
   LoadDetention,
+  BooksAccount,
+  BooksAccountType,
+  BooksBalanceSheet,
+  BooksChecks,
+  BooksEntry,
+  BooksJournalLine,
+  BooksLedger,
+  BooksProfitBy,
+  BooksProfitLoss,
+  BooksStatus,
+  BooksTrialBalance,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
 import { rpm } from '../lib/rpm';
@@ -395,7 +406,24 @@ export interface HaulbookApi {
   disconnectFuelFeed(provider: 'atob'): Promise<void>;
   /** Driver: own card fuel taken off pay (company drivers: none). */
   myCardFuel(): Promise<MyCardFuel[]>;
+  // ---- Books (plan 17): the company's own ledger (office, when booksBeta is on). Amounts in cents.
+  booksStatus(): Promise<BooksStatus>;
+  booksAccounts(): Promise<BooksAccount[]>;
+  booksAddAccount(a: { code: string; name: string; type: BooksAccountType }): Promise<{ id: string }>;
+  booksProfitLoss(q: { from?: string; to?: string; by?: BooksProfitBy }): Promise<BooksProfitLoss>;
+  booksBalanceSheet(q: { to?: string }): Promise<BooksBalanceSheet>;
+  booksTrialBalance(q: { to?: string }): Promise<BooksTrialBalance>;
+  booksLedger(q: { from?: string; to?: string; accountId?: string }): Promise<BooksLedger>;
+  booksChecks(): Promise<BooksChecks>;
+  booksEntry(id: string): Promise<BooksEntry>;
+  booksJournal(j: { date: string; description: string; lines: BooksJournalLine[] }): Promise<{ id: string }>;
+  booksReverse(id: string): Promise<{ id: string }>;
+  booksClose(through: string): Promise<{ closedThrough: string }>;
 }
+
+const booksLiveOnly = async (): Promise<never> => {
+  throw new Error('Books needs the live server. This is the offline demo.');
+};
 
 const statementsLiveOnly = async (): Promise<never> => {
   throw new Error('Driver statements need the live server. This is the offline demo.');
@@ -1020,6 +1048,18 @@ export const mockApi: HaulbookApi = {
   async connectFuelFeed() { throw new Error('The AtoB connection needs the live server.'); },
   async disconnectFuelFeed() { throw new Error('The AtoB connection needs the live server.'); },
   async myCardFuel() { return []; },
+  booksStatus: booksLiveOnly,
+  booksAccounts: booksLiveOnly,
+  booksAddAccount: booksLiveOnly,
+  booksProfitLoss: booksLiveOnly,
+  booksBalanceSheet: booksLiveOnly,
+  booksTrialBalance: booksLiveOnly,
+  booksLedger: booksLiveOnly,
+  booksChecks: booksLiveOnly,
+  booksEntry: booksLiveOnly,
+  booksJournal: booksLiveOnly,
+  booksReverse: booksLiveOnly,
+  booksClose: booksLiveOnly,
 };
 
 export function resetOfflineDemo() {

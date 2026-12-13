@@ -1,0 +1,226 @@
+// Books (plan 17): the ledger core. Rules ported from MCPBooks (books.js post / reverse / openPeriod), in Postgres.
+//   Money is integer cents; a line's amount is signed: + is a debit, - is a credit. Every entry balances.
+//   Entries never change: a mistake gets a reversing entry (once). Nothing posts on or before closedThrough.
+//   Control accounts (receivables, factor reserve, payables, driver pay payable) are written only by their
+//   subledgers (books-sync.ts), never by a manual journal.
+// Posting holds a per-company row lock (books_settings ... for update), so concurrent posts can't interleave.
+import { id, sql } from './db';
+
+export class BooksError extends Error {
+  constructor(public status: 400 | 403 | 404 | 409 | 422, msg: string) {
+    super(msg);
+  }
+}
+
+export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export const ACCOUNT_TYPES: AccountType[] = ['asset', 'liability', 'equity', 'income', 'expense'];
+/** Assets and expenses grow with debits; the rest grow with credits. */
+export const DEBIT_NORMAL = new Set<AccountType>(['asset', 'expense']);
+
+export interface ChartAccount { code: string; name: string; type: AccountType; purpose: string }
+
+/** The trucking chart every company starts with. `purpose` is how HaulBook finds an account; codes and names can change. */
+export const CHART: ChartAccount[] = [
+  { code: '1000', name: 'Operating checking', type: 'asset', purpose: 'bank' },
+  { code: '1100', name: 'Accounts receivable', type: 'asset', purpose: 'ar' },
+  { code: '1150', name: 'Factor reserve receivable', type: 'asset', purpose: 'factor-reserve' },
+  { code: '1200', name: 'Driver advances', type: 'asset', purpose: 'driver-advances' },
+  { code: '1500', name: 'Trucks and trailers', type: 'asset', purpose: 'equipment' },
+  { code: '1510', name: 'Accumulated depreciation', type: 'asset', purpose: 'accumulated-depreciation' },
+  { code: '2000', name: 'Accounts payable', type: 'liability', purpose: 'ap' },
+  { code: '2100', name: 'Driver pay payable', type: 'liability', purpose: 'driver-pay-payable' },
+  { code: '2150', name: 'Driver escrow held', type: 'liability', purpose: 'escrow' },
+  { code: '2200', name: 'Fuel card payable', type: 'liability', purpose: 'fuel-card' },
+  { code: '2400', name: 'Equipment loans', type: 'liability', purpose: 'equipment-loans' },
+  { code: '3000', name: 'Owner equity', type: 'equity', purpose: 'equity' },
+  { code: '3900', name: 'Opening balance equity', type: 'equity', purpose: 'opening' },
+  { code: '4000', name: 'Linehaul revenue', type: 'income', purpose: 'linehaul' },
+  { code: '4100', name: 'Accessorial revenue', type: 'income', purpose: 'accessorial' },
+  { code: '4900', name: 'Other income', type: 'income', purpose: 'other-income' },
+  { code: '5000', name: 'Driver pay: employees', type: 'expense', purpose: 'driver-pay-employee' },
+  { code: '5010', name: 'Driver pay: contractors and owner-operators', type: 'expense', purpose: 'driver-pay-contractor' },
+  { code: '5100', name: 'Fuel', type: 'expense', purpose: 'fuel' },
+  { code: '5200', name: 'Lumper and unloading', type: 'expense', purpose: 'lumper' },
+  { code: '5250', name: 'Other driver reimbursements', type: 'expense', purpose: 'reimbursements' },
+  { code: '5300', name: 'Tolls and scales', type: 'expense', purpose: 'tolls' },
+  { code: '5400', name: 'Repairs and maintenance', type: 'expense', purpose: 'repairs' },
+  { code: '5500', name: 'Insurance', type: 'expense', purpose: 'insurance' },
+  { code: '5600', name: 'Truck and trailer payments', type: 'expense', purpose: 'equipment-payments' },
+  { code: '5700', name: 'Permits, licenses and HVUT', type: 'expense', purpose: 'permits' },
+  { code: '5800', name: 'IFTA fuel tax', type: 'expense', purpose: 'ifta' },
+  { code: '6000', name: 'Factoring fees', type: 'expense', purpose: 'factoring-fees' },
+  { code: '6100', name: 'Office and software', type: 'expense', purpose: 'office' },
+  { code: '6200', name: 'Bad debt and short pays', type: 'expense', purpose: 'bad-debt' },
+  { code: '6300', name: 'Depreciation', type: 'expense', purpose: 'depreciation' },
+];
+
+/** Accounts only their subledger may post to. */
+export const CONTROL = new Set(['ar', 'factor-reserve', 'ap', 'driver-pay-payable']);
+
+const MAX_CENTS = 100_000_000_000; // $1 billion, as in MCPBooks
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Dollars (number or numeric string) -> integer cents. */
+export function toCents(v: unknown): number {
+  const n = Number(v ?? 0);
+  if (!Number.isFinite(n)) throw new BooksError(400, 'An amount is not a number.');
+  return Math.round(n * 100);
+}
+
+export const isDay = (d: unknown): d is string => typeof d === 'string' && DAY.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+
+/** The calendar day of an instant in a time zone, YYYY-MM-DD. */
+export const localDay = (at: string | number | Date, tz = 'America/Chicago') =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
+
+export const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+export interface LineIn { accountId: string; amountCents: number; memo?: string; truckId?: string | null; loadId?: string | null; driverId?: string | null }
+export interface EntryIn { date: string; description: string; source: string; sourceKey?: string | null; reversesId?: string | null; actorId?: string | null; lines: LineIn[] }
+type Tx = any; // a Bun SQL transaction
+
+/** Set up a company's Books (settings row and the trucking chart). Safe to call any number of times. */
+export async function ensureBooks(companyId: string) {
+  const [s] = await sql`select 1 from books_settings where "companyId" = ${companyId}`;
+  if (s) return;
+  await sql.begin(async (tx: Tx) => {
+    await tx`insert into books_settings ("companyId") values (${companyId}) on conflict do nothing`;
+    for (const a of CHART) {
+      await tx`insert into books_accounts (id, "companyId", code, name, type, purpose)
+        values (${id('ba')}, ${companyId}, ${a.code}, ${a.name}, ${a.type}, ${a.purpose}) on conflict do nothing`;
+    }
+  });
+}
+
+/** Lock the company's Books for this transaction and return its period lock. */
+export async function lockBooks(tx: Tx, companyId: string): Promise<{ closedThrough: string | null }> {
+  const [s] = await tx`select "closedThrough"::text as "closedThrough" from books_settings where "companyId" = ${companyId} for update`;
+  if (!s) throw new BooksError(409, 'Books are not set up for this company yet.');
+  return { closedThrough: s.closedThrough ?? null };
+}
+
+/** Accounts by purpose, for postings that name accounts by what they're for. */
+export async function accountsByPurpose(tx: Tx, companyId: string): Promise<Map<string, string>> {
+  const rs = await tx`select id, purpose from books_accounts where "companyId" = ${companyId} and purpose is not null`;
+  return new Map(rs.map((r: any) => [r.purpose as string, r.id as string]));
+}
+
+/** Post one balanced entry inside a transaction that already holds the lock. Returns the entry id. */
+export async function postIn(tx: Tx, companyId: string, e: EntryIn, opts: { closedThrough: string | null; allowControl?: boolean }): Promise<string> {
+  if (!isDay(e.date)) throw new BooksError(400, 'Pick a valid date.');
+  if (opts.closedThrough && e.date <= opts.closedThrough) throw new BooksError(409, `Books are closed through ${opts.closedThrough}. Date this after that.`);
+  const lines = e.lines.filter((l) => l.amountCents !== 0);
+  for (const l of lines) {
+    if (!Number.isSafeInteger(l.amountCents) || Math.abs(l.amountCents) > MAX_CENTS) throw new BooksError(400, 'An amount is too large or not in whole cents.');
+  }
+  if (lines.length < 2) throw new BooksError(400, 'An entry needs at least two lines with amounts.');
+  const sum = lines.reduce((s, l) => s + l.amountCents, 0);
+  if (sum !== 0) throw new BooksError(400, `Debits and credits differ by $${(Math.abs(sum) / 100).toFixed(2)}.`);
+  const ids = [...new Set(lines.map((l) => l.accountId))];
+  const accts = await tx`select id, purpose, active from books_accounts where "companyId" = ${companyId} and id in ${tx(ids)}`;
+  if (accts.length !== ids.length) throw new BooksError(400, 'An account in this entry does not exist.');
+  if (!opts.allowControl) {
+    const ctl = accts.find((a: any) => a.purpose && CONTROL.has(a.purpose));
+    if (ctl) throw new BooksError(422, 'Receivables, factor reserve, payables and driver pay payable are kept by HaulBook. Change the invoice, settlement or bill instead.');
+    if (accts.some((a: any) => !a.active)) throw new BooksError(422, 'An account in this entry is inactive.');
+  }
+  const entryId = id('be');
+  await tx`insert into books_entries (id, "companyId", date, description, source, "sourceKey", "reversesId", "actorId")
+    values (${entryId}, ${companyId}, ${e.date}, ${(e.description || '').slice(0, 300)}, ${e.source}, ${e.sourceKey ?? null}, ${e.reversesId ?? null}, ${e.actorId ?? null})`;
+  for (const l of lines) {
+    await tx`insert into books_lines (id, "companyId", "entryId", "accountId", "amountCents", memo, "truckId", "loadId", "driverId")
+      values (${id('bl')}, ${companyId}, ${entryId}, ${l.accountId}, ${l.amountCents}, ${(l.memo ?? '').slice(0, 300)}, ${l.truckId ?? null}, ${l.loadId ?? null}, ${l.driverId ?? null})`;
+  }
+  return entryId;
+}
+
+/** Post one entry in its own transaction. */
+export async function post(companyId: string, e: EntryIn, opts: { allowControl?: boolean } = {}) {
+  return sql.begin(async (tx: Tx) => {
+    const s = await lockBooks(tx, companyId);
+    return postIn(tx, companyId, e, { ...opts, closedThrough: s.closedThrough });
+  });
+}
+
+/** A manual journal from the office: lines in dollars as debit or credit. Control accounts are refused. */
+export async function journal(companyId: string, b: { date?: string; description?: string; lines?: { accountId?: string; debit?: number; credit?: number; memo?: string; truckId?: string; loadId?: string; driverId?: string }[] }, actorId: string) {
+  if (!Array.isArray(b.lines)) throw new BooksError(400, 'Add the lines of the entry.');
+  const lines = b.lines.map((l) => {
+    if (!l.accountId) throw new BooksError(400, 'Pick an account for every line.');
+    const debit = toCents(l.debit ?? 0), credit = toCents(l.credit ?? 0);
+    if (debit < 0 || credit < 0 || (debit && credit)) throw new BooksError(400, 'Each line is a debit or a credit, not both, and never negative.');
+    return { accountId: l.accountId, amountCents: debit - credit, memo: l.memo, truckId: l.truckId || null, loadId: l.loadId || null, driverId: l.driverId || null };
+  });
+  return post(companyId, { date: b.date ?? '', description: b.description?.trim() || 'Journal entry', source: 'journal', actorId, lines });
+}
+
+/** Reverse an entry with a new one that negates every line. Once per entry; dated on or after the original. */
+export async function reverse(companyId: string, entryId: string, opts: { date?: string; actorId?: string; today: string }) {
+  return sql.begin(async (tx: Tx) => {
+    const s = await lockBooks(tx, companyId);
+    const [e] = await tx`select id, date::text as date, description, source from books_entries where id = ${entryId} and "companyId" = ${companyId}`;
+    if (!e) throw new BooksError(404, 'Entry not found.');
+    if (e.source === 'reverse') throw new BooksError(409, 'A reversal cannot be reversed. Post a new entry instead.');
+    if (e.source === 'sync') throw new BooksError(409, 'This entry comes from an invoice, settlement or fuel purchase. Change it there and Books follows.');
+    const [done] = await tx`select id from books_entries where "reversesId" = ${entryId}`;
+    if (done) throw new BooksError(409, 'This entry is already reversed.');
+    const date = opts.date ?? (s.closedThrough && opts.today <= s.closedThrough ? nextDay(s.closedThrough) : opts.today);
+    if (!isDay(date)) throw new BooksError(400, 'Pick a valid date.');
+    if (date < e.date) throw new BooksError(400, 'A reversal is dated on or after the entry it reverses.');
+    const lines = await tx`select "accountId", "amountCents"::bigint as cents, memo, "truckId", "loadId", "driverId" from books_lines where "entryId" = ${entryId}`;
+    return postIn(tx, companyId, {
+      date, description: `Reversal: ${e.description}`, source: 'reverse', reversesId: entryId, actorId: opts.actorId,
+      lines: lines.map((l: any) => ({ accountId: l.accountId, amountCents: -Number(l.cents), memo: l.memo, truckId: l.truckId, loadId: l.loadId, driverId: l.driverId })),
+    }, { closedThrough: s.closedThrough, allowControl: true });
+  });
+}
+
+/** Close the books through a day: nothing can be dated on or before it. Only moves forward (as in MCPBooks). */
+export async function closeThrough(companyId: string, through: string, today: string) {
+  if (!isDay(through)) throw new BooksError(400, 'Pick a valid date.');
+  if (through > today) throw new BooksError(400, 'You can only close days that have passed.');
+  return sql.begin(async (tx: Tx) => {
+    const s = await lockBooks(tx, companyId);
+    if (s.closedThrough && through < s.closedThrough) throw new BooksError(409, `Books are already closed through ${s.closedThrough}.`);
+    await tx`update books_settings set "closedThrough" = ${through} where "companyId" = ${companyId}`;
+    return { closedThrough: through };
+  });
+}
+
+/** The company's accounts with balances to a day (cumulative), in cents. */
+export async function accounts(companyId: string, to?: string) {
+  const rs = await sql`select a.id, a.code, a.name, a.type, a.purpose, a.active,
+      coalesce((select sum(l."amountCents") from books_lines l join books_entries e on e.id = l."entryId"
+        where l."accountId" = a.id and (${to ?? null}::date is null or e.date <= ${to ?? null}::date)), 0)::bigint as cents
+    from books_accounts a where a."companyId" = ${companyId} order by a.code`;
+  return rs.map((r: any) => ({ id: r.id, code: r.code, name: r.name, type: r.type as AccountType, purpose: r.purpose ?? null, active: r.active, control: !!r.purpose && CONTROL.has(r.purpose), balanceCents: Number(r.cents) }));
+}
+
+/** Add an account. Codes are unique per company; new accounts have no HaulBook purpose. */
+export async function addAccount(companyId: string, b: { code?: string; name?: string; type?: string }) {
+  const code = (b.code ?? '').trim(), name = (b.name ?? '').trim();
+  if (!/^[0-9A-Za-z.-]{1,12}$/.test(code)) throw new BooksError(400, 'Give the account a code of up to 12 letters or digits, like 5450.');
+  if (!name || name.length > 80) throw new BooksError(400, 'Give the account a name (up to 80 characters).');
+  if (!ACCOUNT_TYPES.includes(b.type as AccountType)) throw new BooksError(400, 'Pick the account type: asset, liability, equity, income or expense.');
+  const [dup] = await sql`select 1 from books_accounts where "companyId" = ${companyId} and code = ${code}`;
+  if (dup) throw new BooksError(409, `Code ${code} is already used.`);
+  const accountId = id('ba');
+  await sql`insert into books_accounts (id, "companyId", code, name, type) values (${accountId}, ${companyId}, ${code}, ${name}, ${b.type})`;
+  return { id: accountId, code, name, type: b.type as AccountType };
+}
+
+/** Rename an account or turn it off. The type never changes once it has lines; HaulBook's own accounts stay on. */
+export async function updateAccount(companyId: string, accountId: string, b: { name?: string; active?: boolean }) {
+  const [a] = await sql`select id, purpose from books_accounts where id = ${accountId} and "companyId" = ${companyId}`;
+  if (!a) throw new BooksError(404, 'Account not found.');
+  if (b.name !== undefined) {
+    const name = b.name.trim();
+    if (!name || name.length > 80) throw new BooksError(400, 'Give the account a name (up to 80 characters).');
+    await sql`update books_accounts set name = ${name} where id = ${accountId}`;
+  }
+  if (b.active !== undefined) {
+    if (b.active === false && a.purpose) throw new BooksError(422, 'HaulBook posts to this account, so it stays on.');
+    await sql`update books_accounts set active = ${b.active === true} where id = ${accountId}`;
+  }
+  return { ok: true };
+}
