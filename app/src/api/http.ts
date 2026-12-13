@@ -1,6 +1,6 @@
 // HaulBook API client: implements HaulbookApi against the server in haulbook-api/.
 import { Platform } from 'react-native';
-import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance } from '../types';
+import type { Truck, AppliedSuggestion, AssignSuggestions, TruckMatch, TruckMatchBoard, DetentionNotice, LoadDetention, DispatchBoard, Accessorial, Broker, BrokerStatement, Facility, LoadStops, NewTrackingLink, WhereIsTruck, CollectionsLogItem, CollectionsView, DaysToPay, DocPage, Driver, DriverFuel, FuelImportResult, FuelPurchase, IftaOverview, IftaQuarter, IftaRatesPreview, IftaTripSheet, ReceiptFields, ReceiptRead, CardPurchase, FuelCardFeed, FuelCardLink, FuelCardsView, FuelStatementImport, FuelStatementPreview, LoadFuel, MyCardFuel, ESignRecord, EldHours, EldLoadView, EldOverview, EldPosition, EmailStatus, Invoice, Load, LoadDocument, MileageQuote, MilesReport, OfficeUser, PlanInfo, PlanView, PostingDraft, QuickBooksMapping, Reminder, ReminderQueue, SavedPosting, Settings, Settlement, BooksAccount, BooksBalanceSheet, BooksChecks, BooksEntry, BooksLedger, BooksProfitLoss, BooksStatus, BooksTrialBalance, BooksBankLine, BooksExpense, BooksImportPreview, BooksReconcileView, BooksReconciliation, BooksRegister, BooksRule } from '../types';
 import { newKey } from '../lib/outbox';
 import { esignPart } from '../lib/esignCore';
 import { noteApiError } from '../lib/feedbackCore';
@@ -365,6 +365,26 @@ export function httpApi(token: string): HaulbookApi {
     booksJournal: (j) => call<{ id: string }>('POST', '/books/journal', j),
     booksReverse: (id) => call<{ id: string }>('POST', `/books/entries/${encodeURIComponent(id)}/reverse`, {}),
     booksClose: (through) => call<{ closedThrough: string }>('PUT', '/books/close', { through }),
+    booksAddRegister: (a) => call<{ id: string }>('POST', '/books/accounts', { ...a, type: a.register === 'bank' ? 'asset' : 'liability' }),
+    booksExpenses: async (q) => (await call<{ expenses: BooksExpense[] }>('GET', `/books/expenses?${qs(q)}`)).expenses,
+    booksAddExpense: (x) => call<{ id: string }>('POST', '/books/expenses', x),
+    booksVoidExpense: async (id) => void (await call('POST', `/books/expenses/${encodeURIComponent(id)}/void`, {})),
+    booksRegisters: async () => (await call<{ registers: BooksRegister[] }>('GET', '/books/bank')).registers,
+    booksPreviewImport: (f) => call<BooksImportPreview>('POST', '/books/bank/preview', f),
+    booksImport: (f) => call<{ importId: string; newRows: number; duplicateRows: number }>('POST', '/books/bank/import', f),
+    booksBankLines: async (accountId, state) => (await call<{ lines: BooksBankLine[] }>('GET', `/books/bank/${encodeURIComponent(accountId)}/lines?${qs({ state })}`)).lines,
+    booksMatch: async (id, lineIds) => void (await call('POST', `/books/bank/lines/${encodeURIComponent(id)}/match`, { lineIds })),
+    booksAddBankLine: async (id, a) => void (await call('POST', `/books/bank/lines/${encodeURIComponent(id)}/add`, a)),
+    booksExclude: async (id, on) => void (await call('POST', `/books/bank/lines/${encodeURIComponent(id)}/${on ? 'exclude' : 'restore'}`, {})),
+    booksUndoBankLine: async (id) => void (await call('POST', `/books/bank/lines/${encodeURIComponent(id)}/undo`, {})),
+    booksApplyRules: (accountId) => call<{ added: number; left: number }>('POST', `/books/bank/${encodeURIComponent(accountId)}/apply-rules`, {}),
+    booksRules: async () => (await call<{ rules: BooksRule[] }>('GET', '/books/bank/rules')).rules,
+    booksAddRule: (r) => call<{ id: string }>('POST', '/books/bank/rules', r),
+    booksDeleteRule: async (id) => void (await call('DELETE', `/books/bank/rules/${encodeURIComponent(id)}`)),
+    booksReconcileView: (accountId, date) => call<BooksReconcileView>('GET', `/books/bank/${encodeURIComponent(accountId)}/reconcile?${qs({ date })}`),
+    booksReconcile: (accountId, r) => call<{ id: string }>('POST', `/books/bank/${encodeURIComponent(accountId)}/reconcile`, r),
+    booksReconciliations: async (accountId) => (await call<{ reconciliations: BooksReconciliation[] }>('GET', `/books/bank/${encodeURIComponent(accountId)}/reconciliations`)).reconciliations,
+    booksReopen: async (id) => void (await call('DELETE', `/books/bank/reconciliations/${encodeURIComponent(id)}`)),
   };
 }
 

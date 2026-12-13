@@ -98,6 +98,15 @@ import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, Equipm
   BooksProfitLoss,
   BooksStatus,
   BooksTrialBalance,
+  BooksBankLine,
+  BooksExpense,
+  BooksExpenseIn,
+  BooksImportFile,
+  BooksImportPreview,
+  BooksReconcileView,
+  BooksReconciliation,
+  BooksRegister,
+  BooksRule,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
 import { rpm } from '../lib/rpm';
@@ -419,6 +428,27 @@ export interface HaulbookApi {
   booksJournal(j: { date: string; description: string; lines: BooksJournalLine[] }): Promise<{ id: string }>;
   booksReverse(id: string): Promise<{ id: string }>;
   booksClose(through: string): Promise<{ closedThrough: string }>;
+  booksAddRegister(a: { code: string; name: string; register: 'bank' | 'card' }): Promise<{ id: string }>;
+  // Books phase 2a: expenses, bank and card import, review, rules, reconciliation.
+  booksExpenses(q: { from?: string; to?: string }): Promise<BooksExpense[]>;
+  booksAddExpense(x: BooksExpenseIn): Promise<{ id: string }>;
+  booksVoidExpense(id: string): Promise<void>;
+  booksRegisters(): Promise<BooksRegister[]>;
+  booksPreviewImport(f: BooksImportFile): Promise<BooksImportPreview>;
+  booksImport(f: BooksImportFile): Promise<{ importId: string; newRows: number; duplicateRows: number }>;
+  booksBankLines(accountId: string, state?: string): Promise<BooksBankLine[]>;
+  booksMatch(bankLineId: string, lineIds: string[]): Promise<void>;
+  booksAddBankLine(bankLineId: string, a: { categoryAccountId: string; truckId?: string; memo?: string }): Promise<void>;
+  booksExclude(bankLineId: string, on: boolean): Promise<void>;
+  booksUndoBankLine(bankLineId: string): Promise<void>;
+  booksApplyRules(accountId: string): Promise<{ added: number; left: number }>;
+  booksRules(): Promise<BooksRule[]>;
+  booksAddRule(r: { phrase: string; direction: 'in' | 'out' | 'either'; categoryAccountId: string; accountId?: string; truckId?: string }): Promise<{ id: string }>;
+  booksDeleteRule(id: string): Promise<void>;
+  booksReconcileView(accountId: string, date: string): Promise<BooksReconcileView>;
+  booksReconcile(accountId: string, r: { statementDate: string; endingCents: number; lineIds: string[] }): Promise<{ id: string }>;
+  booksReconciliations(accountId: string): Promise<BooksReconciliation[]>;
+  booksReopen(id: string): Promise<void>;
 }
 
 const booksLiveOnly = async (): Promise<never> => {
@@ -1060,6 +1090,26 @@ export const mockApi: HaulbookApi = {
   booksJournal: booksLiveOnly,
   booksReverse: booksLiveOnly,
   booksClose: booksLiveOnly,
+  booksAddRegister: booksLiveOnly,
+  booksExpenses: booksLiveOnly,
+  booksAddExpense: booksLiveOnly,
+  booksVoidExpense: booksLiveOnly,
+  booksRegisters: booksLiveOnly,
+  booksPreviewImport: booksLiveOnly,
+  booksImport: booksLiveOnly,
+  booksBankLines: booksLiveOnly,
+  booksMatch: booksLiveOnly,
+  booksAddBankLine: booksLiveOnly,
+  booksExclude: booksLiveOnly,
+  booksUndoBankLine: booksLiveOnly,
+  booksApplyRules: booksLiveOnly,
+  booksRules: booksLiveOnly,
+  booksAddRule: booksLiveOnly,
+  booksDeleteRule: booksLiveOnly,
+  booksReconcileView: booksLiveOnly,
+  booksReconcile: booksLiveOnly,
+  booksReconciliations: booksLiveOnly,
+  booksReopen: booksLiveOnly,
 };
 
 export function resetOfflineDemo() {

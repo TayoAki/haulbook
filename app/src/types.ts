@@ -1279,7 +1279,7 @@ export interface TruckMatchQuoteInput { pickupCity: string; deliveryCity: string
 // ---- Books (plan 17): HaulBook's own ledger. Amounts are integer cents.
 export type BooksAccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 export interface BooksStatus { closedThrough: string | null; lastSyncAt: string | null; synced: { posted: number; components: number }; today: string; isOwner: boolean }
-export interface BooksAccount { id: string; code: string; name: string; type: BooksAccountType; purpose: string | null; active: boolean; control: boolean; balanceCents: number }
+export interface BooksAccount { id: string; code: string; name: string; type: BooksAccountType; purpose: string | null; active: boolean; control: boolean; register?: 'bank' | 'card' | null; balanceCents: number }
 export interface BooksAmountRow { id: string; code: string; name: string; cents: number }
 export interface BooksProfitGroup { key: string | null; label: string; incomeCents: number; expenseCents: number; netCents: number }
 export interface BooksProfitLoss { from: string; to: string; income: BooksAmountRow[]; expense: BooksAmountRow[]; incomeCents: number; expenseCents: number; netCents: number; groups?: BooksProfitGroup[] }
@@ -1291,3 +1291,14 @@ export interface BooksChecks { rows: { key: string; label: string; ledgerCents: 
 export interface BooksEntry { id: string; date: string; description: string; source: string; sourceKey?: string | null; reversesId?: string | null; reversedBy: string | null; lines: { id: string; accountId: string; code: string; name: string; debitCents: number; creditCents: number; memo?: string }[] }
 export interface BooksJournalLine { accountId: string; debit?: number; credit?: number; memo?: string }
 export type BooksProfitBy = 'truck' | 'load' | 'driver';
+export interface BooksExpenseLine { accountId: string; amountCents: number; memo?: string; truckId?: string | null; loadId?: string | null; driverId?: string | null; code?: string; name?: string }
+export interface BooksExpense { id: string; date: string; payee: string; fundingAccountId: string; fundingName: string; totalCents: number; memo?: string; reference?: string; entryId: string; voided: boolean; lines: BooksExpenseLine[] }
+export interface BooksExpenseIn { date: string; payee: string; fundingAccountId: string; memo?: string; lines: { accountId: string; amount: number; memo?: string; truckId?: string }[] }
+export interface BooksRegister { id: string; code: string; name: string; register: 'bank' | 'card'; active: boolean; balanceCents: number; review: number; reconciledThrough: string | null; importedThrough: string | null }
+export interface BooksImportPreview { accountId: string; format: 'csv' | 'xlsx' | 'ofx'; columns: Record<string, string> | null; rows: { date: string; description: string; amountCents: number; duplicate: boolean }[]; count: number; newRows: number; duplicateRows: number; inCents: number; outCents: number; from: string; to: string }
+export interface BooksMatchCandidate { lineIds: string[]; date: string; description: string; amountCents: number; count: number }
+export interface BooksBankLine { id: string; date: string; description: string; amountCents: number; state: 'review' | 'matched' | 'added' | 'excluded'; entryId?: string; linkedLines: number; candidates?: BooksMatchCandidate[]; rule?: { id: string; categoryAccountId: string; categoryName?: string; truckId?: string | null } }
+export interface BooksRule { id: string; accountId: string | null; phrase: string; direction: 'in' | 'out' | 'either'; categoryAccountId: string; code: string; name: string; truckId: string | null }
+export interface BooksReconcileView { accountId: string; statementDate: string; lastStatementDate: string | null; openingCents: number; clearedCents: number; lines: { lineId: string; date: string; description: string; amountCents: number; cleared: boolean }[] }
+export interface BooksReconciliation { id: string; statementDate: string; openingCents: number; endingCents: number; lines: number }
+export interface BooksImportFile { accountId: string; file?: string; text?: string; filename?: string; flip?: boolean }
