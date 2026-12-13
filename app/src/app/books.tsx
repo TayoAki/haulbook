@@ -3,11 +3,13 @@ import { View } from 'react-native';
 import { getApi } from '../api';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Muted, Pill, Row, Screen, SectionTitle } from '../components/ui';
 import { AccountPick, TYPE_LABELS, errText, money } from '../components/BooksParts';
+import { BooksAssets } from '../components/BooksAssets';
 import { BooksBank } from '../components/BooksBank';
 import { BooksBills } from '../components/BooksBills';
 import { BooksDrivers } from '../components/BooksDrivers';
 import { BooksExpenses } from '../components/BooksExpenses';
 import { BooksReceivables } from '../components/BooksReceivables';
+import { BooksTaxes } from '../components/BooksTaxes';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import type {
@@ -18,7 +20,7 @@ import type {
  * Books (plan 17): the company's own ledger. Invoices, factoring, payments, settlements and company fuel post
  * themselves; the office reads the reports, adds journal entries (opening balances, loans) and closes months.
  */
-type Tab = 'pl' | 'bs' | 'tb' | 'gl' | 'expenses' | 'bills' | 'receivables' | 'drivers' | 'bank' | 'accounts' | 'journal';
+type Tab = 'pl' | 'bs' | 'tb' | 'gl' | 'expenses' | 'bills' | 'receivables' | 'drivers' | 'assets' | 'taxes' | 'bank' | 'accounts' | 'journal';
 type Preset = 'month' | 'lastMonth' | 'year' | 'lastYear' | 'custom';
 
 
@@ -91,6 +93,8 @@ export default function Books() {
           { value: 'bills', label: 'Bills' },
           { value: 'receivables', label: 'Receivables' },
           { value: 'drivers', label: 'Drivers' },
+          { value: 'assets', label: 'Assets' },
+          { value: 'taxes', label: 'Taxes' },
           { value: 'bank', label: 'Bank' },
           { value: 'accounts', label: 'Accounts' },
           { value: 'journal', label: 'New entry' },
@@ -122,6 +126,8 @@ export default function Books() {
       {tab === 'bills' ? <BooksBills accounts={accounts} today={status.today} onChanged={refresh} /> : null}
       {tab === 'receivables' ? <BooksReceivables accounts={accounts} today={status.today} onChanged={refresh} /> : null}
       {tab === 'drivers' ? <BooksDrivers accounts={accounts} today={status.today} onChanged={refresh} /> : null}
+      {tab === 'assets' ? <BooksAssets accounts={accounts} today={status.today} onChanged={refresh} /> : null}
+      {tab === 'taxes' ? <BooksTaxes accounts={accounts} today={status.today} onChanged={refresh} /> : null}
       {tab === 'bank' ? <BooksBank accounts={accounts} today={status.today} isOwner={status.isOwner} onChanged={refresh} /> : null}
       {tab === 'accounts' ? <Accounts accounts={accounts} onChanged={refresh} status={status} checks={checks} /> : null}
       {tab === 'journal' ? <Journal accounts={accounts} today={status.today} onPosted={() => { refresh(); setTab('gl'); }} /> : null}

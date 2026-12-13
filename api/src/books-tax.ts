@@ -253,7 +253,8 @@ export async function taxWorksheet(companyId: string, q: { form?: string; year?:
     lines: [...totals.values()].map((l) => ({ number: l.number, label: l.label, type: l.type, cents: l.cents })),
     accounts: rows, netCents: pl.netCents,
     unmappedCents: unmapped.reduce((s, r) => s + (r.type === 'income' ? r.cents : -r.cents), 0), unmappedCount: unmapped.filter((r) => r.cents).length,
-    forms: Object.entries(FORMS).map(([k, v]) => ({ form: k, name: v.name })),
+    // In this order: numeric-looking keys would otherwise come first.
+    forms: ['schedule-c', '1065', '1120', '1120-s'].map((k) => ({ form: k, name: FORMS[k].name })),
   };
 }
 

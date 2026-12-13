@@ -173,11 +173,15 @@ function Review({ accountId, accounts, onChanged }: { accountId: string; account
           <Muted>{l.date}</Muted>
           {l.candidates?.map((c, i) => (
             <Row key={i} icon="git-compare-outline" label={c.count > 1 ? `Match ${c.count} entries` : `Match: ${c.description}`} sub={c.count > 1 ? c.description : c.date}
-              value={money(c.amountCents)} onPress={() => act(l.id, () => getApi().booksMatch(l.id, c.lineIds))} last={i === (l.candidates?.length ?? 0) - 1 && !l.rule && !l.bills?.length} />
+              value={money(c.amountCents)} onPress={() => act(l.id, () => getApi().booksMatch(l.id, c.lineIds))} last={i === (l.candidates?.length ?? 0) - 1 && !l.rule && !l.bills?.length && !l.loans?.length} />
           ))}
           {l.bills?.map((b) => (
             <Row key={b.billId} icon="document-text-outline" label={`Pay bill${b.number ? ` #${b.number}` : ''} · ${b.vendor}`} sub={`Due ${b.dueDate}`}
               value={money(-b.openCents)} onPress={() => act(l.id, () => getApi().booksPayBillFromBank(l.id, b.billId))} last={!l.rule} />
+          ))}
+          {l.loans?.map((x) => (
+            <Row key={x.loanId} icon="cash-outline" label={`Loan payment · ${x.lender}`} sub="Splits into interest and principal"
+              value={money(-x.paymentCents)} onPress={() => act(l.id, () => getApi().booksPayLoanFromBank(l.id, x.loanId))} last={!l.rule} />
           ))}
           {l.rule ? (
             <Row icon="flash-outline" label={`Add to ${l.rule.categoryName ?? 'the rule’s account'}`} sub="From a rule" onPress={() => act(l.id, () => getApi().booksAddBankLine(l.id, { categoryAccountId: l.rule!.categoryAccountId, truckId: l.rule!.truckId ?? undefined }))} last />
