@@ -180,7 +180,17 @@ export default function Settings() {
 
       {s.billingMode === 'direct' ? null : <SectionTitle title="Factoring" />}
       {s.billingMode === 'direct' ? null : <Card style={{ gap: 12 }}>
-        <Field label="Factoring company" value={factorName} onChangeText={setFactorName} placeholder="e.g. Apex Capital, RTS Financial, Triumph"
+        <Muted>Factoring company</Muted>
+        <Chips<string>
+          value={COMMON_FACTORS.includes(s.factorName ?? '') ? s.factorName! : s.factorName?.trim() ? 'other' : ''}
+          onChange={(v) => {
+            if (v === 'other' || !v) { setFactorName(COMMON_FACTORS.includes(factorName) ? '' : factorName); return; }
+            setFactorName(v);
+            run('fn', () => updateSettings({ factorName: v }), `${v} saved as your factoring company.`);
+          }}
+          options={[...COMMON_FACTORS.map((f) => ({ value: f, label: f })), { value: 'other', label: 'Another factor' }]}
+        />
+        <Field label="Factoring company name" value={factorName} onChangeText={setFactorName} placeholder="e.g. Apex Capital, RTS Pro, Triumph"
           hint={'Printed as "Remit to" on every invoice. Packets can\'t go to a factor until it\'s set.'} flagged={!s.factorName?.trim()} />
         <Button small variant="secondary" title="Save factoring company" style={{ alignSelf: 'flex-start' }} loading={busy === 'fn'} disabled={!factorName.trim() || factorName.trim() === (s.factorName ?? '')}
           onPress={() => run('fn', () => updateSettings({ factorName: factorName.trim() }), 'Factoring company saved.')} />
@@ -412,6 +422,9 @@ export default function Settings() {
     </Screen>
   );
 }
+
+/** One tap for the factors most carriers use; anyone else is typed. RTS Pro also turns on the RTS credit-check link. */
+const COMMON_FACTORS = ['RTS Pro', 'Triumph', 'Apex Capital', 'OTR Solutions', 'TAFS'];
 
 function GroupLabel({ text }: { text: string }) {
   return <Muted style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase', paddingTop: 14, paddingBottom: 2 }}>{text}</Muted>;
