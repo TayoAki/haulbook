@@ -118,7 +118,7 @@ describe('POST /v1/feedback (signed in)', () => {
   });
 
   test('Track plan company and an expired trial can send (no 402 without enforcement either)', async () => {
-    const t = await call('POST', '/auth/setup', '', { setupKey: 'setup-local', companyName: `Track fb ${rnd()} (safe to delete)`, name: 'T', email: `fbt-${rnd()}@example.com`, password: 'password123', use: 'track' });
+    const t = await call('POST', '/auth/setup', '', { setupKey: 'setup-local', companyName: `Track fb ${rnd()} (safe to delete)`, name: 'T', email: `fbt-${rnd()}@example.com`, password: 'password123', use: 'track', factorName: 'Test Factoring' });
     expect((await call('POST', '/feedback', t.json.token, { type: 'question', message: 'Can I see the truck trail?', context: { route: '/map', screen: 'Map' } })).status).toBe(201);
     await db`update company_plans set "trialEndsAt" = now() - interval '2 days' where "companyId" = ${B.cid}`;
     expect((await call('POST', '/feedback', B.token, { type: 'praise', message: 'Love it', context: { route: '/settings', screen: 'Settings' } })).status).toBe(201);

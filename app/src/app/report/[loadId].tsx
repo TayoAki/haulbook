@@ -5,7 +5,7 @@ import { ACCESSORIAL_ICONS } from '../../components/domain';
 import { DateStepper } from '../../components/DateStepper';
 import { Body, Button, Card, Chips, Empty, Field, H2, HStack, Icon, Muted, PaperThumb, Screen, SectionTitle } from '../../components/ui';
 import { ACCESSORIAL_LABELS, billableDetentionHours } from '../../lib/billing';
-import { capturePage, samplePage } from '../../lib/capture';
+import { capturePage, samplePage, samplesAllowed } from '../../lib/capture';
 import { formatDuration } from '../../lib/format';
 import { useLang } from '../../lib/i18n';
 import { markUploaded, prefillAmount } from '../../lib/receiptCore';
@@ -22,7 +22,8 @@ const AMOUNT: AccessorialType[] = ['fuel', 'lumper', 'tonu'];
 export default function ReportExtra() {
   // Plan 07: opened from a GPS visit, detention comes filled in with the recorded times.
   const { loadId, visitId, arrivedAt: gpsIn, departedAt: gpsOut, place, type: startType } = useLocalSearchParams<{ loadId: string; visitId?: string; arrivedAt?: string; departedAt?: string; place?: string; type?: AccessorialType }>();
-  const { data, load: getLoad, reportAccessorial } = useStore();
+  const { data, load: getLoad, reportAccessorial, session } = useStore();
+  const demo = samplesAllowed(session);
   const load = getLoad(loadId);
   const fromGps = !!(visitId && gpsIn && gpsOut);
   const [type, setType] = useState<AccessorialType>(startType ?? 'detention');
@@ -195,9 +196,9 @@ export default function ReportExtra() {
       <SectionTitle title={type === 'fuel' || type === 'lumper' ? t('Receipt') : t('Photo (optional)')} />
       <HStack gap={10}>
         {receipt.map((p, i) => <PaperThumb key={i} page={p} width={64} />)}
-        <Pressable accessibilityRole="button"
-          onPress={async () => { const p = await capturePage('camera'); if (p) await addReceipt(p); }}
-          onLongPress={() => setReceipt((r) => [...r, samplePage('receipt')])}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('Add a receipt photo')}
+          onPress={async () => { const p = await capturePage('camera', { allowSample: demo }); if (p) await addReceipt(p); }}
+          onLongPress={demo ? () => setReceipt((r) => [...r, samplePage('receipt')]) : undefined}
           style={{ width: 64, height: 82, borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.ink3, alignItems: 'center', justifyContent: 'center' }}
         >
           <Icon name="camera-outline" color={colors.ink2} />

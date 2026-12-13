@@ -27,7 +27,7 @@ async function call(method: string, path: string, token = '', body?: unknown, he
 }
 
 async function company(name: string) {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()} (safe to delete)`, name: 'Dana Office', email: `brokers-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()} (safe to delete)`, name: 'Dana Office', email: `brokers-${rnd()}@example.com`, password: 'password123', factorName: 'RTS Pro' });
   expect(r.status).toBe(200);
   return r.json.token as string;
 }

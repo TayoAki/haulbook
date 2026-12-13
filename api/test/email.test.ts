@@ -120,7 +120,7 @@ async function emailIn(to: string, attachments: Omit<FakeAttachment, 'id'>[], op
 const pdf = (name: string, file: string) => ({ filename: name, content_type: 'application/pdf', bytes: fixture(file) });
 
 async function company(name: string) {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()}`, mcNumber: 'MC 1048837', name: 'Owner', email: `email-${rnd()}${rnd()}@fleet.example`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()}`, mcNumber: 'MC 1048837', name: 'Owner', email: `email-${rnd()}${rnd()}@fleet.example`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   return r.json.token as string;
 }

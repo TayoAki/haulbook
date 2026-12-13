@@ -36,8 +36,9 @@ export const DOC_LABELS: Record<string, string> = {
 export const REQUIRED_DOCS = ['rate_con', 'pod'];
 
 export const defaultSettings = () => ({
-  factorName: 'RTS Pro',
-  /** email / ftp: we send the packets. export: the biller downloads them and uploads them to the factor's portal (RTS Pro). */
+  /** The factoring company, printed as "Remit to" on invoices. Empty until the carrier types it: packets can't go to a factor without it. */
+  factorName: '',
+  /** email / ftp: we send the packets. export: the biller downloads them and uploads them to the factor's portal. */
   factorMethod: 'export' as 'email' | 'ftp' | 'export',
   factorEmail: '',
   officeEmails: [] as string[],

@@ -17,6 +17,8 @@ export interface DocPage {
   height?: number;
   /** Storage key on the server, once uploaded. */
   key?: string;
+  /** A PDF picked on the web (its blob: uri has no extension). */
+  pdf?: boolean;
 }
 
 /** What the phone's OCR pulled off a page, plus how it matched a load. */

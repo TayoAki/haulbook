@@ -46,7 +46,7 @@ describe('booking to billing', () => {
   test('setup creates company and office user', async () => {
     const bad = await call('POST', '/auth/setup', '', { setupKey: 'nope', companyName: 'X', name: 'X', email, password: 'password123' });
     expect(bad.status).toBe(403);
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'E2E test company (safe to delete)', mcNumber: 'MC 1', name: 'Owner', email, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'E2E test company (safe to delete)', mcNumber: 'MC 1', name: 'Owner', email, password: 'password123', factorName: 'Test Factoring' });
     expect(r.status).toBe(200);
     office = r.json.token;
     const login = await call('POST', '/auth/office/login', '', { email, password: 'password123' });

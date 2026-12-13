@@ -55,7 +55,7 @@ const expectedPosted = (t: Partial<AssetRow>) => postedMonths({ id: 'x', name: '
   disposedOn: null, proceedsCents: null, voided: false, loanId: null, entryId: '', disposalEntryId: null, ...t } as AssetRow, TODAY).reduce((s, p) => s + p.cents, 0);
 
 beforeAll(async () => {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Assets ${rnd()} (safe to delete)`, name: 'Owner', email: `assets-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Assets ${rnd()} (safe to delete)`, name: 'Owner', email: `assets-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   office = r.json.token;
   companyId = (await db`select "companyId" from users where id = ${r.json.user.id}`)[0].companyId;
@@ -117,7 +117,7 @@ describe('the arithmetic', () => {
 
 describe('companies set up before phase 3', () => {
   test('get the new accounts the next time Books opens, with a suffixed code when theirs is taken', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Old books ${rnd()} (safe to delete)`, name: 'Owner', email: `oldbooks-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Old books ${rnd()} (safe to delete)`, name: 'Owner', email: `oldbooks-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     const o = r.json.token;
     const cid = (await db`select "companyId" from users where id = ${r.json.user.id}`)[0].companyId;
     expect((await call('PATCH', `/admin/companies/${cid}/books-beta`, '', { on: true }, { 'x-admin-token': ADMIN })).status).toBe(200);

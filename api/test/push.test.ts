@@ -90,7 +90,7 @@ const settle = () => Bun.sleep(400);
 // ---- fixtures
 async function company() {
   const email = `push-${rnd()}@example.com`;
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Push test ${rnd()} (safe to delete)`, name: 'Owner Olga', email, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Push test ${rnd()} (safe to delete)`, name: 'Owner Olga', email, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   return { token: r.json.token as string, id: r.json.user.id as string, email };
 }

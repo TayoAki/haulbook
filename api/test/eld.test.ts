@@ -35,7 +35,7 @@ const cron = () => call('POST', '/cron/telematics', '', undefined, { 'x-cron-sec
 const extraForm = (r: object) => { const f = new FormData(); f.set('data', JSON.stringify(r)); return f; };
 
 async function newCompany(label: string) {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `ELD ${label} ${rnd()} (safe to delete)`, name: 'Owner', email: `eld-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `ELD ${label} ${rnd()} (safe to delete)`, name: 'Owner', email: `eld-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   const token = r.json.token as string;
   const companyId = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid as string;
   const brokerId = (await call('POST', '/brokers', token, { name: 'Bluewater Logistics' })).json.id;

@@ -97,7 +97,7 @@ function signed(event: unknown) {
 afterAll(async () => { fake?.stop(); await db.close(); });
 
 async function newCompany() {
-  const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Plans ${rnd()} (safe to delete)`, name: 'Owner', email: `plans-${rnd()}-${Date.now()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Plans ${rnd()} (safe to delete)`, name: 'Owner', email: `plans-${rnd()}-${Date.now()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   const token = r.json.token as string;
   const cid = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid as string;
   return { token, cid };
@@ -286,7 +286,7 @@ describe.skipIf(!on)('Track plan with billing on', () => {
   });
 
   test('tracking-only office: Map, Trucks, Drivers, Settings and Plan work; everything else is 402 upgrade', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Track ${rnd()} (safe to delete)`, name: 'Owner', email: `trk-${rnd()}-${Date.now()}@example.com`, password: 'password123', use: 'track' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Track ${rnd()} (safe to delete)`, name: 'Owner', email: `trk-${rnd()}-${Date.now()}@example.com`, password: 'password123', use: 'track', factorName: 'Test Factoring' });
     t = { token: r.json.token, cid: JSON.parse(atob(r.json.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid };
     expect((await call('GET', '/plan', t.token)).json.plan.key).toBe('track');
     for (const [m, path, body] of [['GET', '/map/trucks'], ['GET', '/trucks'], ['GET', '/snapshot'], ['GET', '/plan'], ['GET', '/users'], ['PATCH', '/settings', { shareOnDuty: true }], ['GET', '/eld']] as [string, string, unknown?][])
@@ -382,7 +382,7 @@ describe.skipIf(!on)('Track plan with billing on', () => {
 describe.skipIf(!on)('feedback on every plan', () => {
   const fb = (t: string, screen: string) => call('POST', '/feedback', t, { type: 'idea', message: `From ${screen}`, context: { route: '/map', screen } });
   test('Track office: POST and GET /feedback answer, /loads is still 402', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Track fb ${rnd()} (safe to delete)`, name: 'Owner', email: `trkfb-${rnd()}-${Date.now()}@example.com`, password: 'password123', use: 'track' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: Bun.env.SETUP_KEY ?? 'setup-local', companyName: `Track fb ${rnd()} (safe to delete)`, name: 'Owner', email: `trkfb-${rnd()}-${Date.now()}@example.com`, password: 'password123', use: 'track', factorName: 'Test Factoring' });
     const sent = await fb(r.json.token, 'Map');
     expect(sent.status).toBe(201);
     expect((await call('GET', '/feedback', r.json.token)).json.items.map((x: any) => x.id)).toEqual([sent.json.id]);

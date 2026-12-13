@@ -92,7 +92,7 @@ describe('e-signed BOL at pickup', () => {
 
   test('setup: fleet, driver, broker; health says e-signed BOL is per company', async () => {
     companyName = `Esign BOL ${rnd()} (safe to delete)`;
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName, mcNumber: 'MC 2', name: 'Owner', email: `bol-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName, mcNumber: 'MC 2', name: 'Owner', email: `bol-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     expect(r.status).toBe(200);
     office = r.json.token;
     const p = `7${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;

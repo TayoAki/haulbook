@@ -32,7 +32,7 @@ const lastMonth = (() => { const d = new Date(Date.UTC(Number(TODAY.slice(0, 4))
 
 interface Co { office: string; companyId: string; acct: Record<string, string>; loadId: string }
 async function company(label: string): Promise<Co> {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${label} ${rnd()} (safe to delete)`, name: 'Owner', email: `close-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${label} ${rnd()} (safe to delete)`, name: 'Owner', email: `close-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   const office = r.json.token;
   const companyId = (await db`select "companyId" from users where id = ${r.json.user.id}`)[0].companyId;

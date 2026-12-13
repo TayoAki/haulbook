@@ -3,6 +3,7 @@
 import type { Context, Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
 import { id, sql } from './db';
+import { samplesAllowed } from './demo';
 import { IftaError, addFuel, deleteFuel, importFuel, listFuel, parseFuelCsv, patchFuel, type FuelMapping } from './fuel';
 import {
   addAdjustment, addTripSheet, auditPack, deleteAdjustment, deleteTripSheet, iftaReminder, listTripSheets, lockQuarter, markFiled,
@@ -30,6 +31,7 @@ export function iftaSettings(b: any) {
 
 async function storeReceipt(companyId: string, files: unknown[], samples: unknown[]) {
   const pages: { key: string; contentType: string; sample?: string }[] = [];
+  if (samples.length && !samplesAllowed(companyId)) throw new IftaError(422, 'Sample receipts are only for the demo. Take a photo of the receipt.');
   for (const sm of samples) if (sm === 'receipt') pages.push({ key: '', contentType: 'image/jpeg', sample: 'receipt' });
   for (const f of files) {
     if (!(f instanceof File)) continue;

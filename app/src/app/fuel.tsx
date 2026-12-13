@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { getApi } from '../api';
 import { DateStepper } from '../components/DateStepper';
 import { Banner, Button, Card, Checkbox, Chips, Field, H2, HStack, Icon, Muted, PaperThumb, Screen, SectionTitle } from '../components/ui';
-import { samplePage } from '../lib/capture';
+import { samplePage, samplesAllowed } from '../lib/capture';
 import { useLang } from '../lib/i18n';
 import { fuelNeedsPhoto } from '../lib/receiptCore';
 import { capture, readText, scanWithNativeScanner } from '../lib/scanner';
@@ -20,7 +20,8 @@ const SAMPLE = 'PILOT TRAVEL CENTER #123\nOKLAHOMA CITY, OK 73102\nDIESEL #2\nGA
  */
 export default function Fuel() {
   const { loadId } = useLocalSearchParams<{ loadId?: string }>();
-  const { addFuel } = useStore();
+  const { addFuel, session } = useStore();
+  const demo = samplesAllowed(session);
   const { t } = useLang();
   const [info, setInfo] = useState<DriverFuel | null>(null);
   const [pages, setPages] = useState<DocPage[]>([]);
@@ -47,7 +48,7 @@ export default function Fuel() {
   async function scan(sample = false) {
     setErr(null);
     let got: DocPage[] | null = sample ? [samplePage('receipt')] : await scanWithNativeScanner();
-    if (got === null) { const p = await capture('camera'); got = p ? [p] : []; }
+    if (got === null) { const p = await capture('camera', { allowSample: demo }); got = p ? [p] : []; }
     if (!got.length) return;
     setPages(got);
     const text = sample ? SAMPLE : await readText(got);
@@ -114,7 +115,7 @@ export default function Fuel() {
           {pages.map((p, i) => <PaperThumb key={i} page={p} width={64} />)}
         </HStack>
         <Button title={pages.length ? t('Scan again') : t('Scan the receipt')} icon="camera" variant={pages.length ? 'secondary' : 'primary'} onPress={() => scan()} />
-        {!pages.length ? <Button small variant="ghost" title="Try a sample receipt" onPress={() => scan(true)} /> : null}
+        {!pages.length && demo ? <Button small variant="ghost" title="Try a sample receipt" onPress={() => scan(true)} /> : null}
         {reading ? <Muted>{t('Reading the receipt…')}</Muted> : read ? <Muted>{t('Read from the receipt. Fix anything wrong.')}</Muted> : null}
       </Card>
 

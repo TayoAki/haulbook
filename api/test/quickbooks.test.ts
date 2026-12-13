@@ -39,7 +39,7 @@ const scan = (type: string) => {
 };
 
 async function newFleet() {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `QB ${rnd()} (safe to delete)`, mcNumber: 'MC 1', name: 'Owner', email: `qb-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `QB ${rnd()} (safe to delete)`, mcNumber: 'MC 1', name: 'Owner', email: `qb-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   const token = r.json.token as string;
   const companyId = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid as string;

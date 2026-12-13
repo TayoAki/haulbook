@@ -72,7 +72,7 @@ const RUN = rnd();
 let batch1 = '', batch3 = '';
 
 beforeAll(async () => {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Fuel cards ${rnd()} (safe to delete)`, name: 'Owner', email: `fc-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Fuel cards ${rnd()} (safe to delete)`, name: 'Owner', email: `fc-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   o = r.json.token;
   brokerId = (await call('POST', '/brokers', o, { name: 'Bluewater Logistics' })).json.id;
   for (const u of ['21', '22', '23']) expect((await call('POST', '/trucks', o, { unit: u })).status).toBe(201);
@@ -357,7 +357,7 @@ describe('AtoB live feed (ticket 08, fake AtoB)', () => {
     expect(feedLines.map((f: any) => f.externalId).sort()).toEqual([`atx_1_${RUN}:1`, `atx_1_${RUN}:2`, `atx_3_${RUN}`]);
     expect(feedLines.every((f: any) => f.driverId === people.olga.id && f.deducted)).toBe(true);
     // A second company can't take the same AtoB account.
-    const other = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `FC other ${rnd()} (safe to delete)`, name: 'Owner', email: `fc2-${rnd()}@example.com`, password: 'password123' })).json.token;
+    const other = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `FC other ${rnd()} (safe to delete)`, name: 'Owner', email: `fc2-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' })).json.token;
     expect((await call('POST', '/fuel-cards/feeds/atob', other, { accountId: ACCOUNT })).status).toBe(409);
   });
 

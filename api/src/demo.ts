@@ -11,6 +11,8 @@ import { env } from './env';
 export const DEMO_CO = 'co_demo';
 export const DEMO_USERS = { office: 'u_demo_office', d1: 'u_demo_d1', d2: 'u_demo_d2', d3: 'u_demo_d3' } as const;
 export const demoEnabled = () => env.demoMode;
+/** The demo company (and test servers with SAMPLE_PAGES=true) may file drawn sample pages instead of photos. */
+export const samplesAllowed = (companyId: string) => companyId === DEMO_CO || env.samplePages;
 
 const at = (dayOffset: number, hour: number, minute = 0) => {
   // Hours are US Central.
@@ -54,7 +56,7 @@ export async function resetDemo() {
 }
 
 async function seedDemo() {
-  const settings = { ...defaultSettings(), factorEmail: 'schedules@factor.example' };
+  const settings = { ...defaultSettings(), factorName: 'RTS Pro', factorEmail: 'schedules@factor.example' };
   await sql`insert into companies (id, name, "mcNumber", settings, "nextInvoice") values (${DEMO_CO}, 'Reed Transport LLC (demo)', 'MC 1048837', ${json(settings)}::jsonb, 1042)`;
   const hash = await hashSecret(crypto.randomUUID()); // demo users sign in with the demo buttons, not a password
   await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${DEMO_USERS.office}, ${DEMO_CO}, 'office', 'Dispatch (demo)', 'office@demo.haulbook', ${hash})`;

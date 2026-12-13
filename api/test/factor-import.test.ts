@@ -140,7 +140,7 @@ describe('matching tiers', () => {
 let office = '';
 const inv: Record<string, any> = {};
 async function setupCompany() {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Factor Test ${rnd()}`, mcNumber: 'MC 1048837', name: 'Dana Biller', email: `factor-${rnd()}${rnd()}@fleet.example`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Factor Test ${rnd()}`, mcNumber: 'MC 1048837', name: 'Dana Biller', email: `factor-${rnd()}${rnd()}@fleet.example`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   office = r.json.token;
   expect((await call('PATCH', '/settings', office, { billingMode: 'factor', factorMethod: 'export', factorName: 'RTS Financial', factorEmail: `funding@rts-${rnd()}.example` })).status).toBe(200);

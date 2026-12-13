@@ -37,7 +37,7 @@ const WEEK_BEFORE = addDays(LAST_WEEK, -7);
 const THIS_WEEK = addDays(LAST_WEEK, 7);
 
 async function company(name = 'Settle') {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()} (safe to delete)`, name: 'Owner', email: `settle-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `${name} ${rnd()} (safe to delete)`, name: 'Owner', email: `settle-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   return r.json.token as string;
 }

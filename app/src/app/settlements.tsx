@@ -13,7 +13,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** Office: one pay statement per driver for a week. Draft, review, approve, export for payroll, mark paid. */
 export default function Settlements() {
-  const { data } = useStore();
+  const { data, ready } = useStore();
   const wide = useWide();
   const [week, setWeek] = useState<string | undefined>(undefined);
   const [res, setRes] = useState<SettlementWeek | null>(null);
@@ -38,9 +38,11 @@ export default function Settlements() {
       setErr(e instanceof Error ? e.message : 'Could not load statements');
     }
   }, []);
+  // Wait for sign-in: opened from a link or refreshed, the first render still has the offline API.
   useEffect(() => {
+    if (!ready) return;
     getApi().draftSettlements().then((r) => { setRes(r); setWeek(r.weekStart); }).catch((e) => setErr(e instanceof Error ? e.message : 'Could not load statements'));
-  }, []);
+  }, [ready]);
 
   const statements = res?.statements ?? [];
   const approved = statements.filter((s) => s.status === 'approved');

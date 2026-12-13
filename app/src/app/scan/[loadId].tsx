@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Icon, PaperThumb } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { capture, quickRefs, readText, sampleText, scanCapabilities, scanWithNativeScanner, textMentions } from '../../lib/scanner';
-import { samplePage } from '../../lib/capture';
+import { samplePage, samplesAllowed } from '../../lib/capture';
 import { setSignDraft, takeSigned } from '../../lib/esign';
 import { canOfferEsign } from '../../lib/esignCore';
 import { useLang } from '../../lib/i18n';
@@ -25,6 +25,7 @@ const TYPES: DocType[] = ['pod', 'bol', 'lumper', 'scale', 'other'];
 export default function Scan() {
   const { loadId, type: initial } = useLocalSearchParams<{ loadId: string; type?: DocType }>();
   const { load: getLoad, addDocument, uploadScan, data, session } = useStore();
+  const demo = samplesAllowed(session);
   const { width, height } = useWindowDimensions();
   const anyLoad = loadId === 'any';
   const load = anyLoad ? undefined : getLoad(loadId);
@@ -42,7 +43,7 @@ export default function Scan() {
 
   // E-signed POD (plan 06): the receiver signs on this phone. Only when the company turned it on and the broker takes it.
   // E-signed BOL: the shipper signs at pickup (settings.esignBol, which follows esignPod until set on its own).
-  const esignOn = canOfferEsign({ role: session?.role, platform: Platform.OS, type, esignPod: data.settings.esignPod, esignBol: data.settings.esignBol, hasLoad: !!load, brokerNeedsPaper: !!data.brokers.find((b) => b.id === load?.brokerId)?.needsPaperPod });
+  const esignOn = canOfferEsign({ role: session?.role, platform: Platform.OS, type, esignPod: data.settings?.esignPod, esignBol: data.settings?.esignBol, hasLoad: !!load, brokerNeedsPaper: !!data.brokers.find((b) => b.id === load?.brokerId)?.needsPaperPod });
   const realPages = pages.filter((p) => !p.uri.startsWith('sample:'));
   // Back from a finished signing: this scan is done too.
   useFocusEffect(useCallback(() => { if (load && takeSigned(load.id)) router.back(); }, [load]));
@@ -79,7 +80,7 @@ export default function Scan() {
   }
 
   async function shoot(source: 'camera' | 'library' | 'sample', replaceAt?: number) {
-    const p = source === 'sample' ? samplePage(type === 'lumper' ? 'receipt' : 'pod') : await capture(source);
+    const p = source === 'sample' ? (demo ? samplePage(type === 'lumper' ? 'receipt' : 'pod') : null) : await capture(source, { allowSample: demo });
     if (!p) return;
     setPages((prev) => {
       if (replaceAt == null) return [...prev, p];
@@ -232,7 +233,7 @@ export default function Scan() {
           )}
         </View>
 
-        <Pressable accessibilityRole="button" onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera'))} onLongPress={() => shoot('sample')} style={st.shutter} accessibilityLabel="Scan a page">
+        <Pressable accessibilityRole="button" onPress={() => (caps.nativeScanner ? startNativeScan() : shoot('camera'))} onLongPress={demo ? () => shoot('sample') : undefined} style={st.shutter} accessibilityLabel="Scan a page">
           <View style={st.shutterIn} />
         </Pressable>
 
@@ -244,11 +245,13 @@ export default function Scan() {
           ) : null}
         </View>
       </View>
-      <Pressable accessibilityRole="button" onPress={() => shoot('sample')} hitSlop={6}>
-        <Text style={[st.dim, { textAlign: 'center', paddingBottom: 8 }]}>
-          {pages.length ? t('Add more pages, or tap a page to retake it') : 'No camera? Tap here to use a sample page'}
-        </Text>
-      </Pressable>
+      {demo && !pages.length ? (
+        <Pressable accessibilityRole="button" onPress={() => shoot('sample')} hitSlop={6}>
+          <Text style={[st.dim, { textAlign: 'center', paddingBottom: 8 }]}>No camera? Tap here to use a sample page</Text>
+        </Pressable>
+      ) : pages.length ? (
+        <Text style={[st.dim, { textAlign: 'center', paddingBottom: 8 }]}>{t('Add more pages, or tap a page to retake it')}</Text>
+      ) : null}
     </SafeAreaView>
   );
 }

@@ -28,7 +28,7 @@ function pickCsv(): Promise<string | null> {
  */
 export default function Ifta() {
   const wide = useWide();
-  const { data, updateSettings } = useStore();
+  const { data, updateSettings, ready } = useStore();
   const [tab, setTab] = useState<Tab>('worksheet');
   const [over, setOver] = useState<IftaOverview | null>(null);
   const [q, setQ] = useState<string>('');
@@ -41,13 +41,15 @@ export default function Ifta() {
     try { setV(await getApi().iftaQuarter(key)); setErr(null); } catch (e) { setErr(msg(e)); }
   }, [q]);
 
+  // Wait for sign-in: opened from a link or refreshed, the first render still has the offline API.
   useEffect(() => {
+    if (!ready) return;
     getApi().iftaOverview().then((o) => {
       setOver(o);
       const first = o.reminder?.quarter ?? o.quarters[0]?.quarter ?? '';
       setQ(first);
     }).catch((e) => setErr(msg(e)));
-  }, []);
+  }, [ready]);
   useEffect(() => {
     if (!q) return;
     getApi().iftaQuarter(q).then((x) => { setV(x); setErr(null); }).catch((e) => setErr(msg(e)));

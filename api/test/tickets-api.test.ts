@@ -70,7 +70,7 @@ async function startAiServer() {
   server = Bun.spawn(['bun', 'src/index.ts'], {
     cwd: `${import.meta.dir}/..`,
     env: {
-      ...Bun.env, PORT: String(ON_PORT), PUBLIC_URL: `http://127.0.0.1:${ON_PORT}`,
+      ...Bun.env, SAMPLE_PAGES: 'true', PORT: String(ON_PORT), PUBLIC_URL: `http://127.0.0.1:${ON_PORT}`,
       OPENROUTER_API_KEY: 'sk_test_x', OPENROUTER_API_BASE: `http://127.0.0.1:${FAKE_PORT}/api/v1`,
       AI_MODEL_FAST: 'fake/fast', AI_MODEL_STRONG: 'fake/strong', AI_FALLBACK_MODELS: '', ANTHROPIC_API_KEY: '',
     },
@@ -102,7 +102,7 @@ async function call(api: string, method: string, path: string, token: string, bo
 
 async function fleet(api: string) {
   const email = `tk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`;
-  const o = await call(api, 'POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'Ticket test fleet (safe to delete)', mcNumber: 'MC 7', name: 'Owner', email, password: 'password123' });
+  const o = await call(api, 'POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'Ticket test fleet (safe to delete)', mcNumber: 'MC 7', name: 'Owner', email, password: 'password123', factorName: 'Test Factoring' });
   const office = o.json.token as string;
   const phone = `555${String(Date.now()).slice(-7)}`;
   const d = await call(api, 'POST', '/drivers', office, { name: 'Ana Driver', phone, pin: '4321', truck: 'Truck 7' });

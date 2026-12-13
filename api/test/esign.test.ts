@@ -96,7 +96,7 @@ describe('e-signed POD', () => {
 
   test('setup: fleet, driver, broker; health says e-sign is per company', async () => {
     companyName = `Esign ${rnd()} (safe to delete)`;
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName, mcNumber: 'MC 1', name: 'Owner', email: `es-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName, mcNumber: 'MC 1', name: 'Owner', email: `es-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     expect(r.status).toBe(200);
     office = r.json.token;
     const p = `8${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;

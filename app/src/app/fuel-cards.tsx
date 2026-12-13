@@ -36,7 +36,7 @@ function pickCsv(): Promise<{ name: string; text: string } | null> {
  */
 export default function FuelCards() {
   const wide = useWide();
-  const { data } = useStore();
+  const { data, ready } = useStore();
   const drivers = data.drivers.filter((d) => d.active !== false);
   const [v, setV] = useState<FuelCardsView | null>(null);
   const [imports, setImports] = useState<FuelStatementImport[]>([]);
@@ -49,7 +49,8 @@ export default function FuelCards() {
   const reload = useCallback(async () => {
     try { apply(await fetchAll()); } catch (e) { setErr(msg(e)); }
   }, [apply]);
-  useEffect(() => { fetchAll().then(apply).catch((e) => setErr(msg(e))); }, [apply]);
+  // Wait for sign-in: opened from a link or refreshed, the first render still has the offline API.
+  useEffect(() => { if (ready) fetchAll().then(apply).catch((e) => setErr(msg(e))); }, [apply, ready]);
 
   async function run(key: string, fn: () => Promise<unknown>, done?: string) {
     setBusy(key); setErr(null); setNote(null);

@@ -48,7 +48,7 @@ let t21 = '', t22 = '', pickup = '';
 let pilotId = '', loadQ3 = '';
 
 beforeAll(async () => {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `IFTA ${rnd()} (safe to delete)`, name: 'Owner', email: `ifta-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `IFTA ${rnd()} (safe to delete)`, name: 'Owner', email: `ifta-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   co.token = r.json.token;
   co.companyId = JSON.parse(atob(co.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
   co.brokerId = (await call('POST', '/brokers', co.token, { name: 'Bluewater Logistics' })).json.id;

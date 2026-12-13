@@ -68,7 +68,7 @@ async function waitFor<T>(fn: () => T | undefined | false, ms = 8000): Promise<T
 
 // ---- fixtures
 async function company() {
-  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Dispatch ${rnd()} (safe to delete)`, name: 'Dee Spatch', email: `dispatch-${rnd()}@example.com`, password: 'password123' });
+  const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Dispatch ${rnd()} (safe to delete)`, name: 'Dee Spatch', email: `dispatch-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
   expect(r.status).toBe(200);
   return r.json.token as string;
 }

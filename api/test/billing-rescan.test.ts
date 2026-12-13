@@ -65,7 +65,7 @@ describe('rescan and "Ask the driver" from Billing', () => {
   const docs = async () => (await call('GET', '/snapshot', office)).json.documents.filter((d: any) => d.loadId === load.id);
 
   test('setup: a delivered load with the driver\'s POD, BOL and lumper receipt; the office\'s rate con', async () => {
-    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Billing rescan ${rnd()} (safe to delete)`, mcNumber: 'MC 3', name: 'Owner', email: `br-${rnd()}@example.com`, password: 'password123' });
+    const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Billing rescan ${rnd()} (safe to delete)`, mcNumber: 'MC 3', name: 'Owner', email: `br-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     const p = `6${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
     driver.id = (await call('POST', '/drivers', office, { name: 'Dana Cole', phone: p, pin: '4321' })).json.id;
