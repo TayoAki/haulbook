@@ -383,16 +383,16 @@ export async function remindersJob(companyId: string) {
 
 /** Build the statement PDF for one broker: their open invoices and aging, as of today. */
 export async function statement(companyId: string, brokerId: string, userId?: string) {
-  const { co } = await companyCtx(companyId);
-  const [b] = await sql`select id, name, email, mc from brokers where id = ${brokerId} and "companyId" = ${companyId}`;
+  const { co, tz } = await companyCtx(companyId);
+  const [b] = await sql`select id, name, email, mc, address from brokers where id = ${brokerId} and "companyId" = ${companyId}`;
   if (!b) throw new CollectionsError(404, 'Broker not found');
   const a = await aging(companyId);
   const g = a.brokers.find((x) => x.brokerId === brokerId);
   if (!g?.invoices.length) throw new CollectionsError(409, `Nothing is open with ${b.name}.`);
   const reply = await replyTo(co, userId);
   const pdf = await buildStatement({
-    company: { name: co.name, mcNumber: co.mcNumber, remitTo: co.name, replyTo: reply[0] },
-    broker: { name: b.name, mc: b.mc, email: b.email },
+    company: { name: co.name, mcNumber: co.mcNumber, remitTo: co.name, replyTo: reply[0], address: co.settings?.companyAddress || undefined, phone: co.settings?.companyPhone || undefined, remitInstructions: co.settings?.remitInstructions || undefined, timeZone: tz },
+    broker: { name: b.name, mc: b.mc, email: b.email, address: b.address },
     asOf: a.asOf,
     invoices: g.invoices.map((i) => ({ number: i.number, loadNumber: i.loadNumber, sentAt: i.sentAt, dueAt: i.dueAt, daysLate: i.daysLate, total: i.total, paid: i.paid, balance: i.balance })),
     buckets: g.buckets,

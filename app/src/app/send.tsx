@@ -118,7 +118,9 @@ export default function SendPackets() {
         </View>
         <H1 style={{ textAlign: 'center', marginTop: 12 }}>{formatMoney(done.total)} sent</H1>
         <Body style={{ textAlign: 'center', color: colors.ink2 }}>
-          {done.count} {done.count === 1 ? 'packet' : 'packets'} sent to {to} by {method === 'ftp' ? 'FTP' : 'email'}.
+          {mixed
+            ? `${directLoads.length} emailed to the ${directLoads.length === 1 ? 'broker' : 'brokers'} you bill directly, ${factorLoads.length} sent to ${to} by ${method === 'ftp' ? 'FTP' : 'email'}.`
+            : `${done.count} ${done.count === 1 ? 'packet' : 'packets'} sent to ${to} by ${method === 'ftp' ? 'FTP' : 'email'}.`}
         </Body>
         <Muted style={{ textAlign: 'center' }}>{qbLine}</Muted>
       </Screen>
@@ -140,7 +142,7 @@ export default function SendPackets() {
         </>
       }
     >
-      <H2>{loads.length} {loads.length === 1 ? 'packet' : 'packets'} for {to}</H2>
+      <H2>{mixed ? `${loads.length} packets: ${directLoads.length} to brokers, ${factorLoads.length} to ${to}` : `${loads.length} ${loads.length === 1 ? 'packet' : 'packets'} for ${to}`}</H2>
       <Muted>
         Each packet is one PDF: invoice, rate confirmation and signed POD.
         {method === 'export'
@@ -149,7 +151,7 @@ export default function SendPackets() {
             ? direct ? ' Each broker gets an email with their invoices.' : ` Emailed to ${s.factorEmail || '(no address set)'}.`
             : ` Uploaded to ${to} by FTP, with a CSV schedule.`}
       </Muted>
-      {mixed ? <Muted style={{ fontWeight: '600' }}>{`${directLoads.length} of these ${directLoads.length === 1 ? 'goes' : 'go'} straight to the broker by email (you bill ${directLoads.length === 1 ? 'that broker' : 'those brokers'} directly). The other ${factorLoads.length} ${factorLoads.length === 1 ? 'goes' : 'go'} to ${s.factorName || 'your factor'}.`}</Muted> : null}
+      {mixed ? <Muted style={{ fontWeight: '600' }}>{`${directLoads.length} of these ${directLoads.length === 1 ? 'goes' : 'go'} straight to the broker by email, because you bill ${[...new Set(directLoads.map((l) => data.brokers.find((b) => b.id === l.brokerId)?.name).filter(Boolean))].join(' and ')} directly. The other ${factorLoads.length} ${factorLoads.length === 1 ? 'goes' : 'go'} to ${s.factorName || 'your factor'}.`}</Muted> : null}
 
       <SectionTitle title={s.requireApproval ? 'Review each one' : 'Packets'} />
       {loads.map((l, i) => {

@@ -51,7 +51,9 @@ describe('rate con reading', () => {
     expect(bw).toMatchObject({ loadNumber: 'BW-88907', rate: 2500, fuelSurcharge: 225, equipment: 'van' });
     const sf = await read('ratecon-summit-2.pdf');
     expect(sf).toMatchObject({ loadNumber: 'SF-68800', deliveryNumber: 'D82132', equipment: 'reefer', temperature: '34°F' });
-    expect(sf.fuelSurcharge ?? 0).toBe(0);
+    // "Flat $2,125.00 + FSC $200.00 = $2,325.00": FSC is the fuel surcharge.
+    expect(sf.fuelSurcharge).toBe(200);
+    expect((await read('ratecon-summit-1.pdf')).fuelSurcharge).toBe(215);
     expect(equipmentFrom("53' Dry Van")).toBe('van');
     expect(equipmentFrom('Step deck 48')).toBe('step_deck');
     expect(equipmentFrom('Conestoga')).toBe('');

@@ -120,7 +120,7 @@ export default function Settings() {
           <Field style={wide ? { flex: 2 } : undefined} label="Mailing address (on invoices)" value={company.address} onChangeText={(v) => setCompany({ ...company, address: v })} multiline placeholder={'4120 Commerce St\nDallas, TX 75226'} />
           <Field style={wide ? { flex: 1 } : undefined} label="Billing phone" value={company.phone} onChangeText={(v) => setCompany({ ...company, phone: v })} keyboardType="phone-pad" placeholder="(214) 555-0100" />
         </View>
-        {s.billingMode === 'direct' ? (
+        {s.billingMode === 'direct' || data.brokers.some((b) => b.billDirect) ? (
           <Field label="How brokers pay you (on invoices)" value={company.remit} onChangeText={(v) => setCompany({ ...company, remit: v })} multiline
             placeholder={'ACH: First National Bank, routing 111000025, account ending 4321\nChecks: mail to the address above'} hint="Printed under How to pay on every invoice you email to a broker." />
         ) : null}
