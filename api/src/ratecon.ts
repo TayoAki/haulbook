@@ -196,7 +196,7 @@ export function parseRateCon(text: string, carrierMc = '', carrierCompany = ''):
   if (commodity) f.commodity = commodity[1].trim();
 
   // Fuel surcharge printed as its own line under the total: part of the rate, kept apart for pay and the invoice.
-  const fsc = flat.match(/\bFuel\s*(?:Surcharge|SC)\b\s*:?\s*\$\s?([\d,]+(?:\.\d{2})?)/i);
+  const fsc = flat.match(/\b(?:Fuel\s*(?:Surcharge|SC)|FSC)\b\s*:?\s*\$\s?([\d,]+(?:\.\d{2})?)/i);
   if (fsc && f.rate && amt(fsc[1]) > 0 && amt(fsc[1]) < f.rate) f.fuelSurcharge = amt(fsc[1]);
   const del = flat.match(/\b(?:Delivery|Del|Consignee|Appt|Appointment)\s*(?:#|No\.?|Number)\s*:?\s*([A-Z0-9][A-Z0-9-]{2,20})\b/i);
   if (del) f.deliveryNumber = del[1].toUpperCase();

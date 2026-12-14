@@ -9,7 +9,8 @@ import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import type { PaidMethod, SettlementWeek } from '../types';
 
-const today = () => new Date().toISOString().slice(0, 10);
+/** Today in the company's time zone (the UTC date is already tomorrow on a US evening). */
+const today = (tz?: string) => new Date().toLocaleDateString('en-CA', { timeZone: tz || 'America/Chicago' });
 
 /** Office: one pay statement per driver for a week. Draft, review, approve, export for payroll, mark paid. */
 export default function Settlements() {
@@ -23,7 +24,7 @@ export default function Settlements() {
   const [paying, setPaying] = useState(false);
   const [method, setMethod] = useState<PaidMethod>('direct_deposit');
   const [ref, setRef] = useState('');
-  const [paidOn, setPaidOn] = useState(today());
+  const [paidOn, setPaidOn] = useState(() => today(data.settings?.timeZone));
   const podRequired = !!data.settings?.settlements?.podRequired;
 
   // Opening a week drafts it (idempotent: approved statements never change).

@@ -1103,6 +1103,9 @@ function remitHtml(co: { name: string; mcNumber: string; settings: any }) {
   return `<p>Remit to ${lines}</p>${how ? `<p><b>How to pay</b><br>${escapeHtml(how).replace(/\n/g, '<br>')}</p>` : ''}`;
 }
 
+/** The delivered day on a factor's schedule: the company's own date, not UTC (a US evening is already tomorrow in UTC). */
+const scheduleDay = (at: unknown, tz: string) => (at ? new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(String(at))) : '');
+
 /** For each load: billed directly (company billing mode, or the broker's "bill directly" setting) or through the factor. */
 async function directLoads(companyId: string, co: { settings: any }, loadIds: string[]) {
   const rs = await sql`select l.id, coalesce(b."billDirect", false) as "billDirect" from loads l left join brokers b on b.id = l."brokerId" where l."companyId" = ${companyId} and l.id in ${sql(loadIds)}`;
@@ -1154,11 +1157,12 @@ app.post('/packets/send', officeOnly, async (c) => {
   const attachments: Attachment[] = [];
   const sent: any[] = [];
   const csv = ['invoice_number,load_number,broker,broker_mc,amount,pickup_city,delivery_city,delivered'];
+  const CO_TZ = co.settings?.timeZone || 'America/Chicago';
   for (const lid of loadIds) {
     const inv = await draftInvoice(s.companyId, lid);
     const p = await packetFor(s.companyId, lid, inv, s);
     attachments.push({ filename: p.filename, content: p.pdf });
-    csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', inv.total.toFixed(2), p.load.pickupCity, p.load.deliveryCity, (p.load.deliveredAt ?? '').slice(0, 10)]
+    csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', inv.total.toFixed(2), p.load.pickupCity, p.load.deliveryCity, scheduleDay(p.load.deliveredAt, CO_TZ)]
       .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
     sent.push({ inv, load: p.load, broker: p.broker, key: p.key });
   }
@@ -1306,6 +1310,7 @@ app.post('/packets/export', officeOnly, async (c) => {
 
   const merged = await PDFDocument.create();
   const csv = ['invoice_number,load_number,broker,broker_mc,amount,pickup_city,delivery_city,delivered'];
+  const CO_TZ = exportCo.settings?.timeZone || 'America/Chicago';
   const invIds: string[] = [];
   let total = 0;
   const now = new Date().toISOString();
@@ -1315,7 +1320,7 @@ app.post('/packets/export', officeOnly, async (c) => {
     const p = await packetFor(s.companyId, lid, inv, s);
     const src = await PDFDocument.load(p.pdf);
     for (const pg of await merged.copyPages(src, src.getPageIndices())) merged.addPage(pg);
-    csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', Number(inv.total).toFixed(2), p.load.pickupCity, p.load.deliveryCity, (p.load.deliveredAt ?? '').slice(0, 10)]
+    csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', Number(inv.total).toFixed(2), p.load.pickupCity, p.load.deliveryCity, scheduleDay(p.load.deliveredAt, CO_TZ)]
       .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
     await sql`update invoices set status = 'exported', "exportedAt" = coalesce("exportedAt", ${now}), "packetKey" = ${p.key} where id = ${inv.id}`;
     await sql`update loads set status = 'invoiced' where id = ${lid}`;
@@ -1670,7 +1675,7 @@ async function eodData(companyId: string) {
   const [delivered, missing, sentToday, tomorrow] = await Promise.all([
     sql`select l.*, u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and (l."deliveredAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
     sql`select l.id, l."loadNumber", array(select type from documents d where d."loadId" = l.id) as types from loads l where l."companyId" = ${companyId} and l.status = 'delivered'`,
-    sql`select number, total from invoices where "companyId" = ${companyId} and ("sentAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
+    sql`select number, total from invoices where "companyId" = ${companyId} and status <> 'void' and ("sentAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
     sql`select l."loadNumber", l."pickupCity", l."pickupAt", u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and l.status = 'booked' and (l."pickupAt" at time zone ${tz})::date = (now() at time zone ${tz})::date + 1 order by l."pickupAt"`,
   ]);
   const collected = await collections.eodSummary(companyId);

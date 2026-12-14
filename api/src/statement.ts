@@ -9,11 +9,13 @@ const rule = rgb(0.886, 0.871, 0.839);
 
 const safe = (s: string) => s.replace(/→/g, '->').replace(/[–—]/g, '-').replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '-');
+/** A day ("2026-12-13") as is; a moment (sentAt, dueAt) as the company's own date, like the invoice prints it. */
+let TZ = 'America/Chicago';
+const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: /^\d{4}-\d{2}-\d{2}$/.test(iso) ? 'UTC' : TZ }) : '-');
 
 export interface StatementInput {
-  company: { name: string; mcNumber: string; remitTo: string; replyTo?: string };
-  broker: { name: string; mc?: string; email?: string };
+  company: { name: string; mcNumber: string; remitTo: string; replyTo?: string; address?: string; phone?: string; remitInstructions?: string; timeZone?: string };
+  broker: { name: string; mc?: string; email?: string; address?: string | null };
   /** Calendar day the statement is for (YYYY-MM-DD). */
   asOf: string;
   invoices: { number: string; loadNumber: string; sentAt?: string; dueAt?: string; daysLate: number; total: number; paid: number; balance: number }[];
@@ -24,6 +26,7 @@ export interface StatementInput {
 }
 
 export async function buildStatement(p: StatementInput): Promise<Uint8Array> {
+  TZ = p.company.timeZone || 'America/Chicago';
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Statement for ${p.broker.name}`);
   pdf.setProducer('HaulBook');
@@ -45,9 +48,14 @@ export async function buildStatement(p: StatementInput): Promise<Uint8Array> {
     text(page, title, x, y, 8, bold, grey);
     lines.forEach((l, i) => text(page, l, x, y - 14 - i * 13, 10, i === 0 ? bold : font));
   };
-  block('FROM', [p.company.name, p.company.mcNumber].filter(Boolean), L);
-  block('TO', [p.broker.name, p.broker.mc ?? '', p.broker.email ?? ''].filter(Boolean), L + 250);
-  y -= 70;
+  // Same as the invoice: addresses, phone and "MC" on the number, so the broker's payables team can match it.
+  const mcText = (mc?: string | null) => (!mc?.trim() ? '' : /^\s*mc\b/i.test(mc) ? mc.trim() : `MC ${mc.trim()}`);
+  const addr = (a?: string | null) => (a ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const from = [p.company.name, ...addr(p.company.address), p.company.phone ?? '', mcText(p.company.mcNumber)].filter(Boolean);
+  const to = [p.broker.name, ...addr(p.broker.address), p.broker.email ?? '', mcText(p.broker.mc)].filter(Boolean);
+  block('FROM', from, L);
+  block('TO', to, L + 250);
+  y -= 14 + 13 * Math.max(from.length, to.length, 3) + 16;
 
   // Aging summary
   const labels: [string, string][] = [['current', 'Not yet due'], ['1-30', '1-30 days late'], ['31-60', '31-60'], ['61-90', '61-90'], ['90+', 'Over 90']];
@@ -93,6 +101,7 @@ export async function buildStatement(p: StatementInput): Promise<Uint8Array> {
   right(page, money(p.total), R, y, 14, bold);
   y -= 34;
   text(page, `Remit to ${p.company.remitTo}.`, L, y, 9, font, grey);
+  for (const l of (p.company.remitInstructions ?? '').split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 4)) { y -= 13; text(page, l.slice(0, 110), L, y, 9, font); }
   if (p.payLink) { y -= 14; text(page, `Pay online: ${p.payLink}`, L, y, 9, font, grey); }
   if (p.company.replyTo) { y -= 14; text(page, `Questions or copies of any invoice: ${p.company.replyTo}`, L, y, 9, font, grey); }
   return pdf.save();
