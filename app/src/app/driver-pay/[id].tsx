@@ -6,7 +6,7 @@ import { Banner, Body, Button, Card, Chips, Field, H2, HStack, Muted, Pill, Row,
 import { formatMoney } from '../../lib/format';
 import { PAY_TYPE_LABELS, basisLabel } from '../../lib/settlements';
 import { useStore } from '../../store/AppStore';
-import type { Deduction, DeductionKind, Escrow, PayBasis, PayType } from '../../types';
+import type { Deduction, DeductionKind, Escrow, FscRule, PayBasis, PayType } from '../../types';
 
 const KIND_LABELS: Record<DeductionKind, string> = { advance: 'Advance', chargeback: 'Charge-back', escrow: 'Escrow', recurring: 'Weekly deduction', adjustment: 'Adjustment' };
 
@@ -19,6 +19,7 @@ export default function DriverPay() {
   const [payType, setPayType] = useState<PayType | ''>(driver?.payType ?? '');
   const [kind, setKind] = useState<PayBasis['kind'] | ''>(driver?.payBasis?.kind ?? '');
   const [rate, setRate] = useState(driver?.payBasis ? String(driver.payBasis.rate) : '');
+  const [fsc, setFsc] = useState<FscRule>(driver?.payBasis?.fsc ?? 'include');
   const [list, setList] = useState<{ deductions: Deduction[]; escrow: Escrow } | null>(null);
   const [d, setD] = useState({ kind: 'advance' as DeductionKind, amount: '', note: '', target: '' });
   const [err, setErr] = useState<string | null>(null);
@@ -47,9 +48,20 @@ export default function DriverPay() {
         <Muted>Your choice, for the statement and exports. HaulBook doesn't decide how a driver is classified.</Muted>
         <Chips<PayBasis['kind'] | ''> value={kind} onChange={(v) => { setKind(v); setSaved(false); }} options={[{ value: '', label: 'Set on each load' }, { value: 'per_load', label: 'Per load' }, { value: 'per_mile', label: 'Per mile' }, { value: 'percent', label: '% of line haul' }]} />
         {kind ? <Field label={kind === 'percent' ? 'Percent' : kind === 'per_mile' ? 'Per mile' : 'Per load'} prefix={kind === 'percent' ? undefined : '$'} suffix={kind === 'percent' ? '%' : undefined} value={rate} onChangeText={(v) => { setRate(v); setSaved(false); }} keyboardType="decimal-pad" hint="Fills driver pay when you put them on a load. You can still change it on the load." /> : null}
+        {kind === 'percent' ? (
+          <>
+            <Muted>Fuel surcharge (when a rate con lists one)</Muted>
+            <Chips<FscRule> value={fsc} onChange={(v) => { setFsc(v); setSaved(false); }} options={[
+              { value: 'include', label: 'Part of the %' },
+              { value: 'exclude', label: 'Company keeps it' },
+              { value: 'all', label: 'All to the driver' },
+            ]} />
+            <Muted>{fsc === 'include' ? `${rate || 'The'}% of the whole rate, fuel surcharge included.` : fsc === 'exclude' ? `${rate || 'The'}% of the line haul only.` : `${rate || 'The'}% of the line haul, plus the whole fuel surcharge.`}</Muted>
+          </>
+        ) : null}
         <HStack gap={8}>
           <Button small title={saved ? 'Saved' : 'Save'} loading={busy === 'pay'} disabled={!!kind && !(Number(rate) >= 0 && rate !== '')} onPress={() => run('pay', async () => {
-            await getApi().setDriverPay(id, { payType: payType || null, payBasis: kind ? { kind, rate: Number(rate) } : null });
+            await getApi().setDriverPay(id, { payType: payType || null, payBasis: kind ? { kind, rate: Number(rate), ...(kind === 'percent' && fsc !== 'include' ? { fsc } : {}) } : null });
             await refresh();
             setSaved(true);
           })} />

@@ -269,7 +269,9 @@ export interface HaulbookApi {
   /** You uploaded the exported packets in the factor's portal. reference = their batch / schedule number. */
   markSubmitted(invoiceIds: string[], reference?: string): Promise<Invoice[]>;
   /** The factor advanced the money. */
-  markFunded(invoiceId: string, amount?: number): Promise<Invoice>;
+  markFunded(invoiceId: string, amount?: number, split?: { fee?: number; reserve?: number }): Promise<Invoice>;
+  /** Void and reissue: the invoice stays on file as void; the load goes back to Ready to bill. */
+  voidInvoice(invoiceId: string, reason: string): Promise<Invoice>;
   /** Push (or re-push) one invoice to QuickBooks. Safe to retry. */
   syncQuickBooks(invoiceId: string, opts?: { usePrefix?: boolean }): Promise<Invoice>;
   requestPaperwork(loadId: string, types: DocType[], note?: string): Promise<PaperworkRequest>;
@@ -297,7 +299,7 @@ export interface HaulbookApi {
   /** Stripe's billing portal: card, invoices, cancel. */
   planPortal(): Promise<{ url: string }>;
   updateDriver(id: string, patch: Partial<Driver> & { pin?: string }): Promise<Driver>;
-  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }): Promise<Broker>;
+  addBroker(input: { name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean; address?: string; billDirect?: boolean }): Promise<Broker>;
   /** Broker with its FMCSA and credit history, and the credit-check links. */
   brokerDetail(id: string): Promise<BrokerDetail>;
   /** "Check now" with FMCSA (live server only). */
@@ -318,9 +320,9 @@ export interface HaulbookApi {
   addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
-  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }): Promise<Broker>;
+  updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean; address?: string; billDirect?: boolean }): Promise<Broker>;
   /** Email a sent invoice again, to the broker's billing email as it is now. */
-  resendInvoice(invoiceId: string): Promise<Invoice>;
+  resendInvoice(invoiceId: string, to?: string): Promise<Invoice>;
   // Rate cons by email
   dismissRateConDraft(id: string): Promise<void>;
   /** A revised rate con: attach it to the booked load (default: the load with the same number). */
@@ -791,11 +793,21 @@ export const mockApi: HaulbookApi = {
     return out;
   },
 
-  async markFunded(invoiceId, amount) {
+  async markFunded(invoiceId, amount, split) {
     await wait();
     const inv = must(db.invoices.find((i) => i.id === invoiceId), 'Invoice');
     if (inv.status !== 'sent' && inv.status !== 'paid') throw new Error('Record the submission first.');
-    Object.assign(inv, { fundedAt: new Date().toISOString(), fundedAmount: amount ?? inv.total });
+    Object.assign(inv, { fundedAt: new Date().toISOString(), fundedAmount: amount ?? inv.total, fundedFee: split?.fee, reserveAmount: split?.reserve });
+    return clone(inv);
+  },
+
+  async voidInvoice(invoiceId, reason) {
+    await wait();
+    const inv = must(db.invoices.find((i) => i.id === invoiceId), 'Invoice');
+    if (inv.status === 'paid' || inv.fundedAt) throw new Error('Money has already moved on this invoice.');
+    Object.assign(inv, { status: 'void', voidedAt: new Date().toISOString(), voidReason: reason });
+    const load = db.loads.find((l) => l.id === inv.loadId);
+    if (load) load.status = 'delivered';
     return clone(inv);
   },
 

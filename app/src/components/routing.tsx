@@ -20,6 +20,8 @@ export function RouteCostLine({ load }: { load: Load }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, session?.token]);
   if (!rc || rc.picked < 0) return rc?.note ? <Muted>{rc.note}</Muted> : null;
+  // Without the map service the route is a straight line between cities: its fuel and cost were far off, so none is shown.
+  if (rc.source === 'estimate') return null;
   const p = rc.options[rc.picked];
   const fastest = rc.options.find((o) => o.tags.includes('fastest')) ?? p;
   const parts = [`Fuel ${usd(p.fuel)}`, p.tolls === null ? 'Tolls unknown' : `Tolls ${usd(p.tolls)}`, p.driver ? `Driver ${usd(p.driver)}` : null].filter(Boolean);
@@ -28,7 +30,7 @@ export function RouteCostLine({ load }: { load: Load }) {
     <View style={{ gap: 2 }}>
       <Muted style={{ fontWeight: '700' }}>{parts.join(' · ')} · Route cost {usd(p.total)}</Muted>
       <Muted>
-        {vs ? `${vs}. ` : ''}{p.gallons} gal at {usd(rc.fuelPrice)}/gal ({rc.fuelPriceSource === 'purchases' ? 'your last 30 days' : 'default price'}), {rc.mpg} mpg{rc.source === 'estimate' ? ' · estimate' : ''}
+        {vs ? `${vs}. ` : ''}{p.gallons} gal at {usd(rc.fuelPrice)}/gal ({rc.fuelPriceSource === 'purchases' ? 'your last 30 days' : 'default price'}), {rc.mpg} mpg
       </Muted>
     </View>
   );

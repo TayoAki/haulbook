@@ -167,7 +167,7 @@ export function TrackingSettingsCard({ s, save }: { s: Settings; save: (p: Parti
         right={<Toggle value={!!s.trackingLinks} onChange={async (v) => { try { setErr(null); await save({ trackingLinks: v }); } catch (e) { setErr(e instanceof Error ? e.message : 'Could not save'); } }} />}
         last={!s.trackingLinks && !err} />
       {s.trackingLinks ? (
-        <Row label="Needs" sub={[s.gpsArrival ? null : 'GPS arrival times on (above), so phones send location', s.tracking?.map ? null : 'map service not set up on the server: no map picture, ETA is a straight-line estimate', s.tracking?.email ? null : "email isn't set up: copy or share links by hand"].filter(Boolean).join(' · ') || 'All set.'} icon="information-circle-outline" last={!err} />
+        <Row label="Needs" sub={[s.gpsArrival ? null : 'GPS arrival times on (above), so phones send location', s.tracking?.map ? null : 'map pictures aren\'t turned on yet, so the ETA is a straight-line estimate', s.tracking?.email ? null : "email isn't set up: copy or share links by hand"].filter(Boolean).join(' · ') || 'All set.'} icon="information-circle-outline" last={!err} />
       ) : null}
       {err ? <View style={{ paddingVertical: 10 }}><Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text></View> : null}
     </Card>

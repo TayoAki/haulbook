@@ -8,6 +8,12 @@ export const DEFAULT_TZ = 'America/Chicago';
 export const dayIn = (iso: string | Date, tz: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 export const addDay = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+/** The week Dispatch opens on: this week, but next week on a Sunday (the week is ending; tomorrow's loads are next week). */
+export function boardWeek(now: Date, tz: string) {
+  const monday = mondayOf(now, tz);
+  return dayIn(now, tz) === addDay(monday, 6) ? addDay(monday, 7) : monday;
+}
+
 export function mondayOf(now: Date, tz: string) {
   const today = dayIn(now, tz);
   const dow = new Date(`${today}T12:00:00Z`).getUTCDay();

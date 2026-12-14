@@ -15,11 +15,11 @@ import type { Broker, DaysToPay } from '../../types';
 export default function Brokers() {
   const { data, addBroker, updateBroker } = useStore();
   const [editId, setEditId] = useState<string | null>(null);
-  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30), needsPaperPod: !!b.needsPaperPod, autoTrackingLink: !!b.autoTrackingLink }); setAdding(true); };
+  const edit = (b: Broker) => { setEditId(b.id); setF({ name: b.name, email: b.email, mc: b.mc, terms: String(b.termsDays ?? 30), needsPaperPod: !!b.needsPaperPod, autoTrackingLink: !!b.autoTrackingLink, address: b.address ?? '', billDirect: !!b.billDirect }); setAdding(true); };
   const bounced = data.brokers.filter((b) => b.emailBouncedAt);
   const wide = useWide();
   const [adding, setAdding] = useState(false);
-  const blank = { name: '', email: '', mc: '', terms: '30', needsPaperPod: false, autoTrackingLink: false };
+  const blank = { name: '', email: '', mc: '', terms: '30', needsPaperPod: false, autoTrackingLink: false, address: '', billDirect: false };
   const [f, setF] = useState(blank);
   // Days-to-pay from this company's own history (and other fleets', when shared). Live server only.
   const [dtp, setDtp] = useState<Record<string, DaysToPay>>({});
@@ -44,7 +44,7 @@ export default function Brokers() {
     setBusy(true);
     setErr(null);
     try {
-      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms), needsPaperPod: f.needsPaperPod, autoTrackingLink: f.autoTrackingLink };
+      const input = { name: f.name, email: f.email, mc: f.mc, termsDays: Number(f.terms), needsPaperPod: f.needsPaperPod, autoTrackingLink: f.autoTrackingLink, address: f.address.trim(), billDirect: f.billDirect };
       if (editId) await updateBroker(editId, input);
       else {
         const b = await addBroker(input);
@@ -69,7 +69,19 @@ export default function Brokers() {
         <Field style={wide ? { flex: 1 } : undefined} label="MC number" value={f.mc} onChangeText={(v) => setF({ ...f, mc: v })} />
         <Field style={wide ? { flex: 1 } : undefined} label="Pays within" suffix="days" value={f.terms} onChangeText={(v) => setF({ ...f, terms: v })} keyboardType="number-pad" hint={wide ? undefined : 'Payment terms. Invoices are late after this.'} />
       </View>
+      <View>
+        <Field label="Billing address (optional)" value={f.address} onChangeText={(v) => setF({ ...f, address: v })} multiline placeholder={'Accounts Payable\n500 Main St, Suite 200\nChicago, IL 60601'} hint="Printed under Bill to on invoices." />
+      </View>
       {fmcsaOn ? <Muted>With an MC number, the legal name and DOT number come from FMCSA.</Muted> : null}
+      {data.settings.billingMode !== 'direct' ? (
+        <HStack gap={10}>
+          <Toggle label="Bill this broker directly" value={f.billDirect} onChange={(v) => setF({ ...f, billDirect: v })} />
+          <View style={{ flex: 1 }}>
+            <Body style={{ fontWeight: '700' }}>Bill this broker directly</Body>
+            <Muted>Their invoices are emailed to the billing email above instead of going to {data.settings.factorName || 'your factor'}. For brokers your factor won't buy, or that pay quick.</Muted>
+          </View>
+        </HStack>
+      ) : null}
       {data.settings.esignPod ? (
         <HStack gap={10}>
           <Toggle value={f.needsPaperPod} onChange={(v) => setF({ ...f, needsPaperPod: v })} />

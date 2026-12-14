@@ -29,7 +29,7 @@ const at = (days: number, h: number) => {
 };
 
 export default function NewLoad() {
-  const { data, createLoad, session, attachRateConDraft } = useStore();
+  const { data, createLoad, session, attachRateConDraft, addBroker } = useStore();
   // Opened from "Rate cons by email": the draft fills the form, and booking closes it.
   const { draft: draftId } = useLocalSearchParams<{ draft?: string }>();
   const draft = draftId ? data.rateConDrafts?.find((d) => d.id === draftId) : undefined;
@@ -47,6 +47,8 @@ export default function NewLoad() {
     loadNumber: '', pickupNumber: '', brokerId: data.brokers[0]?.id ?? '', driverId: '' as string,
     pickupCity: '', pickupAt: at(1, 8), deliveryCity: '', deliveryAt: at(2, 10),
     rate: '', driverPay: '', miles: '', commodity: '', weightLbs: '', notes: '',
+    // Fuel surcharge is part of the agreed rate; delivery number and reefer setting are for the driver.
+    fuelSurcharge: '', deliveryNumber: '', temperature: '',
     // Plan 07: facility name and street address of the pickup and delivery (for GPS arrival times and "Open in Maps").
     pickupFacilityName: '', pickupAddress: '', deliveryFacilityName: '', deliveryAddress: '',
   });
@@ -70,6 +72,9 @@ export default function NewLoad() {
   };
 
   const [aiMsg, setAiMsg] = useState<string | null>(null);
+  /** A broker named on the rate con that isn't on file yet: offered as "Add this broker". */
+  const [newBroker, setNewBroker] = useState<{ name: string; email?: string; mc?: string } | null>(null);
+  const [addingBroker, setAddingBroker] = useState(false);
   const [readBy, setReadBy] = useState('');
   // FMCSA check of the MC on the rate con, and the email-domain hint (warnings only, never a block).
   const [vet, setVet] = useState<(RateConExtraction['brokerCheck'] & { brokerId?: string; brokerName?: string }) | null>(null);
@@ -114,13 +119,14 @@ export default function NewLoad() {
     if (readStops?.length) setStops(readStops.map((x) => ({ city: x.city, type: x.type, address: x.address, name: x.name })));
     // The server keeps the uploaded page; the new load reuses it as its rate confirmation.
     if (pages?.length) setRateCon(pages);
-    const eq = equipmentFromText((fields as { equipment?: string }).equipment);
+    const eq = equipmentFromText((fields as { needsEquipment?: string; equipment?: string }).needsEquipment ?? (fields as { equipment?: string }).equipment);
     if (eq) setNeeds((n) => ({ ...n, needsEquipment: eq }));
     setF((p) => ({
       ...p,
       loadNumber: fields.loadNumber || p.loadNumber,
       pickupNumber: fields.pickupNumber || p.pickupNumber,
-      brokerId: fields.brokerId ?? p.brokerId,
+      // A broker that isn't on file clears the pick: the load must not go to whichever broker was picked before.
+      brokerId: fields.brokerId ?? (fields.brokerName ? '' : p.brokerId),
       pickupCity: fields.pickupCity || p.pickupCity,
       pickupAt: fields.pickupAt ?? p.pickupAt,
       deliveryCity: fields.deliveryCity || p.deliveryCity,
@@ -133,6 +139,11 @@ export default function NewLoad() {
       pickupFacilityName: fields.pickupFacilityName || p.pickupFacilityName,
       deliveryAddress: fields.deliveryAddress || p.deliveryAddress,
       deliveryFacilityName: fields.deliveryFacilityName || p.deliveryFacilityName,
+      fuelSurcharge: fields.fuelSurcharge != null ? String(fields.fuelSurcharge) : p.fuelSurcharge,
+      deliveryNumber: fields.deliveryNumber || p.deliveryNumber,
+      temperature: fields.temperature || p.temperature,
+      // Instructions printed for the driver (check-in calls, tarps, seals) start the driver's notes.
+      notes: p.notes || fields.notes || '',
     }));
     if (fields.miles != null) { setMilesFrom('rate_con'); setMilesChoice('agreed'); }
     // On a form filled from a saved posting, also highlight what the rate con changed.
@@ -143,7 +154,10 @@ export default function NewLoad() {
     if (prefill.pickupAt && fields.pickupAt && new Date(fields.pickupAt).toDateString() !== new Date(prefill.pickupAt).toDateString()) low.add('pickupAt');
     if (prefill.brokerId && fields.brokerId && fields.brokerId !== prefill.brokerId) low.add('brokerId');
     setFlags(low);
-    if (!fields.brokerId && fields.brokerName) setAiMsg(`Broker on the rate con: ${fields.brokerName}. Pick it below or add it under Brokers.`);
+    if (!fields.brokerId && fields.brokerName) {
+      setAiMsg(`${fields.brokerName} isn't in your brokers yet. Add it below, or pick the right one.`);
+      setNewBroker({ name: fields.brokerName, email: fields.brokerEmail || undefined, mc: fields.brokerMc || undefined });
+    } else setNewBroker(null);
   }
 
   const [filledFrom, setFilledFrom] = useState<string | null>(null);
@@ -206,6 +220,7 @@ export default function NewLoad() {
       // Truck route picked (or nothing typed): the server works the miles out after saving.
       ...(useRoute ? {} : { miles: typedMiles, milesSource: milesFrom }),
       weightLbs: num(f.weightLbs), notes: f.notes || undefined,
+      fuelSurcharge: num(f.fuelSurcharge), deliveryNumber: f.deliveryNumber.trim() || undefined, temperature: f.temperature.trim() || undefined,
       ...needsBody(needs),
       pickupAddress: f.pickupAddress.trim() || undefined, pickupFacilityName: f.pickupFacilityName.trim() || undefined,
       deliveryAddress: f.deliveryAddress.trim() || undefined, deliveryFacilityName: f.deliveryFacilityName.trim() || undefined,
@@ -348,6 +363,22 @@ export default function NewLoad() {
       </HStack>
       <Label style={{ marginTop: 4 }}>Broker</Label>
       <Chips value={f.brokerId} onChange={set('brokerId')} options={data.brokers.map((b) => ({ value: b.id, label: b.name }))} />
+      {newBroker && !f.brokerId ? (
+        <Button small variant="secondary" icon="add" title={`Add ${newBroker.name} as a broker`} loading={addingBroker} style={{ alignSelf: 'flex-start' }}
+          onPress={async () => {
+            setAddingBroker(true);
+            try {
+              const b = await addBroker(newBroker);
+              setF((p) => ({ ...p, brokerId: b.id }));
+              setNewBroker(null);
+              setAiMsg(`${b.name} added${newBroker.email ? ` with ${newBroker.email} from the rate con` : ''}. Check its billing email and payment terms on the Brokers page.`);
+            } catch (e) {
+              setAiMsg(e instanceof Error ? e.message : 'Could not add the broker');
+            } finally {
+              setAddingBroker(false);
+            }
+          }} />
+      ) : null}
       {brokerLines()}
       {flags.has('brokerId') ? <Muted style={{ color: colors.amber }}>The rate con names a different broker than the posting. Check it.</Muted> : null}
       <BrokerFacts broker={data.brokers.find((b) => b.id === f.brokerId)} dtp={dtp[f.brokerId]} showAuthority={!data.settings?.integrations?.fmcsa} />
@@ -379,12 +410,15 @@ export default function NewLoad() {
       <Field label="Receiver / facility" value={f.deliveryFacilityName} onChangeText={set('deliveryFacilityName')} placeholder="Great Plains Packaging" />
       <Field label="Street address" value={f.deliveryAddress} onChangeText={set('deliveryAddress')} placeholder="9035 Industrial Pkwy, Atlanta, GA 30336" flagged={flags.has('deliveryAddress')} />
       <DateStepper label="Scheduled" value={f.deliveryAt} onChange={set('deliveryAt')} flagged={flags.has('deliveryAt')} />
+      <Field label="Delivery number (optional)" value={f.deliveryNumber} onChangeText={set('deliveryNumber')} autoCapitalize="characters" placeholder="Appointment or PO number" hint="Shown to the driver with the delivery" />
 
       <SectionTitle title="Money" />
       <HStack gap={10} style={{ alignItems: 'flex-start' }}>
         <Field style={{ flex: 1 }} label="Agreed rate" prefix="$" value={f.rate} onChangeText={set('rate')} keyboardType="decimal-pad" placeholder="3,500" flagged={flags.has('rate')} hint={tried && errors.rate ? 'Required' : 'Carries to the invoice'} />
         <Field style={{ flex: 1 }} label="Driver pay" prefix="$" value={f.driverPay} onChangeText={set('driverPay')} keyboardType="decimal-pad" placeholder="Optional" hint="Empty: the driver's default pay. Hidden from customer" />
       </HStack>
+      <Field label="Fuel surcharge (part of the rate)" prefix="$" value={f.fuelSurcharge} onChangeText={set('fuelSurcharge')} keyboardType="decimal-pad" placeholder="Optional"
+        hint={num(f.fuelSurcharge) && num(f.rate) ? `Invoice: line haul $${(num(f.rate)! - num(f.fuelSurcharge)!).toFixed(2)} + fuel surcharge $${num(f.fuelSurcharge)!.toFixed(2)}` : 'Only if the rate con lists it separately'} />
       <Field label="Miles" value={f.miles} onChangeText={set('miles')} keyboardType="number-pad" flagged={flags.has('miles')}
         placeholder={milesOn ? 'Blank = truck route miles' : 'Optional'} hint={typedMiles && milesFrom === 'rate_con' ? 'From the rate con' : undefined} />
       {milesOn ? (
@@ -428,6 +462,7 @@ export default function NewLoad() {
       <SectionTitle title="Freight (optional)" />
       <Field label="Weight" suffix="lbs" value={f.weightLbs} onChangeText={set('weightLbs')} keyboardType="number-pad" />
       <Field label="Commodity" value={f.commodity} onChangeText={set('commodity')} />
+      {needs.needsEquipment === 'reefer' || f.temperature ? <Field label="Reefer temperature" value={f.temperature} onChangeText={set('temperature')} placeholder="34°F" hint="Shown to the driver" /> : null}
       <Field label="Notes for the driver" value={f.notes} onChangeText={set('notes')} multiline />
 
       {!rateCon.length ? (

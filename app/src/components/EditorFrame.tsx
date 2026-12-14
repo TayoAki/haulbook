@@ -163,7 +163,7 @@ function WebEditor({ app, title, name, load, onSave, onClose }: EditorFrameProps
         <View style={[st.wrap, { padding: 24, justifyContent: 'center' }]}>
           <View style={st.note}>
             <Icon name="construct-outline" size={28} color={colors.ink2} />
-            <Body style={{ fontWeight: '700', textAlign: 'center' }}>{EDITOR_NAME[app]} is not installed on this server</Body>
+            <Body style={{ fontWeight: '700', textAlign: 'center' }}>{EDITOR_NAME[app]} isn't available yet</Body>
             <Muted style={{ textAlign: 'center' }}>Ask whoever runs your HaulBook server to install the editors (scripts/fetch-editors.sh). Everything else keeps working.</Muted>
             <Button title="Close" variant="secondary" onPress={onClose} />
           </View>

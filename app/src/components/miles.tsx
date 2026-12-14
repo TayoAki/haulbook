@@ -163,7 +163,7 @@ export function TruckMilesSettings({ settings, wide, save }: { settings: Setting
         <HStack gap={10}>
           <View style={{ flex: 1 }}>
             <Body style={{ fontWeight: '700' }}>Work out truck miles</Body>
-            <Muted>{configured ? 'Miles, empty miles and rate per mile on every load. Typed and rate con miles are kept.' : 'Not set up on the server yet (needs a HERE key). Type the miles meanwhile.'}</Muted>
+            <Muted>{configured ? 'Miles, empty miles and rate per mile on every load. Typed and rate con miles are kept.' : 'Automatic miles aren\'t turned on yet. Type the miles meanwhile.'}</Muted>
           </View>
           <Toggle value={configured && settings.autoMilesSetting !== false} onChange={(v) => { if (configured) void save({ autoMilesSetting: v, autoMiles: v } as Partial<Settings>); }} />
         </HStack>

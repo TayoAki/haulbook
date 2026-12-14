@@ -7,7 +7,7 @@ import { ConfirmDialog, DispatchCard, MoveMenu, Toast, WarningLine, canDrag, isT
 import { StatusPill } from '../../components/domain';
 import { SuggestPreview, SuggestionsPanel, SuggestionsSheet, hiddenError, hintText } from '../../components/truckMatch';
 import { Banner, Body, Button, Card, Chips, Empty, H1, HStack, Icon, Muted, Pill, Screen, Segmented, SectionTitle, useWide } from '../../components/ui';
-import { addDay, dayIn, dayLabel, hoursText, layoutRow, mondayOf, precheck, whenIn, type RowKind, type Target } from '../../lib/dispatch';
+import { addDay, boardWeek, dayIn, dayLabel, hoursText, layoutRow, mondayOf, precheck, whenIn, type RowKind, type Target } from '../../lib/dispatch';
 import { formatMoneyShort, shortCity } from '../../lib/format';
 import { boardDayTotals, boardRowTotals, countBy } from '../../lib/summaries';
 import { useStore } from '../../store/AppStore';
@@ -28,7 +28,7 @@ export default function Dispatch() {
   const wide = useWide();
   const tz = data.settings?.timeZone || 'America/Chicago';
   const [span, setSpan] = useState<Span>('7');
-  const [from, setFrom] = useState(() => mondayOf(new Date(), tz));
+  const [from, setFrom] = useState(() => boardWeek(new Date(), tz));
   const [kind, setKind] = useState<RowKind>('driver');
   const [board, setBoard] = useState<DispatchBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export default function Dispatch() {
   }, [from, days, data.loads, nonce]);
 
   const step = (n: number) => setFrom((f) => addDay(f, n * days));
-  const today = () => setFrom(days === 7 ? mondayOf(new Date(), tz) : dayIn(new Date(), tz));
+  const today = () => setFrom(days === 7 ? boardWeek(new Date(), tz) : dayIn(new Date(), tz));
   const pickSpan = (v: Span) => {
     setSpan(v);
     if (v === '7') setFrom((f) => mondayOf(new Date(`${f}T12:00:00Z`), 'UTC'));

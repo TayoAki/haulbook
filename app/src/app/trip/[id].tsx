@@ -10,6 +10,7 @@ import type { Level } from '../../lib/tripLocationCore';
 import { DOC_LABELS } from '../../lib/billing';
 import { useLang } from '../../lib/i18n';
 import { fmtDayTime, shortCity } from '../../lib/format';
+import { equipmentLabel } from '../../lib/equipment';
 import { useStore } from '../../store/AppStore';
 import { getApi } from '../../api';
 import { colors, radius } from '../../theme';
@@ -210,6 +211,23 @@ export default function Trip() {
       {tapNote ? <Muted>{tapNote}</Muted> : null}
 
       {load.miles ? <Muted>Trip miles: {load.miles.toLocaleString()} mi</Muted> : null}
+
+      {load.deliveryNumber || load.commodity || load.weightLbs || load.needsEquipment || load.temperature ? (
+        <Card style={{ gap: 6 }}>
+          {load.deliveryNumber ? (
+            <View>
+              <Muted>{t('Delivery number')}</Muted>
+              <Text selectable style={{ fontSize: 22, fontWeight: '800', color: colors.ink, letterSpacing: 0.5 }}>{load.deliveryNumber}</Text>
+            </View>
+          ) : null}
+          {load.commodity || load.weightLbs ? <Body>{[load.commodity, load.weightLbs ? `${load.weightLbs.toLocaleString()} lbs` : null].filter(Boolean).join(' · ')}</Body> : null}
+          {load.needsEquipment || load.temperature ? (
+            <Body style={load.temperature ? { fontWeight: '700' } : undefined}>
+              {[equipmentLabel(load.needsEquipment), load.temperature ? `${t('Set reefer to')} ${load.temperature}` : null].filter(Boolean).join(' · ')}
+            </Body>
+          ) : null}
+        </Card>
+      ) : null}
 
       {load.notes ? <Card><Muted>From dispatch</Muted><Body>{load.notes}</Body></Card> : null}
 

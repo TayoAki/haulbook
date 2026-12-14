@@ -169,7 +169,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
             {showText ? <Text style={st.ocr} selectable>{doc.ocrText}</Text> : null}
           </>
         ) : (
-          <Muted>No text came with this scan. On-device OCR runs in the installed app (a development build), not in Expo Go or the browser.</Muted>
+          <Muted>No text came with this scan. The HaulBook phone app reads the text as the driver scans; scans from a browser come without it.</Muted>
         )}
       </Card>
 

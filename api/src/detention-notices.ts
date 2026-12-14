@@ -262,7 +262,7 @@ export function registerDetention(app: Hono<Env>) {
     const [n] = await sql`select * from detention_notices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
     if (!n) return c.json({ error: 'Not found' }, 404);
     if (n.sentAt && !b.again) return c.json({ error: `The broker was already notified (${new Date(n.sentAt).toISOString()}).` }, 409);
-    if (!has.email()) return c.json({ error: 'Email sending is not set up on the server (RESEND_API_KEY).' }, 501);
+    if (!has.email()) return c.json({ error: 'Email sending isn\'t turned on yet. Copy the message and send it from your own email.' }, 501);
     const ctx = (await context(s.companyId, n.loadId, s.userId))!;
     const rule = await ruleForLoad(ctx.load, ctx.settings);
     const draft = draftEmail(row(n), { ...ctx, rule });

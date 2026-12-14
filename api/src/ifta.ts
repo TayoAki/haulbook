@@ -147,7 +147,7 @@ export async function quarterView(companyId: string, key: string, opts: { live?:
 
   const ws = worksheet({ miles: wsMiles, fuel: wsFuel, rates: rates.rates });
   const zero = ws.totalMiles === 0 && ws.totalGallons === 0;
-  if (rates.source === 'none') gaps.push({ level: zero ? 'info' : 'block', text: `Upload ${q.label} rates. HaulBook has no rate table for this quarter yet.` });
+  if (rates.source === 'none') gaps.push({ level: zero ? 'info' : 'block', text: `Upload ${q.label} rates: IFTA, Inc. publishes the tax rate table each quarter (iftach.org, Tax Matrix). Download it and upload it under Rates.` });
   for (const p of ws.problems) gaps.push({ level: 'block', text: p });
   const missingRate = ws.fuelTypes.flatMap((f) => f.lines.filter((l) => l.kind === 'base' && l.rate === null && l.taxableMiles > 0).map((l) => `${l.jurisdiction} ${f.fuelType}`));
   if (missingRate.length && rates.source !== 'none') gaps.push({ level: 'warn', text: `No rate in the table for ${missingRate.join(', ')}: worked at 0. Check the matrix.` });
@@ -307,7 +307,18 @@ export async function iftaReminder(companyId: string, now = new Date()) {
   const s = typeof c?.settings === 'string' ? JSON.parse(c.settings) : c?.settings;
   if (!s?.ifta) return null;
   const filed = new Set((await sql`select quarter from ifta_quarters where "companyId" = ${companyId} and status = 'filed'`).map((r: any) => r.quarter as string));
-  return reminderFor(localDay(now, s.timeZone || 'America/Chicago'), (k) => filed.has(k));
+  const r = reminderFor(localDay(now, s.timeZone || 'America/Chicago'), (k) => filed.has(k));
+  if (!r) return null;
+  // A quarter that ended before the company joined HaulBook was filed elsewhere: no warning, unless it has loads or
+  // fuel recorded in that quarter (an owner bringing in their history).
+  const q = parseQuarter(r.quarter)!;
+  const [co] = await sql`select "createdAt" from companies where id = ${companyId}`;
+  if (co && new Date(co.createdAt).toISOString().slice(0, 10) >= q.to) {
+    const [used] = await sql`select (exists (select 1 from loads where "companyId" = ${companyId} and "pickupAt" >= ${q.from}::date and "pickupAt" < ${q.to}::date)
+      or exists (select 1 from fuel_purchases where "companyId" = ${companyId} and "purchasedAt" >= ${q.from}::date and "purchasedAt" < ${q.to}::date)) as used`;
+    if (!used?.used) return null;
+  }
+  return r;
 }
 
 /** Quarters with anything in them, plus this one and the last, for the quarter picker. */

@@ -27,7 +27,12 @@ export default function SendPackets() {
   const [err, setErr] = useState<string | null>(null);
 
   if (!s) return null; // opened from a link: wait for the first load
-  const direct = s.billingMode === 'direct';
+  // A factoring carrier can bill some brokers directly (the broker's "Bill this broker directly"): those go by email first.
+  const billsDirect = (l: (typeof loads)[number]) => s.billingMode === 'direct' || !!data.brokers.find((b) => b.id === l.brokerId)?.billDirect;
+  const directLoads = loads.filter(billsDirect);
+  const factorLoads = loads.filter((l) => !billsDirect(l));
+  const direct = factorLoads.length === 0;
+  const mixed = directLoads.length > 0 && factorLoads.length > 0;
   const method = direct ? 'email' : s.factorMethod ?? 'export';
   const to = direct ? 'the brokers' : s.factorName || 'your factor';
   const totals = loads.map((l) => sumLines(buildInvoiceLines(l, data.accessorials)));
@@ -41,9 +46,11 @@ export default function SendPackets() {
     setBusy(true);
     setErr(null);
     try {
-      if (method === 'export') setExported(await exportPackets(loads.map((l) => l.id)));
+      if (mixed) await sendPackets(directLoads.map((l) => l.id), 'email');
+      const rest = mixed ? factorLoads : loads;
+      if (method === 'export') setExported(await exportPackets(rest.map((l) => l.id)));
       else {
-        await sendPackets(loads.map((l) => l.id), method);
+        await sendPackets(rest.map((l) => l.id), method);
         setDone({ count: loads.length, total });
       }
     } catch (e) {
@@ -142,6 +149,7 @@ export default function SendPackets() {
             ? direct ? ' Each broker gets an email with their invoices.' : ` Emailed to ${s.factorEmail || '(no address set)'}.`
             : ` Uploaded to ${to} by FTP, with a CSV schedule.`}
       </Muted>
+      {mixed ? <Muted style={{ fontWeight: '600' }}>{`${directLoads.length} of these ${directLoads.length === 1 ? 'goes' : 'go'} straight to the broker by email (you bill ${directLoads.length === 1 ? 'that broker' : 'those brokers'} directly). The other ${factorLoads.length} ${factorLoads.length === 1 ? 'goes' : 'go'} to ${s.factorName || 'your factor'}.`}</Muted> : null}
 
       <SectionTitle title={s.requireApproval ? 'Review each one' : 'Packets'} />
       {loads.map((l, i) => {

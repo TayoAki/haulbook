@@ -256,7 +256,7 @@ api.post('/auth/driver/login', async (c) => {
 /** Forgot password: email a one-hour reset link. Same answer whether or not the email exists. */
 api.post('/auth/password/forgot', async (c) => {
   const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
-  if (!has.email()) return c.json(bad('Password reset emails need email sending set up on the server (RESEND_API_KEY).'), 501);
+  if (!has.email()) return c.json(bad('Password reset by email isn\'t turned on yet. Contact HaulBook support.'), 501);
   const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
   if (u) {
     const token = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('base64url');
@@ -521,6 +521,22 @@ app.get('/snapshot', async (c) => {
 // ---- loads
 
 const LOAD_FIELDS = ['source', 'sourceRef', 'loadNumber', 'pickupNumber', 'brokerId', 'driverId', 'coDriverId', 'pickupCity', 'pickupAt', 'deliveryCity', 'deliveryAt', 'rate', 'driverPay', 'coDriverPay', 'miles', 'commodity', 'weightLbs', 'notes', 'status', 'pickedUpAt', 'deliveredAt'] as const;
+
+/** Fuel surcharge (part of the rate), delivery number and reefer setting. Returns an error message, or the columns to set. */
+function loadExtras(b: any, rate: number): string | Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if ('fuelSurcharge' in b) {
+    const v = b.fuelSurcharge === null || b.fuelSurcharge === '' ? null : Number(b.fuelSurcharge);
+    if (v !== null && !(v >= 0 && v < rate)) return 'Fuel surcharge must be less than the rate (it is part of the rate).';
+    out.fuelSurcharge = v || null;
+  }
+  for (const k of ['deliveryNumber', 'temperature'] as const) {
+    if (!(k in b)) continue;
+    if (b[k] !== null && typeof b[k] !== 'string') return `${k === 'deliveryNumber' ? 'Delivery number' : 'Temperature'} must be text.`;
+    out[k] = (b[k] ?? '').trim().slice(0, 40) || null;
+  }
+  return out;
+}
 const UNDO_MS = 30 * 60 * 1000;
 const STATUSES = new Set(['booked', 'in_transit', 'delivered', 'invoiced', 'paid']);
 // Where a load was booked (LOAD_SOURCES, in boards.ts): a load board, the broker directly, or other.
@@ -556,6 +572,8 @@ app.post('/loads', officeOnly, async (c) => {
   // Truck match: what the load needs (equipment, hazmat, max height), optional.
   const needs = loadNeeds(b);
   if (needs.error) return c.json(bad(needs.error), 422);
+  const extras = loadExtras(b, Number(b.rate));
+  if (typeof extras === 'string') return c.json(bad(extras), 422);
   await settle.prefillPay(s.companyId, b);
   const loadId = id('l');
   const source = b.source || null;
@@ -577,7 +595,7 @@ app.post('/loads', officeOnly, async (c) => {
   });
   if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
   // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
-  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs })} where id = ${loadId}`;
+  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs, ...extras })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
   // Plan 07: pickup, stop and delivery addresses become facilities (geocoded when GPS arrival times are on).
   await linkLoadFacilities(s.companyId, loadId, b, { geocode: (await gps.gpsState(s.companyId)).on });
@@ -607,6 +625,12 @@ app.patch('/loads/:id', async (c) => {
     const needs = loadNeeds(b);
     if (needs.error) return c.json(bad(needs.error), 422);
     Object.assign(patch, needs.needs);
+    const extras = loadExtras(b, Number(b.rate ?? load.rate));
+    if (typeof extras === 'string') return c.json(bad(extras), 422);
+    // A lower rate can't leave a fuel surcharge bigger than the rate it is part of.
+    const fscNow = 'fuelSurcharge' in extras ? extras.fuelSurcharge : load.fuelSurcharge;
+    if (fscNow && Number(b.rate ?? load.rate) <= Number(fscNow)) return c.json(bad('Fuel surcharge must be less than the rate (it is part of the rate).'), 422);
+    Object.assign(patch, extras);
     if (patch.status && !STATUSES.has(patch.status as string)) return c.json(bad('Unknown status'), 422);
     if (patch.source && !LOAD_SOURCES.has(patch.source as string)) return c.json(bad(SOURCE_ERROR), 422);
     if (patch.driverId && !(await sameCompanyUser(s.companyId, patch.driverId))) return c.json(bad('Driver not found'), 422);
@@ -1033,7 +1057,8 @@ async function packetFor(companyId: string, loadId: string, inv: any, sent?: { u
   const { load, docs: all, broker, accs } = await loadContext(companyId, loadId);
   const docs = esign.packetDocs(all);
   const ordered = ['rate_con', 'pod', 'bol', 'lumper', 'scale'].flatMap((t) => docs.filter((d) => d.type === t));
-  const coInfo = { name: co.name, mcNumber: co.mcNumber, factorName: co.settings.billingMode === 'direct' ? co.name : co.settings.factorName };
+  const direct = co.settings.billingMode === 'direct' || !!broker?.billDirect;
+  const coInfo = { name: co.name, mcNumber: co.mcNumber, factorName: direct ? co.name : co.settings.factorName, address: co.settings.companyAddress || undefined, phone: co.settings.companyPhone || undefined, remitInstructions: co.settings.remitInstructions || undefined, direct };
   const invoice = { number: inv.number, lines: inv.lines, total: inv.total, date: inv.sentAt ?? new Date().toISOString() };
   // Company templates (HaulBook Docs): the version in use when the invoice went out, so sent packets never change.
   const custom = await packetPages(companyId, { company: coInfo, broker, load, invoice, docs: ordered }, invoiceTime(inv));
@@ -1064,11 +1089,25 @@ app.post('/loads/:id/invoice/draft', officeOnly, async (c) => c.json(await draft
 app.post('/loads/:id/packet', officeOnly, async (c) => {
   const s = c.get('session');
   const loadId = c.req.param('id')!;
-  const [sent] = await sql`select * from invoices where "loadId" = ${loadId} and status <> 'draft' order by "createdAt" desc limit 1`;
+  const [sent] = await sql`select * from invoices where "loadId" = ${loadId} and status not in ('draft', 'void') order by "createdAt" desc limit 1`;
   const inv = sent ? row<any>(sent) : await draftInvoice(s.companyId, loadId);
   const { key } = await packetFor(s.companyId, loadId, inv);
   return c.json({ url: fileUrl(key, 1800), number: inv.number });
 });
+
+/** "Remit to" in the email to a broker billed directly: name, mailing address, MC and how to pay. */
+function remitHtml(co: { name: string; mcNumber: string; settings: any }) {
+  const lines = [co.name, ...String(co.settings?.companyAddress ?? '').split('\n'), co.settings?.companyPhone ?? '', /^\s*mc\b/i.test(co.mcNumber ?? '') ? co.mcNumber : co.mcNumber ? `MC ${co.mcNumber}` : '']
+    .map((l: string) => l.trim()).filter(Boolean).map(escapeHtml).join('<br>');
+  const how = String(co.settings?.remitInstructions ?? '').trim();
+  return `<p>Remit to ${lines}</p>${how ? `<p><b>How to pay</b><br>${escapeHtml(how).replace(/\n/g, '<br>')}</p>` : ''}`;
+}
+
+/** For each load: billed directly (company billing mode, or the broker's "bill directly" setting) or through the factor. */
+async function directLoads(companyId: string, co: { settings: any }, loadIds: string[]) {
+  const rs = await sql`select l.id, coalesce(b."billDirect", false) as "billDirect" from loads l left join brokers b on b.id = l."brokerId" where l."companyId" = ${companyId} and l.id in ${sql(loadIds)}`;
+  return new Map<string, boolean>(rs.map((r: any) => [r.id as string, co.settings.billingMode === 'direct' || !!r.billDirect]));
+}
 
 /** Invoices print "Remit to <factor>": without the factor's name the broker would be told to pay the wrong company. */
 const NO_FACTOR = "Add your factoring company's name in Settings first. It's printed as Remit to on every invoice.";
@@ -1078,7 +1117,10 @@ app.post('/packets/send', officeOnly, async (c) => {
   const { loadIds } = await c.req.json<{ loadIds: string[] }>();
   if (!loadIds?.length) return c.json(bad('Pick at least one load.'), 422);
   const co = await company(s.companyId);
-  const direct = co.settings.billingMode === 'direct';
+  // Billed directly: the whole company, or this broker (a factoring carrier that bills one broker itself).
+  const directOf = await directLoads(s.companyId, co, loadIds);
+  if (new Set(directOf.values()).size > 1) return c.json(bad('Send the loads you bill directly and the factored loads separately.'), 422);
+  const direct = [...directOf.values()][0] ?? co.settings.billingMode === 'direct';
   const method: 'email' | 'ftp' | 'broker_email' | 'export' = direct ? 'broker_email' : co.settings.factorMethod ?? 'export';
   if (!direct && !co.settings.factorName?.trim()) return c.json(bad(NO_FACTOR), 422);
   if (method === 'export') return c.json(bad(`${co.settings.factorName || 'Your factor'} is set up for upload: export the packets and upload them in their portal.`), 409);
@@ -1086,7 +1128,7 @@ app.post('/packets/send', officeOnly, async (c) => {
   if (!direct) await plans.requireFeature(s.companyId, 'factor_packets');
   let ftp: FtpConfig | null = null;
   if (direct) {
-    if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
+    if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending isn\'t turned on yet. Export the packets instead, or contact HaulBook support.'), 501);
     const noEmail: string[] = [];
     for (const lid of loadIds) {
       const { load, broker } = await loadContext(s.companyId, lid);
@@ -1098,7 +1140,7 @@ app.post('/packets/send', officeOnly, async (c) => {
     ftp = r ? (typeof r.data === 'string' ? JSON.parse(r.data) : r.data) : null;
     if (!ftp) return c.json(bad('Add your factor FTP details in Settings first.'), 422);
   } else if (!co.settings.factorEmail) return c.json(bad("Add your factor's email address in Settings first."), 422);
-  else if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
+  else if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending isn\'t turned on yet. Export the packets instead, or contact HaulBook support.'), 501);
 
   // Check every load is ready before sending anything.
   const problems: string[] = [];
@@ -1142,7 +1184,7 @@ app.post('/packets/send', officeOnly, async (c) => {
             // Same invoices and amounts = same key: a retried Send never emails the broker twice.
             idempotencyKey: mail.mailKey('packet', s.companyId, to, inPart.map((x) => [x.inv.id, x.inv.total])),
             subject: `${co.name} (${co.mcNumber}) - invoice${list.length === 1 ? '' : 's'} ${list.map((x) => x.inv.number).join(', ')} - $${sum.toFixed(2)}${parts.length > 1 ? ` (part ${i + 1} of ${parts.length})` : ''}`,
-            html: `<p>Please find attached ${list.length === 1 ? 'our invoice' : `${list.length} invoices`} with the rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${list.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('')}</table><p><b>Total $${sum.toFixed(2)}</b></p><p>Remit to ${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p><p>Questions? Reply to this email to reach ${escapeHtml(co.name)}.</p>`,
+            html: `<p>Please find attached ${list.length === 1 ? 'our invoice' : `${list.length} invoices`} with the rate confirmation and signed proof of delivery.</p><table cellpadding="6" style="border-collapse:collapse">${list.map((x) => `<tr><td>${escapeHtml(x.inv.number)}</td><td>#${escapeHtml(x.load.loadNumber)}</td><td style="text-align:right">$${x.inv.total.toFixed(2)}</td></tr>`).join('')}</table><p><b>Total $${sum.toFixed(2)}</b></p>${remitHtml(co)}<p>Questions? Reply to this email to reach ${escapeHtml(co.name)}.</p>`,
           });
         }
       }
@@ -1185,17 +1227,23 @@ app.post('/invoices/:id/resend', officeOnly, async (c) => {
   if (!r) return c.json(bad('Not found'), 404);
   const inv = row<any>(r);
   if (inv.sentVia !== 'broker_email' || inv.status === 'draft') return c.json(bad('Only invoices emailed to the broker can be resent here.'), 409);
-  if (!has.email()) return c.json(bad('Email sending is not set up on the server (RESEND_API_KEY).'), 501);
+  if (!has.email()) return c.json(bad('Email sending isn\'t turned on yet. Export the packets instead, or contact HaulBook support.'), 501);
   const co = await company(s.companyId);
+  // "We never got it": send again, to the billing email on file or to another address the broker gave.
+  const b = await c.req.json<{ to?: string }>().catch(() => ({}) as { to?: string });
+  const other = typeof b.to === 'string' ? b.to.trim().toLowerCase() : '';
+  if (other && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(other)) return c.json(bad('That email address does not look right.'), 422);
   const p = await packetFor(s.companyId, inv.loadId, inv, s);
-  if (!p.broker?.email) return c.json(bad("Add the broker's billing email first."), 422);
+  const to = other || p.broker?.email;
+  if (!to) return c.json(bad("Add the broker's billing email first."), 422);
   try {
     await mail.send({
-      kind: 'packet', companyId: s.companyId, fromName: co.name, replyTo: await replyToFor(co, s.userId), to: [p.broker.email], invoiceIds: [inv.id],
+      kind: 'packet', companyId: s.companyId, fromName: co.name, replyTo: await replyToFor(co, s.userId), to: [to], invoiceIds: [inv.id],
       attachments: [{ filename: p.filename, content: p.pdf }],
-      idempotencyKey: mail.mailKey('packet-resend', s.companyId, p.broker.email, inv.id, inv.total),
+      // One send per address per minute: a double tap doesn't send twice, a deliberate resend later does.
+      idempotencyKey: mail.mailKey('packet-resend', s.companyId, to, inv.id, inv.total, Math.floor(Date.now() / 60000)),
       subject: `${co.name} (${co.mcNumber}) - invoice ${inv.number} - $${Number(inv.total).toFixed(2)}`,
-      html: `<p>Please find attached our invoice ${escapeHtml(inv.number)} for load #${escapeHtml(p.load.loadNumber)} with the rate confirmation and signed proof of delivery.</p><p><b>Total $${Number(inv.total).toFixed(2)}</b></p><p>Remit to ${escapeHtml(co.name)}<br>${escapeHtml(co.mcNumber)}</p><p>Questions? Reply to this email to reach ${escapeHtml(co.name)}.</p>`,
+      html: `<p>Please find attached our invoice ${escapeHtml(inv.number)} for load #${escapeHtml(p.load.loadNumber)} with the rate confirmation and signed proof of delivery.</p><p><b>Total $${Number(inv.total).toFixed(2)}</b></p>${remitHtml(co)}<p>Questions? Reply to this email to reach ${escapeHtml(co.name)}.</p>`,
     });
   } catch (e) {
     return c.json(bad(`Could not send to the broker: ${(e as Error).message}`), 502);
@@ -1203,7 +1251,30 @@ app.post('/invoices/:id/resend', officeOnly, async (c) => {
   return c.json((await invoicesOut([inv.id]))[0]);
 });
 
-const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid", "dueAt", "billedTo", "fundedFee", "reserveAmount", "factorProblem", "factorProblemAt"`;
+/**
+ * Void and reissue: a sent invoice with a mistake (wrong amount, wrong broker). It stays on file as void with its
+ * number; the load goes back to Ready to bill and the next send makes a new invoice. Not once money has moved.
+ */
+app.post('/invoices/:id/void', officeOnly, async (c) => {
+  const s = c.get('session');
+  const b = await c.req.json<{ reason?: string }>().catch(() => ({}) as { reason?: string });
+  const reason = (b.reason ?? '').trim().slice(0, 200);
+  if (!reason) return c.json(bad('Say why it is void (for example "wrong detention amount").'), 422);
+  const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  if (!cur) return c.json(bad('Not found'), 404);
+  if (cur.status === 'void') return c.json(bad('This invoice is already void.'), 409);
+  if (cur.status === 'draft') return c.json(bad('A draft was never sent: fix the load and send it.'), 409);
+  if (cur.status === 'paid' || cur.fundedAt) return c.json(bad('Money has already moved on this invoice. Record a short pay instead, or ask your factor.'), 409);
+  if (cur.quickbooks === 'synced') return c.json(bad('This invoice is in QuickBooks. Void it there too, then contact HaulBook support.'), 409);
+  await sql.begin(async (tx) => {
+    await tx`update invoices set status = 'void', "voidedAt" = now(), "voidReason" = ${reason} where id = ${cur.id}`;
+    await tx`update loads set "invoiceId" = null, status = 'delivered' where id = ${cur.loadId} and "invoiceId" = ${cur.id}`;
+    await tx`update reminders set status = 'skipped' where "invoiceId" = ${cur.id} and status in ('queued', 'failed')`;
+  });
+  return c.json((await invoicesOut([cur.id]))[0]);
+});
+
+const INVOICE_COLS = sql`id, number, "loadId", lines, total, status, "voidedAt", "voidReason", "exportedAt", "sentAt", "sentVia", "submissionRef", "fundedAt", "fundedAmount", quickbooks, "qboError", "qboErrorCode", "qboDocNumber", "paidAt", "amountPaid", "dueAt", "billedTo", "fundedFee", "reserveAmount", "factorProblem", "factorProblemAt"`;
 async function invoicesOut(ids: string[]) {
   if (!ids.length) return [];
   return rows(await sql`select ${INVOICE_COLS} from invoices where id in ${sql(ids)} order by number`);
@@ -1221,6 +1292,8 @@ app.post('/packets/export', officeOnly, async (c) => {
   await plans.requireFeature(s.companyId, 'factor_packets');
   const exportCo = await company(s.companyId);
   if (exportCo.settings.billingMode !== 'direct' && !exportCo.settings.factorName?.trim()) return c.json(bad(NO_FACTOR), 422);
+  const billedDirect = [...(await directLoads(s.companyId, exportCo, loadIds)).entries()].filter(([, d]) => d);
+  if (exportCo.settings.billingMode !== 'direct' && billedDirect.length) return c.json(bad('Some of these loads are for a broker you bill directly. Email those to the broker instead.'), 422);
   const problems: string[] = [];
   for (const lid of loadIds) {
     const { load, docs, accs } = await loadContext(s.companyId, lid);
@@ -1285,13 +1358,18 @@ app.post('/invoices/submitted', officeOnly, async (c) => {
 /** The factor advanced the money. Separate from paid (the broker paying the factor, or you when billing direct). */
 app.post('/invoices/:id/funded', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ amount?: number }>().catch(() => ({}) as { amount?: number });
+  // What the factor advanced, its fee and the reserve it holds until the broker pays (from the funding notice).
+  const b = await c.req.json<{ amount?: number; fee?: number; reserve?: number }>().catch(() => ({}) as { amount?: number; fee?: number; reserve?: number });
   const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
   if (!cur) return c.json(bad('Not found'), 404);
   if (cur.status !== 'sent' && cur.status !== 'paid') return c.json(bad('Record the submission first. Only submitted invoices can be funded.'), 409);
   const amount = b.amount === undefined ? Number(cur.total) : Number(b.amount);
   if (!(amount > 0)) return c.json(bad('Enter the amount funded.'), 422);
-  await sql`update invoices set "fundedAt" = now(), "fundedAmount" = ${amount} where id = ${cur.id}`;
+  const fee = b.fee === undefined || b.fee === null ? null : Number(b.fee);
+  const reserve = b.reserve === undefined || b.reserve === null ? null : Number(b.reserve);
+  if ((fee !== null && !(fee >= 0)) || (reserve !== null && !(reserve >= 0))) return c.json(bad('Fee and reserve must be zero or more.'), 422);
+  if (amount + (fee ?? 0) + (reserve ?? 0) > Number(cur.total) + 0.01) return c.json(bad('Advance, fee and reserve add up to more than the invoice.'), 422);
+  await sql`update invoices set "fundedAt" = now(), "fundedAmount" = ${amount}, "fundedFee" = ${fee}, "reserveAmount" = ${reserve} where id = ${cur.id}`;
   return c.json((await invoicesOut([cur.id]))[0]);
 });
 
@@ -1366,6 +1444,14 @@ app.patch('/settings', officeOnly, async (c) => {
   const co = await company(s.companyId);
   const next = { ...co.settings };
   for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket', 'quickbooksNumberPrefix', 'esignPod']) if (k in b) next[k] = b[k];
+  // On invoices: the company's mailing address and phone, and how brokers pay it when billed directly.
+  for (const [k, max] of [['companyAddress', 240], ['companyPhone', 30], ['remitInstructions', 400]] as const) {
+    if (!(k in b)) continue;
+    if (b[k] !== null && typeof b[k] !== 'string') return c.json(bad('Company details must be text.'), 422);
+    const v = String(b[k] ?? '').trim();
+    if (v.length > max) return c.json(bad(`${k === 'companyAddress' ? 'Address' : k === 'companyPhone' ? 'Phone' : 'Payment instructions'} can be up to ${max} characters.`), 422);
+    next[k] = v;
+  }
   if ('brokerChecks' in b) {
     const bc = cleanBrokerChecks(b.brokerChecks);
     if (typeof bc === 'string') return c.json(bad(bc), 422);
@@ -1453,15 +1539,18 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
   return c.json({ ...row(d), ...saved });
 });
 
+/** A mailing address: up to 4 lines of 80 characters, or null. */
+const cleanAddress = (v: unknown) => (typeof v === 'string' ? v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 4).map((l) => l.slice(0, 80)).join('\n') || null : null);
+
 app.post('/brokers', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }>();
+  const b = await c.req.json<{ name: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean; address?: string; billDirect?: boolean }>();
   // With FMCSA on, an MC alone is enough: the legal name comes from FMCSA.
   if (!b.name?.trim() && !(b.mc?.trim() && fmcsaConfigured())) return c.json(bad('Broker name is required.'), 422);
   let terms: number | undefined;
   try { terms = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
   const bid = id('b');
-  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays", "needsPaperPod", "autoTrackingLink") values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS}, ${b.needsPaperPod === true}, ${b.autoTrackingLink === true})`;
+  await sql`insert into brokers (id, "companyId", name, email, mc, "termsDays", "needsPaperPod", "autoTrackingLink", address, "billDirect") values (${bid}, ${s.companyId}, ${b.name?.trim() || b.mc!.trim()}, ${b.email?.trim() ?? ''}, ${b.mc?.trim() ?? ''}, ${terms ?? collections.DEFAULT_TERMS}, ${b.needsPaperPod === true}, ${b.autoTrackingLink === true}, ${cleanAddress(b.address)}, ${b.billDirect === true})`;
   // FMCSA check (plan 15); it also stores the authority Collections shows.
   const check = b.mc?.trim() ? await checkCompanyBroker(s.companyId, bid, { fillName: !b.name?.trim() }) : null;
   const [saved] = await sql`select * from brokers where id = ${bid}`;
@@ -1470,9 +1559,11 @@ app.post('/brokers', officeOnly, async (c) => {
 
 app.patch('/brokers/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean }>();
+  const b = await c.req.json<{ name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean; address?: string; billDirect?: boolean }>();
   const patch: Record<string, unknown> = {};
   for (const k of ['name', 'email', 'mc'] as const) if (b[k] !== undefined) patch[k] = b[k];
+  if (b.address !== undefined) patch.address = cleanAddress(b.address);
+  if (b.billDirect !== undefined) patch.billDirect = b.billDirect === true;
   try { if (collections.cleanTerms(b.termsDays) !== undefined) patch.termsDays = collections.cleanTerms(b.termsDays); } catch (e) { return c.json(bad((e as Error).message), 422); }
   // E-signed POD: this broker wants the receiver's own paper, so the phone doesn't offer e-signing on its loads.
   if (b.needsPaperPod !== undefined) patch.needsPaperPod = b.needsPaperPod === true;
@@ -1580,7 +1671,7 @@ async function eodData(companyId: string) {
     sql`select l.*, u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and (l."deliveredAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
     sql`select l.id, l."loadNumber", array(select type from documents d where d."loadId" = l.id) as types from loads l where l."companyId" = ${companyId} and l.status = 'delivered'`,
     sql`select number, total from invoices where "companyId" = ${companyId} and ("sentAt" at time zone ${tz})::date = (now() at time zone ${tz})::date`,
-    sql`select l."loadNumber", l."pickupCity", l."pickupAt", u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and (l."pickupAt" at time zone ${tz})::date = (now() at time zone ${tz})::date + 1 order by l."pickupAt"`,
+    sql`select l."loadNumber", l."pickupCity", l."pickupAt", u.name as "driverName" from loads l left join users u on u.id = l."driverId" where l."companyId" = ${companyId} and l.status = 'booked' and (l."pickupAt" at time zone ${tz})::date = (now() at time zone ${tz})::date + 1 order by l."pickupAt"`,
   ]);
   const collected = await collections.eodSummary(companyId);
   return {

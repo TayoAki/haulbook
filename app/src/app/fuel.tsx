@@ -33,6 +33,8 @@ export default function Fuel() {
   const [gallons, setGallons] = useState('');
   const [state, setState] = useState('');
   const [total, setTotal] = useState('');
+  /** The truck stop read off the receipt, for the office's fuel list. */
+  const [seller, setSeller] = useState<string | undefined>(undefined);
   const [when, setWhen] = useState(() => new Date().toISOString());
   const [kind, setKind] = useState<FuelKind>('diesel');
   const [truckId, setTruckId] = useState<string | null>(null);
@@ -66,6 +68,7 @@ export default function Fuel() {
       if (f.gallons) setGallons(String(f.gallons));
       if (f.jurisdiction) setState(f.jurisdiction);
       if (f.totalAmount) setTotal(f.totalAmount.toFixed(2));
+      if (f.seller) setSeller(f.seller);
       if (f.fuelType && ['diesel', 'reefer', 'def', 'gasoline'].includes(f.fuelType)) setKind(f.fuelType);
       if (f.date) setWhen(new Date(`${f.date}T${f.time ?? '12:00'}:00`).toISOString());
       setRead(!!(f.gallons || f.jurisdiction));
@@ -84,7 +87,7 @@ export default function Fuel() {
     try {
       const r = await addFuel({
         purchasedAt: when, gallons: g > 0 ? g : null, jurisdiction: /^[A-Z]{2}$/.test(st) ? st : undefined, fuelType: kind,
-        totalAmount: Number(total) > 0 ? Number(total) : null, truckId, loadId: loadId || undefined, paidBy: mine ? 'driver' : 'company',
+        totalAmount: Number(total) > 0 ? Number(total) : null, truckId, loadId: loadId || undefined, paidBy: mine ? 'driver' : 'company', seller,
       }, pages, ocrText || undefined);
       setSent(r);
     } catch (e) {

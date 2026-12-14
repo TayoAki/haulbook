@@ -213,7 +213,7 @@ function Compose({ notice, email, onCancel, onSent }: { notice: DetentionNotice;
         <TextInput accessibilityLabel="Message" value={body} onChangeText={setBody} multiline textAlignVertical="top" style={st.message} placeholderTextColor={colors.ink3} />
       </View>
       <Muted>Check the times before sending. Nothing goes to the broker until you press Send.</Muted>
-      {!email ? <Banner tone="amber" title="Email sending isn't set up on the server" body="Copy the message and send it from your own email." /> : null}
+      {!email ? <Banner tone="amber" title="Email sending isn't turned on yet" body="Copy the message and send it from your own email." /> : null}
       {err ? <Muted style={{ color: colors.red }}>{err}</Muted> : null}
       <HStack gap={8} style={{ flexWrap: 'wrap' }}>
         <Button small variant="secondary" title="Cancel" onPress={onCancel} />

@@ -60,7 +60,7 @@ export default function Eld() {
             <Row
               label={p.label}
               icon="hardware-chip-outline"
-              sub={p.status === 'broken' ? p.lastError ?? `Reconnect ${p.label}` : p.connected ? (p.lastSyncAt ? `Last sync ${fmtDayTime(p.lastSyncAt)}` : 'Connected. First sync within 5 minutes') : p.available ? (p.kind === 'oauth' ? `Sign in with ${p.label} to approve HaulBook` : 'Needs an API user from your Geotab admin') : 'Not set up on this server yet'}
+              sub={p.status === 'broken' ? p.lastError ?? `Reconnect ${p.label}` : p.connected ? (p.lastSyncAt ? `Last sync ${fmtDayTime(p.lastSyncAt)}` : 'Connected. First sync within 5 minutes') : p.available ? (p.kind === 'oauth' ? `Sign in with ${p.label} to approve HaulBook` : 'Needs an API user from your Geotab admin') : 'Not available yet'}
               right={p.status === 'broken' ? (
                 <Button small title={`Reconnect`} loading={busy === p.provider} onPress={() => (p.kind === 'oauth' ? connect(p.provider, p.label) : setMsg({ tone: 'red', text: 'Enter the Geotab API user again below.' }))} />
               ) : p.connected ? (

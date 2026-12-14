@@ -186,7 +186,8 @@ export function summarize(all: LoadLag[], tz: string, now: number, period: Perio
       const s = stats(ls, tz, now);
       const hours = new Map<BlockerKind, number>();
       for (const l of ls) for (const b of l.blockers) if (b.kind !== 'ready_not_billed') hours.set(b.kind, (hours.get(b.kind) ?? 0) + b.hours);
-      const top = [...hours.entries()].sort((a, b) => b[1] - a[1])[0];
+      // Under a tenth of an hour is not a blocker worth naming ("most: missing POD, 0 h" read as a contradiction).
+      const top = [...hours.entries()].filter(([, h]) => h >= 0.1).sort((a, b) => b[1] - a[1])[0];
       return { id: k, name: name(ls[0]), ...s, topBlocker: top ? { kind: top[0], label: BLOCKER_LABELS[top[0]], hours: r1(top[1]) } : null };
     }).sort((a, b) => b.loads - a.loads || a.name.localeCompare(b.name));
   };
@@ -199,7 +200,7 @@ export function summarize(all: LoadLag[], tz: string, now: number, period: Perio
     /** The pilot question: a clean load vs a held load, office time vs waiting time (averages per billed load). */
     clean: { loads: clean.length, medianDays: median(clean.map((l) => l.daysToBill!)), officeHours: avg(clean, (l) => l.officeHours), driverHours: avg(clean, (l) => l.driverHours) },
     held: { loads: held.length, medianDays: median(held.map((l) => l.daysToBill!)), officeHours: avg(held, (l) => l.officeHours), driverHours: avg(held, (l) => l.driverHours) },
-    topBlockers: [...byKind.values()].filter((b) => b.kind !== 'ready_not_billed').sort((a, b) => b.hours - a.hours),
+    topBlockers: [...byKind.values()].filter((b) => b.kind !== 'ready_not_billed' && b.hours >= 0.1).sort((a, b) => b.hours - a.hours),
     readyNotBilled: byKind.get('ready_not_billed') ?? null,
     byBroker: group((l) => l.brokerId ?? '-', (l) => l.broker || 'No broker'),
     byDriver: group((l) => l.driverId ?? '-', (l) => l.driver || 'No driver'),
@@ -222,7 +223,7 @@ export async function loadTimelines(companyId: string, since: number, until: num
   const ids = loads.map((l: any) => l.id as string);
   const [invoices, events, pods, extras, requests] = await Promise.all([
     sql`select distinct on ("loadId") "loadId", number, "exportedAt", "sentAt", "fundedAt", "paidAt" from invoices
-      where "loadId" in ${sql(ids)} and status <> 'draft' order by "loadId", "createdAt" desc`,
+      where "loadId" in ${sql(ids)} and status not in ('draft', 'void') order by "loadId", "createdAt" desc`,
     sql`select "loadId", "docType", kind, at, note from doc_events where "loadId" in ${sql(ids)} order by at`,
     sql`select "loadId", "uploadedAt", "check" from documents where "loadId" in ${sql(ids)} and type = 'pod'`,
     sql`select "loadId", type, "reportedAt", "decidedAt", status from accessorials where "loadId" in ${sql(ids)}`,

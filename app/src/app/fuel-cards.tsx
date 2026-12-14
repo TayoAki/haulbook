@@ -122,7 +122,7 @@ export default function FuelCards() {
 
       <SectionTitle title="AtoB live feed (optional)" />
       <Card style={{ gap: 10 }}>
-        {!feed?.configured ? <Muted>Not set up on this server. Import the statement file instead; it works with every card.</Muted>
+        {!feed?.configured ? <Muted>Not available yet. Import the statement file instead; it works with every card.</Muted>
           : feed.connection ? (
             <>
               <Body>Connected to AtoB account {feed.connection.accountName ?? feed.connection.accountId}</Body>

@@ -598,7 +598,7 @@ export function routes(app: Hono<Env>) {
   app.get('/brokers/:id/days-to-pay', officeOnly, wrap((c) => daysToPay(cid(c), c.req.param('id'))));
   app.put('/settings/share-days-to-pay', officeOnly, wrap(async (c) => setSharing(cid(c), (await c.req.json()).on === true, uid(c))));
   app.post('/brokers/:id/authority', officeOnly, wrap(async (c) => {
-    if (!brokerAuthority().configured()) return c.json({ error: 'Broker authority lookup (FMCSA) is not set up on the server yet.' }, 501);
+    if (!brokerAuthority().configured()) return c.json({ error: 'Broker authority lookup (FMCSA) isn\'t turned on yet.' }, 501);
     const a = await checkAuthority(cid(c), c.req.param('id'));
     return a ?? c.json({ error: 'No FMCSA record found for that MC or DOT number.' }, 404);
   }));

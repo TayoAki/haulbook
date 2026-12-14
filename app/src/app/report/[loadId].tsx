@@ -27,12 +27,13 @@ export default function ReportExtra() {
   const load = getLoad(loadId);
   const fromGps = !!(visitId && gpsIn && gpsOut);
   const [type, setType] = useState<AccessorialType>(startType ?? 'detention');
-  const [arrivedAt, setArrived] = useState(fromGps ? gpsIn! : load?.deliveryAt ?? new Date().toISOString());
-  const [departedAt, setDeparted] = useState(() => {
-    if (fromGps) return gpsOut!;
-    const base = new Date(load?.deliveryAt ?? Date.now());
-    return new Date(base.getTime() + 4 * 36e5).toISOString();
+  // Typed by hand: checked in at the appointment (never later than now), left now. Never a time in the future.
+  const [arrivedAt, setArrived] = useState(() => {
+    if (fromGps) return gpsIn!;
+    const appt = load?.deliveryAt ? Date.parse(load.deliveryAt) : Date.now();
+    return new Date(Math.min(appt, Date.now())).toISOString();
   });
+  const [departedAt, setDeparted] = useState(() => (fromGps ? gpsOut! : new Date().toISOString()));
   const changed = fromGps && (arrivedAt !== gpsIn || departedAt !== gpsOut);
   const [days, setDays] = useState(1);
   const [stopCity, setStopCity] = useState('');
@@ -58,8 +59,11 @@ export default function ReportExtra() {
   const onSite = (new Date(departedAt).getTime() - new Date(arrivedAt).getTime()) / 6e4;
   const billable = billableDetentionHours(arrivedAt, departedAt, free);
 
+  // Five minutes of slack for the phone's clock.
+  const future = Date.parse(departedAt) > Date.now() + 5 * 6e4;
+  const timeProblem = type !== 'detention' ? null : future ? t('Left is in the future. Set when you actually left.') : onSite <= 0 ? t('Left must be after checked in.') : null;
   const valid =
-    (type === 'detention' && onSite > 0) ||
+    (type === 'detention' && onSite > 0 && !future) ||
     type === 'layover' ||
     (type === 'extra_stop' && stopCity.trim()) ||
     ((type === 'fuel' || type === 'lumper') && Number(amount) > 0) ||
@@ -132,11 +136,30 @@ export default function ReportExtra() {
     );
   }
 
+  // Lumper and fuel: the receipt is the point, so it sits right under the choice (not below the fold under Send).
+  const needsReceipt = type === 'fuel' || type === 'lumper';
+  const receiptBlock = (
+    <>
+      <SectionTitle title={type === 'fuel' || type === 'lumper' ? t('Receipt') : t('Photo (optional)')} />
+      <HStack gap={10}>
+        {receipt.map((p, i) => <PaperThumb key={i} page={p} width={64} />)}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('Add a receipt photo')}
+          onPress={async () => { const p = await capturePage('camera', { allowSample: demo }); if (p) await addReceipt(p); }}
+          onLongPress={demo ? () => setReceipt((r) => [...r, samplePage('receipt')]) : undefined}
+          style={{ width: 64, height: 82, borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.ink3, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name="camera-outline" color={colors.ink2} />
+        </Pressable>
+      </HStack>
+    </>
+  );
+
   return (
     <Screen footer={<Button title={t('Send to office')} icon="paper-plane" disabled={!valid} loading={busy} onPress={submit} />}>
       <Muted>Load #{load.loadNumber}</Muted>
       <SectionTitle title={t('What happened?')} />
       <Chips value={type} onChange={setType} options={TYPES.map((x) => ({ value: x, label: t(ACCESSORIAL_LABELS[x]), icon: ACCESSORIAL_ICONS[x] }))} />
+      {needsReceipt ? receiptBlock : null}
 
       {type === 'detention' ? (
         <>
@@ -151,6 +174,7 @@ export default function ReportExtra() {
           ) : null}
           <DateStepper label={t('Checked in')} value={arrivedAt} onChange={setArrived} />
           <DateStepper label={t('Left')} value={departedAt} onChange={setDeparted} />
+          {timeProblem ? <Muted style={{ color: colors.red, fontWeight: '600' }}>{timeProblem}</Muted> : null}
           <Card style={{ backgroundColor: colors.navy, borderColor: colors.navy }}>
             <HStack style={{ justifyContent: 'space-between' }}>
               <Body style={{ color: '#fff' }}>On site</Body>
@@ -193,17 +217,7 @@ export default function ReportExtra() {
 
       <Field label={t('Note for the office')} value={note} onChangeText={setNote} placeholder={t('Who asked, what you were told…')} multiline />
 
-      <SectionTitle title={type === 'fuel' || type === 'lumper' ? t('Receipt') : t('Photo (optional)')} />
-      <HStack gap={10}>
-        {receipt.map((p, i) => <PaperThumb key={i} page={p} width={64} />)}
-        <Pressable accessibilityRole="button" accessibilityLabel={t('Add a receipt photo')}
-          onPress={async () => { const p = await capturePage('camera', { allowSample: demo }); if (p) await addReceipt(p); }}
-          onLongPress={demo ? () => setReceipt((r) => [...r, samplePage('receipt')]) : undefined}
-          style={{ width: 64, height: 82, borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.ink3, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Icon name="camera-outline" color={colors.ink2} />
-        </Pressable>
-      </HStack>
+      {needsReceipt ? null : receiptBlock}
       {err ? <Body style={{ color: colors.red, fontWeight: '600' }}>{err}</Body> : null}
     </Screen>
   );
