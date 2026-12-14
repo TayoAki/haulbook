@@ -1,4 +1,4 @@
-import { Redirect, router } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ const setLangToggle = () => setLang(getLang() === 'es' ? 'en' : 'es');
 import { useStore } from '../store/AppStore';
 import { FeedbackButton, useFeedbackTab } from '../components/Feedback';
 import { ft } from '../lib/feedbackCore';
+import { roleForPath, safeNext } from '../lib/nextPath';
 import { colors, radius } from '../theme';
 
 type Tab = 'office' | 'driver';
@@ -27,9 +28,13 @@ const OFFLINE_DRIVER: Record<DemoAs, string | undefined> = { office: undefined, 
 
 export default function SignIn() {
   const { ready, session, signInLive, signInOffline } = useStore();
+  // Opened a page link while signed out: sign in, then open that page (lib/nextPath).
+  const { next: nextParam } = useLocalSearchParams<{ next?: string }>();
+  const next = typeof nextParam === 'string' && nextParam ? nextParam : null;
+  const homeFor = (role: Tab) => safeNext(next, role) ?? (role === 'office' ? '/home' : '/trips');
   const { width } = useWindowDimensions();
   const wide = width >= 900;
-  const [tab, setTab] = useState<Tab>('office');
+  const [tab, setTab] = useState<Tab>(() => (next ? roleForPath(next) : 'office'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
@@ -53,7 +58,7 @@ export default function SignIn() {
       </View>
     );
   }
-  if (session) return <Redirect href={session.role === 'office' ? '/home' : '/trips'} />;
+  if (session) return <Redirect href={homeFor(session.role)} />;
 
   async function go(key: string, fn: () => Promise<AuthResult>, demo = false) {
     setBusy(key);
@@ -61,7 +66,8 @@ export default function SignIn() {
     try {
       const r = await fn();
       await signInLive(r, { demo });
-      router.replace(r.user.role === 'office' ? '/home' : '/trips');
+      // The sample company has none of your pages: the demo always starts at home.
+      router.replace(demo ? (r.user.role === 'office' ? '/home' : '/trips') : homeFor(r.user.role));
     } catch (e) {
       // Lease driver at two carriers: pick which one.
       if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data?.choices)) {
@@ -76,6 +82,7 @@ export default function SignIn() {
 
   const form = (
     <View style={{ gap: 12 }}>
+      {next ? <Muted style={{ textAlign: 'center' }}>{tab === 'driver' ? t('Sign in to open that page.') : 'Sign in to open that page.'}</Muted> : null}
       <Segmented<Tab> value={tab} onChange={(t) => { setTab(t); setErr(null); }} options={[{ value: 'office', label: 'Office' }, { value: 'driver', label: 'Driver' }]} />
       {tab === 'office' ? (
         <>

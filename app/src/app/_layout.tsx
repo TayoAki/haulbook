@@ -6,6 +6,7 @@ import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PushRouter, UpdateGate } from '../components/PushAndUpdate';
 import { FeedbackButton, FeedbackProvider } from '../components/Feedback';
+import { SignInGuard } from '../components/SignInGuard';
 import { AppStoreProvider } from '../store/AppStore';
 // Plan 07: defines the background location tasks at the top level (the OS may start the app just to run them).
 import '../lib/tripLocation';
@@ -72,6 +73,8 @@ export default function RootLayout() {
             <Stack.Screen name="visit/[loadId]" options={{ title: t('Fix time'), presentation: 'modal' }} />
             <Stack.Screen name="feedback" options={{ title: "Feedback you've sent", headerRight: () => null }} />
           </Stack>
+          {/* Signed out on a page link: sign in first, then open that page. */}
+          <SignInGuard />
         </UpdateGate>
         </FeedbackProvider>
       </AppStoreProvider>

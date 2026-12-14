@@ -24,7 +24,9 @@ export default function OfficeLayout() {
   const path = usePathname();
   // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
   if (!loaded) return null;
-  if (session?.role !== 'office') return <Redirect href="/" />;
+  // Signed out: SignInGuard sends you to sign in and back here. Signed in as the other role: your own home.
+  if (!session) return null;
+  if (session.role !== 'office') return <Redirect href="/" />;
   const wide = width >= WIDE;
   // Track plan: a tracking-only office (Map, Trucks, Drivers, Routes, Settings). The rest is hidden until they upgrade.
   const track = isTrackOffice(data.plan);
