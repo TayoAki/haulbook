@@ -218,6 +218,7 @@ const es: Record<string, string> = {
   'Phone number': 'Número de teléfono',
   'Your office gives you a 4–8 digit PIN': 'Su oficina le da un PIN de 4 a 8 dígitos',
   'Sign in': 'Entrar',
+  'Sign in to open that page.': 'Entre para abrir esa página.',
   'You drive for more than one carrier. Pick one.': 'Usted maneja para más de una empresa. Elija una.',
   // pay statements
   'This week so far': 'Esta semana hasta ahora',

@@ -15,7 +15,9 @@ export default function DriverTabs() {
   const { t } = useLang();
   // Wait for the saved session to load before deciding, so a refresh on a deep link keeps you signed in.
   if (!loaded) return null;
-  if (session?.role !== 'driver') return <Redirect href="/" />;
+  // Signed out: SignInGuard sends you to sign in and back here. Signed in as the other role: your own home.
+  if (!session) return null;
+  if (session.role !== 'driver') return <Redirect href="/" />;
   const needsPaper = data.loads.filter(
     (l) => (l.driverId === session.driverId || l.coDriverId === session.driverId) && l.status === 'delivered' && readinessOf(l).missingDocs.includes('pod'),
   ).length;
