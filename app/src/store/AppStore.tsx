@@ -90,6 +90,8 @@ const POLL_MS = 20_000;
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Snapshot>(empty);
   const [ready, setReady] = useState(false);
+  /** The saved sign-in is back (or there is none). Screens render only after this, so the first call they make goes to the right server. */
+  const [restored, setRestored] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -137,11 +139,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
-  // Restore the last session on launch.
+  // Restore the last session on launch. start() points getApi() at the live server before its first await, so screens
+  // can mount right away; the data itself keeps loading (no wait on the network: a driver with no signal still gets in).
   useEffect(() => {
     (async () => {
       const s = await loadSession();
-      if (s) await start(s);
+      if (s) {
+        const loading = start(s);
+        setRestored(true);
+        await loading;
+      } else setRestored(true);
       setReady(true);
     })();
   }, [start]);
@@ -291,7 +298,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [ready, loading, error, data, session, start, signOut, refresh, after, orQueue, outbox, flushOutbox, lang],
   );
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  // Opened from a link or refreshed: hold the screens until the saved sign-in is back (milliseconds), so none of them
+  // loads from the offline demo first ("needs the live server", "Broker not found", "Fuel tracking is off").
+  return <Ctx.Provider value={value}>{restored ? children : null}</Ctx.Provider>;
 }
 
 export function useStore() {

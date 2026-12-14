@@ -25,6 +25,16 @@ export default function DriverPay() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // The drivers list can arrive after the page opens (a link or a refresh): fill the form from it once it does.
+  const basisKey = JSON.stringify([driver?.payType, driver?.payBasis]);
+  useEffect(() => {
+    if (!driver) return;
+    setPayType(driver.payType ?? '');
+    setKind(driver.payBasis?.kind ?? '');
+    setRate(driver.payBasis ? String(driver.payBasis.rate) : '');
+    setFsc(driver.payBasis?.fsc ?? 'include');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basisKey]);
 
   const reload = useCallback(() => getApi().driverDeductions(id).then(setList).catch((e) => setErr(e.message)), [id]);
   useEffect(() => { reload(); }, [reload]);
