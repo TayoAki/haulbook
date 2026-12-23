@@ -26,6 +26,14 @@ export const env = {
     emailNew: Number(e('CAP_EMAIL_NEW', '100')),
     email: Number(e('CAP_EMAIL', '500')),
   },
+  /**
+   * Connections made through a partner's own sign-in page (QuickBooks, Samsara, Motive) stay off until this is "on".
+   * They are not yet tied to the person signed in to HaulBook (audit finding S14): someone could be talked into
+   * approving a link that connects their partner account to another carrier's company. Leave it unset in production
+   * until that is fixed. The test harness sets it, to run those flows against fakes. Geotab is not affected: it
+   * connects with an API user typed into Settings.
+   */
+  oauthConnections: e('OAUTH_CONNECTIONS') === 'on',
   /** FTP hosts that may be private addresses (comma-separated). For the test harness's local FTP server only. */
   ftpAllowedHosts: e('FTP_ALLOWED_HOSTS').toLowerCase().split(',').map((h) => h.trim()).filter(Boolean),
   /**
@@ -206,16 +214,19 @@ export const has = {
   email: () => !!(env.resendKey && env.emailFrom),
   /** Rate cons by email: receiving domain, webhook secret and the API key to fetch the mail. */
   inbound: () => !!(env.inboundDomain && env.resendWebhookSecret && env.resendKey),
-  qbo: () => !!(env.qbo.clientId && env.qbo.clientSecret && env.publicUrl && env.qbo.tokenKey.length >= 32),
+  qbo: () => !!(env.oauthConnections && env.qbo.clientId && env.qbo.clientSecret && env.publicUrl && env.qbo.tokenKey.length >= 32),
   stripe: () => !!env.stripe.secretKey,
   mileage: () => env.mileage.provider === 'fake' || (env.mileage.provider === 'here' && !!env.mileage.hereKey),
   push: () => !!env.expoPush.accessToken,
-  /** An ELD provider can be connected: listed in TELEMATICS_PROVIDERS, keys set, secrets can be sealed. */
+  /**
+   * An ELD provider can be connected: listed in TELEMATICS_PROVIDERS, keys set, secrets can be sealed. Samsara and
+   * Motive connect through their sign-in pages, so they also need OAUTH_CONNECTIONS (see oauthConnections above).
+   */
   telematics: (p: 'samsara' | 'motive' | 'geotab') => {
     const t = env.telematics;
     if (!t.providers.includes(p) || !env.integrationsKey) return false;
     if (p === 'geotab') return true;
-    return !!(t[p].clientId && t[p].clientSecret && env.publicUrl);
+    return !!(env.oauthConnections && t[p].clientId && t[p].clientSecret && env.publicUrl);
   },
   mapbox: () => !!env.mapbox.token,
   /** AtoB live fuel card feed (plan 16). */

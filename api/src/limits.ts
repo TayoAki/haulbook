@@ -6,21 +6,22 @@ import { env } from './env';
 
 /**
  * The caller's network address. Behind a proxy that names the caller in a header (Railway sets X-Real-IP, see
- * CLIENT_IP_HEADER), that header is used; otherwise the address of the connection itself.
+ * CLIENT_IP_HEADER), that header is used and `named` is true; otherwise the address of the connection itself.
  */
-export function clientAddress(c: Context): string {
+function caller(c: Context): { address: string; named: boolean } {
   if (env.clientIpHeader) {
     const named = c.req.header(env.clientIpHeader)?.split(',')[0]?.trim();
-    if (named) return named.slice(0, 64);
+    if (named) return { address: named.slice(0, 64), named: true };
   }
   try {
-    return (c.env as { requestIP?: (r: Request) => { address: string } | null } | undefined)?.requestIP?.(c.req.raw)?.address ?? '';
+    return { address: (c.env as { requestIP?: (r: Request) => { address: string } | null } | undefined)?.requestIP?.(c.req.raw)?.address ?? '', named: false };
   } catch {
-    return '';
+    return { address: '', named: false };
   }
 }
+export const clientAddress = (c: Context) => caller(c).address;
 
-/** This machine itself (health checks, tests): never limited. */
+/** A connection from this machine itself (health checks, tests) is never limited. An address a header merely names as local is. */
 const LOCAL = /^(127\.|::1$|::ffff:127\.)/;
 const buckets = new Map<string, { n: number; resetAt: number }>();
 const MAX_BUCKETS = 50_000;
@@ -37,8 +38,8 @@ function prune(now: number) {
  */
 export function perAddress(name: string, max: number, minutes: number): MiddlewareHandler {
   return async (c, next) => {
-    const addr = clientAddress(c);
-    if (!addr || LOCAL.test(addr)) return next();
+    const { address: addr, named } = caller(c);
+    if (!addr || (!named && LOCAL.test(addr))) return next();
     const now = Date.now(), key = `${name}:${addr}`;
     let b = buckets.get(key);
     if (!b || b.resetAt <= now) {

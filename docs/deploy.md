@@ -36,6 +36,10 @@ Partners (each feature is off until its variables are set): `OPENROUTER_API_KEY`
 `MAPBOX_SERVER_TOKEN`, `TELEMATICS_PROVIDERS`, `INTEGRATIONS_KEY`, `QBO_ENVIRONMENT`, `QBO_TOKEN_KEY`,
 `S3_*` and `EDITORS_S3_*` (file storage), `FEEDBACK_EMAIL`, `PLATFORM_ADMIN_TOKEN`, `CRON_SECRET`.
 
+`OAUTH_CONNECTIONS`: leave it unset. QuickBooks, Samsara and Motive connect through the partner's own sign-in page,
+and that connection is not yet tied to the person signed in to HaulBook (audit finding S14). Until that is fixed,
+those three stay off even when their keys are set; setting this to `on` switches them on. Geotab is not affected.
+
 `INTEGRATIONS_KEY` seals ELD connections and the factor FTP password in the database. Changing it makes the sealed
 values unreadable: the affected carriers would have to enter them again.
 

@@ -17,6 +17,14 @@ export async function makeToken(userId: string, kind: TokenKind, hours: number):
   return token;
 }
 
+/** Link emails of one kind sent to this user in the last hour. Each email makes one token. */
+export async function recentLinks(userId: string, kind: TokenKind): Promise<number> {
+  const [r] = await sql`select count(*)::int as n from password_resets where "userId" = ${userId} and kind = ${kind} and "createdAt" > now() - interval '1 hour'`;
+  return Number(r?.n ?? 0);
+}
+/** One person gets at most this many link emails of one kind an hour, whoever asks and from wherever. */
+export const LINKS_PER_HOUR = 3;
+
 /** Use a link token once. Null when it is unknown, used, expired or of another kind. */
 export async function takeToken(token: string, kinds: TokenKind[]): Promise<{ userId: string; kind: TokenKind } | null> {
   if (!token) return null;

@@ -7,7 +7,7 @@ import { bodyLimits, perAddress } from './limits';
 import { fileHeaders, sniffType, UPLOAD_KINDS } from './filetype';
 import * as usage from './usage';
 import { plainSettings } from './settings-check';
-import { makeToken, markConfirmed, takeToken } from './confirm';
+import { LINKS_PER_HOUR, makeToken, markConfirmed, recentLinks, takeToken } from './confirm';
 import { sendConfirmation, sendInvitation } from './confirm-mail';
 import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
@@ -288,15 +288,16 @@ api.post('/auth/driver/login', signInLimit, async (c) => {
   // Every record with this phone spends one of its own tries, and a wrong PIN counts against each record it does
   // not fit, even when it fits another. A locked record is not tried at all.
   const ok: any[] = [];
-  let tried = 0, wait = 0;
+  let wait = 0;
   for (const x of cands) {
     const t = await takeTry(x.id);
     if (!t.ok) { wait = Math.max(wait, t.minutes); continue; }
-    tried++;
     if (await checkSecret(pin ?? '', x.passwordHash)) { ok.push(x); await clearTries(x.id); }
     else await wrongTry(x.id, t.n);
   }
-  if (!ok.length) return tried ? c.json(bad('Phone number or PIN is wrong.'), 401) : tooMany(wait);
+  // Nothing fitted. When a record with this phone is locked, say so: the PIN may well be that record's own, and
+  // "wrong PIN" would send its driver looking for a mistake that is not there.
+  if (!ok.length) return wait ? tooMany(wait) : c.json(bad('Phone number or PIN is wrong.'), 401);
   // Lease drivers who haul for more than one carrier pick which one to sign in to.
   if (ok.length > 1) return c.json({ error: 'You drive for more than one carrier. Pick one.', choices: ok.map((x) => ({ companyId: x.companyId, companyName: x.companyName })) }, 409);
   const u = ok[0];
@@ -332,7 +333,8 @@ api.post('/auth/password/forgot', resetLimit, async (c) => {
   const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
   if (!has.email()) return c.json(bad('Password reset by email isn\'t turned on yet. Contact HaulBook support.'), 501);
   const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
-  if (u) {
+  // At most three reset emails an hour for one login, whoever asks and from wherever. The answer is the same either way.
+  if (u && (await recentLinks(u.id, 'reset')) < LINKS_PER_HOUR) {
     const link = `${env.publicUrl}/v1/auth/password/reset?token=${await makeToken(u.id, 'reset', 1)}`;
     await mail.send({ kind: 'reset', to: [email.trim().toLowerCase()], subject: 'Reset your HaulBook password', html: `<p>Hi ${escapeHtml(u.name)},</p><p><a href="${link}">Choose a new password</a>. The link works for one hour.</p><p>If you didn't ask for this, ignore this email.</p>` });
   }
@@ -381,6 +383,7 @@ api.post('/auth/email/resend', resetLimit, requireAuth, async (c) => {
   const [u] = await sql`select id, name, email, "emailVerifiedAt" from users where id = ${s.userId} and role = 'office'`;
   if (!u?.email) return c.json(bad('This login has no email address.'), 422);
   if (u.emailVerifiedAt) return c.json({ ok: true, confirmed: true });
+  if ((await recentLinks(u.id, 'confirm')) >= LINKS_PER_HOUR) return c.json(bad('We already sent the link a few times. Look in your spam folder, or try again in an hour.'), 429);
   await sendConfirmation(u);
   return c.json({ ok: true, confirmed: false, sentTo: u.email });
 });
@@ -1683,8 +1686,9 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
     ? await sql`update users set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
     : await sql`select id, name, phone, truck, active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver'`;
   if (!d) return c.json(bad('Not found'), 404);
-  // A new PIN signs the driver out on every phone: whoever had the old one is out too.
-  if (b.pin) await endSessions(d.id);
+  // A new PIN signs the driver out on every phone: whoever had the old one is out too. So does turning the
+  // driver off: turning them back on later does not bring the old sessions back.
+  if (b.pin || b.active === false) await endSessions(d.id);
   const saved = await driverEmail.saveDriverEmails(d.id, mails ?? {});
   // The driver form's truck text stays the simple way to set a driver's truck.
   if (b.truck !== undefined) await assignByText(s.companyId, d.id, b.truck);
@@ -1811,6 +1815,7 @@ app.post('/users/:id/invite', officeOnly, async (c) => {
   const [u] = await sql`select id, name, email, "passwordHash" from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' and active`;
   if (!u) return c.json(bad('Not found'), 404);
   if (u.passwordHash) return c.json(bad(`${u.name} has already chosen a password. They can use "Forgot password?" on the sign-in screen.`), 409);
+  if ((await recentLinks(u.id, 'invite')) >= LINKS_PER_HOUR) return c.json(bad(`${u.name} was already sent the invitation a few times. Ask them to look in their spam folder, or try again in an hour.`), 429);
   await invite(s, u);
   return c.json({ ok: true, sentTo: u.email });
 });
@@ -1829,6 +1834,8 @@ app.patch('/users/:id', officeOnly, async (c) => {
   if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
   const [u] = await sql`update users set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
   if (!u) return c.json(bad('Not found'), 404);
+  // A login that is turned off is signed out for good: turning it back on later does not bring old sessions back.
+  if (b.active === false) await endSessions(u.id);
   if (b.active !== undefined) resyncSeats(s.companyId);
   return c.json(row(u));
 });

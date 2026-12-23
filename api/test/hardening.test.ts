@@ -168,3 +168,25 @@ describe('Gmail confirm link', () => {
     expect(gmailVerifyLink(`https://google.com.evil.example/mail/x ${real}`)).toBe(real);
   });
 });
+
+describe('connections through a partner sign-in page', () => {
+  // QuickBooks, Samsara and Motive are not yet tied to the person signed in to HaulBook (audit S14), so their keys
+  // alone do not switch them on.
+  test('stay off without OAUTH_CONNECTIONS=on, whatever keys are set; Geotab is not affected', async () => {
+    const { env, has } = await import('../src/env');
+    const saved = { oauthConnections: env.oauthConnections, publicUrl: env.publicUrl, integrationsKey: env.integrationsKey, qbo: env.qbo, telematics: env.telematics };
+    try {
+      Object.assign(env, {
+        publicUrl: 'https://api.example.test', integrationsKey: 'k'.repeat(32),
+        qbo: { ...env.qbo, clientId: 'id', clientSecret: 'made-up', tokenKey: 'k'.repeat(32) },
+        telematics: { ...env.telematics, providers: ['samsara', 'motive', 'geotab'], samsara: { ...env.telematics.samsara, clientId: 'id', clientSecret: 'made-up' }, motive: { ...env.telematics.motive, clientId: 'id', clientSecret: 'made-up' } },
+      });
+      env.oauthConnections = false;
+      expect([has.qbo(), has.telematics('samsara'), has.telematics('motive'), has.telematics('geotab')]).toEqual([false, false, false, true]);
+      env.oauthConnections = true;
+      expect([has.qbo(), has.telematics('samsara'), has.telematics('motive'), has.telematics('geotab')]).toEqual([true, true, true, true]);
+    } finally {
+      Object.assign(env, saved);
+    }
+  });
+});

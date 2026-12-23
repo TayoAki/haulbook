@@ -64,6 +64,11 @@ describe('driver PIN lock', () => {
     expect((await signIn(ph, '222222')).status).toBe(200);
     // ...and the first record is still locked, for a wrong PIN and for the right one.
     expect((await signIn(ph, '000001', a.companyId)).status).toBe(429);
+    // Without naming the company, a PIN that fits no record says the same: one of this phone's logins is locked.
+    // (The right PIN for the locked record lands here too, so "wrong PIN" would be the wrong thing to tell its driver.)
+    const unnamed = await signIn(ph, '111111');
+    expect(unnamed.status).toBe(429);
+    expect(unnamed.json.error).toContain('Too many wrong PINs');
     const right = await signIn(ph, '111111', a.companyId);
     expect(right.status).toBe(429);
     expect(right.json.error).toContain('Too many wrong PINs');
@@ -214,6 +219,58 @@ describe('the demo company', () => {
   });
 });
 
+describe('a login that is turned off', () => {
+  test('turning a driver or an office login off ends its sessions, and turning it back on does not bring them back', async () => {
+    const a = await company();
+    const ph = phone();
+    const id = await driver(a.token, ph, '111111');
+    const d = (await signIn(ph, '111111')).json.token;
+    expect((await call('PATCH', `/drivers/${id}`, a.token, { active: false })).status).toBe(200);
+    expect((await call('GET', '/snapshot', d)).status).toBe(401);
+    expect((await call('PATCH', `/drivers/${id}`, a.token, { active: true })).status).toBe(200);
+    expect((await call('GET', '/snapshot', d)).status).toBe(401);
+    expect((await signIn(ph, '111111')).status).toBe(200);
+
+    const email = `second-${rnd()}${rnd()}@example.com`;
+    const added = await call('POST', '/users', a.token, { name: 'Second', email });
+    expect(added.status).toBe(201);
+    const token = new URL(linkTo(email, '/auth/password/reset')).searchParams.get('token');
+    expect((await call('POST', '/auth/password/reset', '', { token, password: 'second-password' })).status).toBe(200);
+    const second = (await call('POST', '/auth/office/login', '', { email, password: 'second-password' })).json.token;
+    expect((await call('GET', '/snapshot', second)).status).toBe(200);
+    expect((await call('PATCH', `/users/${added.json.id}`, a.token, { active: false })).status).toBe(200);
+    expect((await call('GET', '/snapshot', second)).status).toBe(401);
+    expect((await call('PATCH', `/users/${added.json.id}`, a.token, { active: true, confirmExtraSeat: true })).status).toBe(200);
+    expect((await call('GET', '/snapshot', second)).status).toBe(401);
+    expect((await call('POST', '/auth/office/login', '', { email, password: 'second-password' })).status).toBe(200);
+  });
+});
+
+describe('emails to one person are limited, whoever asks', () => {
+  const from = (n: number) => ({ 'x-real-ip': `192.0.2.${n}` });
+  const count = (to: string, path: string) => sent.filter((x) => x.to.includes(to) && String(x.html).includes(path)).length;
+
+  test('at most three password reset emails an hour for one login, from any number of addresses', async () => {
+    const a = await company();
+    const before = count(a.email, '/auth/password/reset');
+    for (let i = 1; i <= 6; i++) expect((await call('POST', '/auth/password/forgot', '', { email: a.email }, from(i))).status).toBe(200);
+    expect(count(a.email, '/auth/password/reset') - before).toBe(3);
+  });
+
+  test('at most three invitations an hour to one person', async () => {
+    const a = await company();
+    const email = `often-${rnd()}${rnd()}@example.com`;
+    const added = await call('POST', '/users', a.token, { name: 'Often Invited', email });
+    expect(added.status).toBe(201);
+    expect((await call('POST', `/users/${added.json.id}/invite`, a.token)).status).toBe(200);
+    expect((await call('POST', `/users/${added.json.id}/invite`, a.token)).status).toBe(200);
+    const fourth = await call('POST', `/users/${added.json.id}/invite`, a.token);
+    expect(fourth.status).toBe(429);
+    expect(fourth.json.error).toContain('already');
+    expect(count(email, '/auth/password/reset')).toBe(3);
+  });
+});
+
 describe('office password lock', () => {
   test('five wrong passwords lock that login, and the right password waits too', async () => {
     const a = await company();
@@ -257,6 +314,15 @@ describe('limits per network address', () => {
     for (let i = 0; i < 12; i++) setups.push((await call('POST', '/auth/setup', '', { setupKey: 'not-the-key', companyName: 'x', name: 'x', email: `s-${rnd()}@example.com`, password: 'password123' }, from(mine))).status);
     expect(setups.filter((s) => s === 403).length).toBe(10);
     expect(setups.filter((s) => s === 429).length).toBe(2);
+  });
+
+  test('an address named in the header is limited even when it claims to be this machine', async () => {
+    // Only a connection that really comes from this machine is exempt, never one that says so in a header.
+    let limited = 0;
+    for (let i = 0; i < 34; i++) if ((await call('POST', '/auth/driver/login', '', { phone: phone(), pin: '000000' }, { 'x-real-ip': '127.0.0.1' })).status === 429) limited++;
+    expect(limited).toBe(4);
+    // A request with no such header, from this machine, is still not limited (the rest of this suite relies on it).
+    expect((await call('POST', '/auth/driver/login', '', { phone: phone(), pin: '000000' })).status).toBe(401);
   });
 
   test('a JSON body over 1 MB is refused before it is read', async () => {

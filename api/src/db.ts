@@ -1936,6 +1936,7 @@ async function migrateBooksClose() {
   alter table users alter column "emailVerifiedAt" drop default;
   -- One-time link tokens: password reset, email confirmation, invitation.
   alter table password_resets add column if not exists kind text not null default 'reset';
+  alter table password_resets add column if not exists "createdAt" timestamptz not null default now();
   -- Daily use of AI reads and email per company (usage.ts).
   create table if not exists usage_daily (
     "companyId" text not null references companies(id) on delete cascade,
