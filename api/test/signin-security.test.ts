@@ -11,7 +11,7 @@ const rnd = () => Math.random().toString(36).slice(2, 8);
 const phone = () => `5${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`;
 
 async function call(method: string, path: string, token = '', body?: unknown, headers: Record<string, string> = {}) {
-  const res = await fetch(API + path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(API + path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : body === 'not json' ? 'not json' : JSON.stringify(body) });
   return { status: res.status, json: (await res.json().catch(() => null)) as any };
 }
 async function company() {
@@ -319,10 +319,29 @@ describe('limits per network address', () => {
   test('an address named in the header is limited even when it claims to be this machine', async () => {
     // Only a connection that really comes from this machine is exempt, never one that says so in a header.
     let limited = 0;
-    for (let i = 0; i < 34; i++) if ((await call('POST', '/auth/driver/login', '', { phone: phone(), pin: '000000' }, { 'x-real-ip': '127.0.0.1' })).status === 429) limited++;
+    const local = `127.${1 + Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
+    for (let i = 0; i < 34; i++) if ((await call('POST', '/auth/driver/login', '', { phone: phone(), pin: '000000' }, { 'x-real-ip': local })).status === 429) limited++;
     expect(limited).toBe(4);
     // A request with no such header, from this machine, is still not limited (the rest of this suite relies on it).
     expect((await call('POST', '/auth/driver/login', '', { phone: phone(), pin: '000000' })).status).toBe(401);
+  });
+
+  test('very long values are cut or refused, so they cannot pile up in memory or in the database', async () => {
+    const long = `${rnd()}${rnd()}` + 'x'.repeat(300_000);
+    // Sign-in with a huge unknown email or phone still answers and still locks after five tries: counted under a short key.
+    for (let i = 0; i < 5; i++) expect((await call('POST', '/auth/office/login', '', { email: `${long}@example.com`, password: 'x' })).status).toBe(401);
+    expect((await call('POST', '/auth/office/login', '', { email: `${long}@example.com`, password: 'x' })).status).toBe(429);
+    expect([401, 429]).toContain((await call('POST', '/auth/driver/login', '', { phone: '5'.repeat(300_000), pin: '000000' })).status);
+    // Wrong kinds of value and unreadable bodies get an answer, not a server error.
+    for (const body of [{ email: 5, password: ['x'] }, { email: { a: 1 } }, 'not json', []])
+      expect([401, 429]).toContain((await call('POST', '/auth/office/login', '', body)).status);
+    for (const body of [{ phone: 5551234567, pin: 123456 }, { phone: ['5'], pin: { a: 1 }, companyId: 7 }, 'not json'])
+      expect([401, 429]).toContain((await call('POST', '/auth/driver/login', '', body)).status);
+    // Sign-up refuses oversized fields.
+    for (const body of [{ companyName: long }, { email: `${long}@example.com` }, { password: long }, { name: long }, { email: 5 }]) {
+      const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'Long Co', name: 'Owner', email: `long-${rnd()}@example.com`, password: 'password123', ...body });
+      expect(r.status).toBe(422);
+    }
   });
 
   test('a JSON body over 1 MB is refused before it is read', async () => {

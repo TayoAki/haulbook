@@ -226,12 +226,15 @@ publicAccountRoutes(api);
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
 api.post('/auth/setup', setupLimit, async (c) => {
   // use: "track" = Track plan trial (tracking only), anything else = the full office on the catalog's trial plan.
-  const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string }>();
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as { setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string };
   // The setup key is HaulBook's own invitation: a company made with it is trusted as it is. A company that signs
   // itself up (open sign-up, no key) confirms its email before HaulBook sends email or reads documents for it.
   const invited = !!env.setupKey && b.setupKey === env.setupKey;
   if (!env.openSignup && !invited) return c.json(bad('Setup key is wrong.'), 403);
-  if (!b.companyName?.trim() || !b.email?.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
+  if (![b.companyName, b.email, b.password].every((v) => typeof v === 'string') || !['string', 'undefined'].includes(typeof b.name) || !b.companyName.trim() || !b.email.includes('@') || b.password.length < 8)
+    return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
+  if (b.companyName.trim().length > 120 || b.email.trim().length > 200 || b.password.length > 200 || (b.name ?? '').trim().length > 80)
+    return c.json(bad('The company name can be up to 120 characters, the email and password up to 200, and your name up to 80.'), 422);
   const email = b.email.trim().toLowerCase();
   // An invitation nobody accepted does not hold the address: the person can still set up their own company.
   await sql`update users set email = null, active = false where email = ${email} and role = 'office' and "passwordHash" is null and "emailVerifiedAt" is null`;
@@ -252,13 +255,13 @@ api.post('/auth/setup', setupLimit, async (c) => {
 });
 
 api.post('/auth/office/login', signInLimit, async (c) => {
-  const { email, password } = await c.req.json<{ email: string; password: string }>();
-  const addr = (email ?? '').trim().toLowerCase();
+  const { email, password: sentPassword } = ((await c.req.json().catch(() => null)) ?? {}) as { email?: unknown; password?: unknown };
+  const addr = String(email ?? '').trim().toLowerCase(), password = String(sentPassword ?? '');
   const tooMany = (min: number) => c.json(bad(`Too many wrong tries. Try again in ${min} min.`), 429);
   const [u] = await sql`select * from users where email = ${addr} and role = 'office' and active`;
   if (!u) {
     // No such login: counted by email in memory, so the answers are the same as for a real one.
-    const k = `office:${addr}`;
+    const k = `office:${addr.slice(0, 200)}`;
     const wait = lockedFor(k);
     if (wait) return tooMany(wait);
     noteFail(k);
@@ -266,20 +269,22 @@ api.post('/auth/office/login', signInLimit, async (c) => {
   }
   const t = await takeTry(u.id);
   if (!t.ok) return tooMany(t.minutes);
-  if (!(await checkSecret(password ?? '', u.passwordHash))) { await wrongTry(u.id, t.n); return c.json(bad('Email or password is wrong.'), 401); }
+  if (!(await checkSecret(password, u.passwordHash))) { await wrongTry(u.id, t.n); return c.json(bad('Email or password is wrong.'), 401); }
   await clearTries(u.id);
   return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'office' }, u.sessionEpoch), user: { id: u.id, name: u.name, role: 'office' } });
 });
 
 api.post('/auth/driver/login', signInLimit, async (c) => {
-  const { phone, pin, companyId } = await c.req.json<{ phone: string; pin: string; companyId?: string }>();
-  const ph = normPhone(phone ?? '');
+  const sent = ((await c.req.json().catch(() => null)) ?? {}) as { phone?: unknown; pin?: unknown; companyId?: unknown };
+  const phone = sent.phone, pin = String(sent.pin ?? ''), companyId = typeof sent.companyId === 'string' && sent.companyId ? sent.companyId : undefined;
+  // A phone number is at most 15 digits. Whatever else was sent is cut there: it is a lookup key, here and in memory.
+  const ph = normPhone(String(phone ?? '')).slice(0, 20);
   const tooMany = (min: number) => c.json(bad(`Too many wrong PINs. Try again in ${min} min, or ask your office to reset your PIN.`), 429);
   const cands = await sql`select u.*, co.name as "companyName" from users u join companies co on co.id = u."companyId"
     where u.phone = ${ph} and u.role = 'driver' and u.active ${companyId ? sql`and u."companyId" = ${companyId}` : sql``}`;
   if (!cands.length) {
     // No driver with that phone: counted by phone in memory, so the answers are the same as for a real one.
-    const k = `driver:${ph}:${companyId ?? ''}`;
+    const k = `driver:${ph}:${(companyId ?? '').slice(0, 40)}`;
     const wait = lockedFor(k);
     if (wait) return tooMany(wait);
     noteFail(k);
@@ -292,7 +297,7 @@ api.post('/auth/driver/login', signInLimit, async (c) => {
   for (const x of cands) {
     const t = await takeTry(x.id);
     if (!t.ok) { wait = Math.max(wait, t.minutes); continue; }
-    if (await checkSecret(pin ?? '', x.passwordHash)) { ok.push(x); await clearTries(x.id); }
+    if (await checkSecret(pin, x.passwordHash)) { ok.push(x); await clearTries(x.id); }
     else await wrongTry(x.id, t.n);
   }
   // Nothing fitted. When a record with this phone is locked, say so: the PIN may well be that record's own, and
@@ -302,7 +307,7 @@ api.post('/auth/driver/login', signInLimit, async (c) => {
   if (ok.length > 1) return c.json({ error: 'You drive for more than one carrier. Pick one.', choices: ok.map((x) => ({ companyId: x.companyId, companyName: x.companyName })) }, 409);
   const u = ok[0];
   // A PIN from before the 6-digit rule still signs in; the app asks the driver to choose a longer one.
-  const pinTooShort = PIN_RULE.test(pin ?? '') ? undefined : true;
+  const pinTooShort = PIN_RULE.test(pin) ? undefined : true;
   return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'driver' }, u.sessionEpoch), user: { id: u.id, name: u.name, role: 'driver', driverId: u.id }, pinTooShort });
 });
 

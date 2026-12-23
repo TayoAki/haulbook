@@ -60,7 +60,9 @@ export function privateAddress(ip: string): boolean {
     const x = ip.toLowerCase();
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
     if (mapped) return privateAddress(mapped[1]);
-    return x === '::' || x === '::1' || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith('ff') || x.startsWith('::ffff:');
+    // Everything under :: (unspecified, loopback, IPv4 written inside IPv6), private and link-local ranges, multicast,
+    // and the two ranges that carry an IPv4 address inside (NAT64, 6to4).
+    return x.startsWith('::') || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith('ff') || x.startsWith('64:ff9b:') || x.startsWith('2002:');
   }
   return true; // not an address at all
 }
