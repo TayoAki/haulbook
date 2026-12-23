@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { TripLocation } from '../../lib/tripLocation';
 import { getApi } from '../../api';
+import { auth } from '../../api/http';
 import type { FuelPurchase } from '../../types';
 import { Body, Button, Card, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Segmented } from '../../components/ui';
 import { useLang, type Lang } from '../../lib/i18n';
@@ -19,6 +20,7 @@ export default function Pay() {
   const { lang, setLang, t } = useLang();
   const monday = startOfWeek(new Date());
   const me = session?.driverId;
+  const liveToken = session?.mode === 'live' ? session.token : undefined;
   const onIt = (l: Load) => l.driverId === me || l.coDriverId === me;
   const mine = data.loads.filter((l) => onIt(l) && l.deliveredAt && new Date(l.deliveredAt) >= monday);
   const allMine = new Set(data.loads.filter(onIt).map((l) => l.id));
@@ -120,7 +122,11 @@ export default function Pay() {
       <Segmented<Lang> value={lang} onChange={setLang} options={[{ value: 'en', label: 'English' }, { value: 'es', label: 'Español' }]} />
 
       <Card style={{ paddingVertical: 0, marginTop: 12 }}>
-        <Row label={t('Sign out')} icon="log-out-outline" onPress={() => { signOut(); router.replace('/'); }} last />
+        <Row label={t('Sign out')} icon="log-out-outline" onPress={() => { signOut(); router.replace('/'); }} last={!liveToken} />
+        {liveToken ? (
+          <Row label={t('Sign out on every phone')} sub={t('If a phone was lost. You sign in again with your PIN.')} icon="phone-portrait-outline" last
+            onPress={async () => { await auth.signOutEverywhere(liveToken).catch(() => {}); await signOut(); router.replace('/'); }} />
+        ) : null}
       </Card>
       <HStack style={{ justifyContent: 'center' }}><Muted>{t('Settlements are paid by the office.')}</Muted></HStack>
     </Screen>

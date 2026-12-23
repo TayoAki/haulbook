@@ -30,8 +30,8 @@ async function company() {
 }
 async function driverOf(office: string) {
   const p = phone();
-  expect((await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: p, pin: '4321' })).status).toBe(201);
-  return (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token as string;
+  expect((await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: p, pin: '654321' })).status).toBe(201);
+  return (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token as string;
 }
 async function secondOffice(office: string) {
   const email = `boards2-${rnd()}@example.com`;

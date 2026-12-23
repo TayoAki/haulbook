@@ -15,6 +15,11 @@ export const env = {
   samplePages: e('SAMPLE_PAGES') === 'true',
   /** Let new carriers create their own company without the setup key. */
   openSignup: e('OPEN_SIGNUP') === 'true',
+  /**
+   * Request header that names the caller's network address, for per-address limits (limits.ts). Railway's proxy
+   * sets X-Real-IP, so that is the default there. Empty elsewhere: the connection's own address is used.
+   */
+  clientIpHeader: e('CLIENT_IP_HEADER', e('RAILWAY_ENVIRONMENT') ? 'x-real-ip' : '').toLowerCase(),
 
   // Object storage (Railway bucket / any S3). Without it, files are kept in Postgres.
   s3: {

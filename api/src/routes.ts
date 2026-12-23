@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { timingSafeEqual } from 'node:crypto';
 import { AiUnavailable, checkPod, classifyDocument, readRateCon } from './ai';
-import { checkSecret, hashSecret, issueToken, lockedFor, normPhone, noteFail, noteOk, officeOnly, requireAuth, type Env } from './auth';
+import { checkSecret, clearTries, endSessions, hashSecret, issueToken, lockedFor, normPhone, noteFail, officeOnly, PIN_HELP, PIN_RULE, requireAuth, takeTry, wrongTry, type Env } from './auth';
+import { bodyLimits, perAddress } from './limits';
 import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
@@ -60,6 +61,13 @@ import { registerRouting, registerRoutingPublic, routingErrorOf, routingStatus }
 import { feedbackErrorOf, feedbackStatus, registerFeedback, registerFeedbackAdmin, registerFeedbackPublic } from './feedback';
 
 export const api = new Hono<Env>();
+// Request bodies are small unless the route takes a file (limits.ts). Runs before any route reads the body.
+api.use('*', bodyLimits);
+// Per network address: sign-in tries, new companies, password reset emails, demo resets.
+const signInLimit = perAddress('sign-in', 30, 15);
+const setupLimit = perAddress('setup', 10, 60);
+const resetLimit = perAddress('password-reset', 5, 60);
+const demoResetLimit = perAddress('demo-reset', 6, 60);
 
 const MAX_FILE = 15 * 1024 * 1024;
 const DOC_TYPES = new Set(['rate_con', 'pod', 'bol', 'lumper', 'scale', 'other']);
@@ -206,7 +214,7 @@ publicAccountRoutes(api);
 
 
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
-api.post('/auth/setup', async (c) => {
+api.post('/auth/setup', setupLimit, async (c) => {
   // use: "track" = Track plan trial (tracking only), anything else = the full office on the catalog's trial plan.
   const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string }>();
   if (!env.openSignup && (!env.setupKey || b.setupKey !== env.setupKey)) return c.json(bad('Setup key is wrong.'), 403);
@@ -225,36 +233,84 @@ api.post('/auth/setup', async (c) => {
   return c.json({ token: await issueToken({ userId, companyId, role: 'office' }), user: { id: userId, name: b.name, role: 'office' }, sample });
 });
 
-api.post('/auth/office/login', async (c) => {
+api.post('/auth/office/login', signInLimit, async (c) => {
   const { email, password } = await c.req.json<{ email: string; password: string }>();
-  const k = `office:${(email ?? '').trim().toLowerCase()}`;
-  const wait = lockedFor(k);
-  if (wait) return c.json(bad(`Too many wrong tries. Try again in ${wait} min.`), 429);
-  const [u] = await sql`select * from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
-  if (!u || !(await checkSecret(password ?? '', u.passwordHash))) { noteFail(k); return c.json(bad('Email or password is wrong.'), 401); }
-  noteOk(k);
-  return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'office' }), user: { id: u.id, name: u.name, role: 'office' } });
+  const addr = (email ?? '').trim().toLowerCase();
+  const tooMany = (min: number) => c.json(bad(`Too many wrong tries. Try again in ${min} min.`), 429);
+  const [u] = await sql`select * from users where email = ${addr} and role = 'office' and active`;
+  if (!u) {
+    // No such login: counted by email in memory, so the answers are the same as for a real one.
+    const k = `office:${addr}`;
+    const wait = lockedFor(k);
+    if (wait) return tooMany(wait);
+    noteFail(k);
+    return c.json(bad('Email or password is wrong.'), 401);
+  }
+  const t = await takeTry(u.id);
+  if (!t.ok) return tooMany(t.minutes);
+  if (!(await checkSecret(password ?? '', u.passwordHash))) { await wrongTry(u.id, t.n); return c.json(bad('Email or password is wrong.'), 401); }
+  await clearTries(u.id);
+  return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'office' }, u.sessionEpoch), user: { id: u.id, name: u.name, role: 'office' } });
 });
 
-api.post('/auth/driver/login', async (c) => {
+api.post('/auth/driver/login', signInLimit, async (c) => {
   const { phone, pin, companyId } = await c.req.json<{ phone: string; pin: string; companyId?: string }>();
-  const k = `driver:${normPhone(phone ?? '')}`;
-  const wait = lockedFor(k);
-  if (wait) return c.json(bad(`Too many wrong PINs. Try again in ${wait} min, or ask your office to reset your PIN.`), 429);
+  const ph = normPhone(phone ?? '');
+  const tooMany = (min: number) => c.json(bad(`Too many wrong PINs. Try again in ${min} min, or ask your office to reset your PIN.`), 429);
   const cands = await sql`select u.*, co.name as "companyName" from users u join companies co on co.id = u."companyId"
-    where u.phone = ${normPhone(phone ?? '')} and u.role = 'driver' and u.active ${companyId ? sql`and u."companyId" = ${companyId}` : sql``}`;
+    where u.phone = ${ph} and u.role = 'driver' and u.active ${companyId ? sql`and u."companyId" = ${companyId}` : sql``}`;
+  if (!cands.length) {
+    // No driver with that phone: counted by phone in memory, so the answers are the same as for a real one.
+    const k = `driver:${ph}:${companyId ?? ''}`;
+    const wait = lockedFor(k);
+    if (wait) return tooMany(wait);
+    noteFail(k);
+    return c.json(bad('Phone number or PIN is wrong.'), 401);
+  }
+  // Every record with this phone spends one of its own tries, and a wrong PIN counts against each record it does
+  // not fit, even when it fits another. A locked record is not tried at all.
   const ok: any[] = [];
-  for (const x of cands) if (await checkSecret(pin ?? '', x.passwordHash)) ok.push(x);
-  if (!ok.length) { noteFail(k); return c.json(bad('Phone number or PIN is wrong.'), 401); }
-  noteOk(k);
+  let tried = 0, wait = 0;
+  for (const x of cands) {
+    const t = await takeTry(x.id);
+    if (!t.ok) { wait = Math.max(wait, t.minutes); continue; }
+    tried++;
+    if (await checkSecret(pin ?? '', x.passwordHash)) { ok.push(x); await clearTries(x.id); }
+    else await wrongTry(x.id, t.n);
+  }
+  if (!ok.length) return tried ? c.json(bad('Phone number or PIN is wrong.'), 401) : tooMany(wait);
   // Lease drivers who haul for more than one carrier pick which one to sign in to.
   if (ok.length > 1) return c.json({ error: 'You drive for more than one carrier. Pick one.', choices: ok.map((x) => ({ companyId: x.companyId, companyName: x.companyName })) }, 409);
   const u = ok[0];
-  return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'driver' }), user: { id: u.id, name: u.name, role: 'driver', driverId: u.id } });
+  // A PIN from before the 6-digit rule still signs in; the app asks the driver to choose a longer one.
+  const pinTooShort = PIN_RULE.test(pin ?? '') ? undefined : true;
+  return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'driver' }, u.sessionEpoch), user: { id: u.id, name: u.name, role: 'driver', driverId: u.id }, pinTooShort });
+});
+
+/** A driver chooses a new PIN (asked for at sign-in when the PIN is shorter than 6 digits). Other devices are signed out. */
+api.post('/auth/driver/pin', requireAuth, async (c) => {
+  const s = c.get('session');
+  if (s.role !== 'driver') return c.json(bad('Only drivers have a PIN.'), 403);
+  const b = (await c.req.json().catch(() => ({}))) as { current?: string; pin?: string };
+  if (!PIN_RULE.test(b.pin ?? '')) return c.json(bad(`Choose ${PIN_HELP}.`), 422);
+  const t = await takeTry(s.userId);
+  if (!t.ok) return c.json(bad(`Too many wrong PINs. Try again in ${t.minutes} min, or ask your office to reset your PIN.`), 429);
+  const [u] = await sql`select "passwordHash" from users where id = ${s.userId}`;
+  if (!(await checkSecret(b.current ?? '', u?.passwordHash))) { await wrongTry(s.userId, t.n); return c.json(bad('Your current PIN is wrong.'), 403); }
+  if (b.current === b.pin) return c.json(bad('Choose a PIN that is different from the current one.'), 422);
+  await sql`update users set "passwordHash" = ${await hashSecret(b.pin!)} where id = ${s.userId}`;
+  await clearTries(s.userId);
+  return c.json({ ok: true, token: await issueToken(s, await endSessions(s.userId)) });
+});
+
+/** Sign out everywhere: every session of this user ends, this one included. */
+api.post('/auth/sign-out-everywhere', requireAuth, async (c) => {
+  await endSessions(c.get('session').userId);
+  return c.json({ ok: true });
 });
 
 /** Forgot password: email a one-hour reset link. Same answer whether or not the email exists. */
-api.post('/auth/password/forgot', async (c) => {
+api.post('/auth/password/forgot', resetLimit, async (c) => {
   const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
   if (!has.email()) return c.json(bad('Password reset by email isn\'t turned on yet. Contact HaulBook support.'), 501);
   const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
@@ -274,7 +330,7 @@ const resetPage = (token: string, msg = '') => `<!doctype html><meta name=viewpo
 <button style="width:100%;padding:12px;font-size:17px;background:#E8590C;color:#fff;border:0;border-radius:10px">Save password</button></form></body>`;
 
 api.get('/auth/password/reset', (c) => c.html(resetPage(c.req.query('token') ?? '')));
-api.post('/auth/password/reset', async (c) => {
+api.post('/auth/password/reset', perAddress('password-reset-use', 20, 60), async (c) => {
   const isForm = (c.req.header('content-type') ?? '').includes('form');
   const b: any = isForm ? await c.req.parseBody() : await c.req.json();
   const token = String(b.token ?? ''), password = String(b.password ?? '');
@@ -284,6 +340,9 @@ api.post('/auth/password/reset', async (c) => {
   const [r] = await sql`update password_resets set used = true where "tokenHash" = ${hash} and not used and "expiresAt" > now() returning "userId"`;
   if (!r) return fail('This link has expired or was already used. Ask for a new one.');
   await sql`update users set "passwordHash" = ${await hashSecret(password)} where id = ${r.userId}`;
+  // A new password signs every device out, and a login locked by wrong tries works again.
+  await endSessions(r.userId);
+  await clearTries(r.userId);
   return isForm ? c.html('<body style="font:17px system-ui;text-align:center;padding:60px"><h2>Password saved</h2><p>Go back to HaulBook and sign in.</p>') : c.json({ ok: true });
 });
 
@@ -293,12 +352,12 @@ api.post('/auth/demo', async (c) => {
   const { as } = await c.req.json<{ as: keyof typeof DEMO_USERS }>();
   const userId = DEMO_USERS[as];
   if (!userId) return c.json(bad('Unknown demo user'), 422);
-  const [u] = await sql`select id, name, role from users where id = ${userId}`;
+  const [u] = await sql`select id, name, role, "sessionEpoch" from users where id = ${userId}`;
   if (!u) return c.json(bad('Demo data is missing. Reset the demo.'), 404);
-  return c.json({ token: await issueToken({ userId, companyId: DEMO_CO, role: u.role }), user: { id: u.id, name: u.name, role: u.role, driverId: u.role === 'driver' ? u.id : undefined } });
+  return c.json({ token: await issueToken({ userId, companyId: DEMO_CO, role: u.role }, u.sessionEpoch), user: { id: u.id, name: u.name, role: u.role, driverId: u.role === 'driver' ? u.id : undefined } });
 });
 
-api.post('/auth/demo/reset', async (c) => {
+api.post('/auth/demo/reset', demoResetLimit, async (c) => {
   if (!demoEnabled()) return c.json(bad('Demo mode is off.'), 404);
   await resetDemo();
   return c.json({ ok: true });
@@ -1508,7 +1567,7 @@ app.post('/drivers', officeOnly, async (c) => {
   const s = c.get('session');
   const b = await c.req.json<{ name: string; phone: string; pin: string; truck?: string }>();
   const phone = normPhone(b.phone ?? '');
-  if (!b.name?.trim() || phone.length < 10 || !/^\d{4,8}$/.test(b.pin ?? '')) return c.json(bad('Name, a 10-digit phone number and a 4–8 digit PIN are required.'), 422);
+  if (!b.name?.trim() || phone.length < 10 || !PIN_RULE.test(b.pin ?? '')) return c.json(bad(`Name, a 10-digit phone number and ${PIN_HELP} are required.`), 422);
   const [dup] = await sql`select 1 from users where phone = ${phone} and role = 'driver' and "companyId" = ${s.companyId}`;
   if (dup) return c.json(bad('One of your drivers already has that phone number.'), 409);
   const mails = await driverEmail.cleanDriverEmails(s.companyId, null, b);
@@ -1537,13 +1596,17 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
   if (b.truck !== undefined) patch.truck = b.truck;
   if (b.active !== undefined) patch.active = b.active;
   if (b.pin) {
-    if (!/^\d{4,8}$/.test(b.pin)) return c.json(bad('PIN must be 4–8 digits'), 422);
+    if (!PIN_RULE.test(b.pin)) return c.json(bad(`Choose ${PIN_HELP}.`), 422);
     patch.passwordHash = await hashSecret(b.pin);
+    // A new PIN starts the wrong-try count over.
+    Object.assign(patch, { failedLogins: 0, failedSince: null, lockedUntil: null });
   }
   const [d] = Object.keys(patch).length
     ? await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
     : await sql`select id, name, phone, truck, active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver'`;
   if (!d) return c.json(bad('Not found'), 404);
+  // A new PIN signs the driver out on every phone: whoever had the old one is out too.
+  if (b.pin) await endSessions(d.id);
   const saved = await driverEmail.saveDriverEmails(d.id, mails ?? {});
   // The driver form's truck text stays the simple way to set a driver's truck.
   if (b.truck !== undefined) await assignByText(s.companyId, d.id, b.truck);

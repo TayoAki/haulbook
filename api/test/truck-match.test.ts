@@ -230,9 +230,9 @@ describe.skipIf(!ready)('truck match over HTTP', () => {
     o = r.json.token;
     for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
       const p = phone();
-      const d = await call('POST', '/drivers', o, { name: `${k} Driver`, phone: p, pin: '4321', confirmExtraSeat: true });
+      const d = await call('POST', '/drivers', o, { name: `${k} Driver`, phone: p, pin: '654321', confirmExtraSeat: true });
       expect(d.status).toBe(201);
-      const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' });
+      const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' });
       D[k] = { id: d.json.id, token: login.json.token };
       if (k !== 'H') {
         const t = await call('POST', '/trucks', o, { unit: `Truck ${k}-${rnd()}`, driverId: d.json.id });
@@ -401,7 +401,7 @@ describe.skipIf(!ready)('equipment and load needs through the normal routes', ()
     const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Needs ${rnd()} (safe to delete)`, name: 'Nia Needs', email: `needs-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     o = r.json.token;
     const mk = async (k: string, truck: Record<string, unknown>) => {
-      const d = await call('POST', '/drivers', o, { name: `${k} Needs`, phone: phone(), pin: '4321', confirmExtraSeat: true });
+      const d = await call('POST', '/drivers', o, { name: `${k} Needs`, phone: phone(), pin: '654321', confirmExtraSeat: true });
       const t = await call('POST', '/trucks', o, { unit: `N-${k}-${rnd()}`, driverId: d.json.id, ...truck });
       expect(t.status).toBe(201);
       drivers[k] = { id: d.json.id, truckId: t.json.id };

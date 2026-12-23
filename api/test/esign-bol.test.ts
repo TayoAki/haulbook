@@ -96,8 +96,8 @@ describe('e-signed BOL at pickup', () => {
     expect(r.status).toBe(200);
     office = r.json.token;
     const p = `7${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    driver.id = (await call('POST', '/drivers', office, { name: 'Dana Cole', phone: p, pin: '4321' })).json.id;
-    driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+    driver.id = (await call('POST', '/drivers', office, { name: 'Dana Cole', phone: p, pin: '654321' })).json.id;
+    driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
     brokerId = (await call('POST', '/brokers', office, { name: 'Northline', email: 'billing@northline.example' })).json.id;
     expect((await call('GET', '/health')).json.esignBol).toBe('per_company');
   });

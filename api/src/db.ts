@@ -1907,4 +1907,13 @@ async function migrateBooksClose() {
     primary key ("companyId", period)
   );
   `);
+  // Security fixes from the December 2026 audit.
+  await sql.unsafe(`
+  -- Wrong PINs and passwords are counted on the user record itself (auth.ts takeTry).
+  alter table users add column if not exists "failedLogins" integer not null default 0;
+  alter table users add column if not exists "failedSince" timestamptz;
+  alter table users add column if not exists "lockedUntil" timestamptz;
+  -- Raised to end every session of the user (auth.ts endSessions).
+  alter table users add column if not exists "sessionEpoch" integer not null default 0;
+  `);
 }

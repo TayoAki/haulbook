@@ -60,7 +60,7 @@ beforeAll(async () => {
   companyId = u.companyId;
   const tr = await call('POST', '/trucks', office, { unit: `T${rnd()}` });
   truckId = tr.json?.id ?? '';
-  const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '4321' });
+  const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '654321' });
   expect(d.status).toBe(201);
   driverId = d.json.id;
   const l = await call('POST', '/loads', office, { loadNumber: `B-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: daysAgo(6).toISOString(), deliveryAt: daysAgo(5).toISOString(), rate: 2000, miles: 450, driverId });

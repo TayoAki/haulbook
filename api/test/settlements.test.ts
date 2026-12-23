@@ -41,7 +41,7 @@ async function company(name = 'Settle') {
   expect(r.status).toBe(200);
   return r.json.token as string;
 }
-async function driver(office: string, p = phone(), pin = '4321') {
+async function driver(office: string, p = phone(), pin = '654321') {
   const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: p, pin });
   expect(d.status).toBe(201);
   const login = await call('POST', '/auth/driver/login', '', { phone: p, pin });
@@ -434,18 +434,18 @@ describe('two carriers', () => {
   test('a lease driver at two carriers sees each carrier\'s statements separately', async () => {
     const a = await company('Carrier A'), b = await company('Carrier B');
     const p = phone();
-    const da = await driver(a, p, '1111');
-    const db2 = await call('POST', '/drivers', b, { name: 'Same person', phone: p, pin: '1111' });
+    const da = await driver(a, p, '111111');
+    const db2 = await call('POST', '/drivers', b, { name: 'Same person', phone: p, pin: '111111' });
     await delivered(a, addDays(LAST_WEEK, 1), { driverId: da.id, driverPay: 1111 });
     await delivered(b, addDays(LAST_WEEK, 1), { driverId: db2.json.id, driverPay: 2222 });
     for (const [o, id] of [[a, da.id], [b, db2.json.id]] as const) {
       const s = forDriver((await draft(o, LAST_WEEK)).statements, id);
       await call('POST', `/settlements/${s.id}/approve`, o);
     }
-    const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '1111' });
+    const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '111111' });
     const choices = login.json.companies ?? login.json.choices;
     const tokens: string[] = choices
-      ? await Promise.all(choices.map(async (c: any) => (await call('POST', '/auth/driver/login', '', { phone: p, pin: '1111', companyId: c.id ?? c.companyId })).json.token))
+      ? await Promise.all(choices.map(async (c: any) => (await call('POST', '/auth/driver/login', '', { phone: p, pin: '111111', companyId: c.id ?? c.companyId })).json.token))
       : [login.json.token];
     const nets = await Promise.all(tokens.map(async (t) => (await call('GET', '/snapshot', t)).json.statements.map((s: any) => s.net)));
     expect(nets.sort()).toEqual([[1111], [2222]]);

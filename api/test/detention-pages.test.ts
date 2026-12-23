@@ -152,8 +152,8 @@ beforeAll(async () => {
   office = r.json.token;
   companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
   const p = phone();
-  driverId = (await call('POST', '/drivers', office, { name: 'Ana Driver', phone: p, pin: '4321' })).json.id;
-  driver = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+  driverId = (await call('POST', '/drivers', office, { name: 'Ana Driver', phone: p, pin: '654321' })).json.id;
+  driver = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
   brokerId = (await call('POST', '/brokers', office, { name: 'Bluewater Logistics', email: 'billing@bluewater.example' })).json.id;
   plainBrokerId = (await call('POST', '/brokers', office, { name: 'Plain Freight', email: 'ap@plain.example' })).json.id;
   expect((await call('POST', '/me/push-devices', office, { token: officeToken, platform: 'ios', lang: 'en' })).status).toBe(200);

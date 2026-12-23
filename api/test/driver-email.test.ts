@@ -179,7 +179,7 @@ async function fleet(api = API) {
 }
 async function driver(office: string, emails: string[], extra: Record<string, unknown> = {}, api = API) {
   const phone = `555${String(Date.now() + Math.floor(Math.random() * 1e6)).slice(-7)}`;
-  const d = await call('POST', '/drivers', office, { name: `Ana ${rnd()}`, phone, pin: '4321', truck: 'Truck 7', emails, ...extra }, {}, api);
+  const d = await call('POST', '/drivers', office, { name: `Ana ${rnd()}`, phone, pin: '654321', truck: 'Truck 7', emails, ...extra }, {}, api);
   expect(d.status).toBe(201);
   return { id: d.json.id as string, phone, json: d.json };
 }
@@ -393,7 +393,7 @@ describe('office requests by email', () => {
     const f = await fleet();
     const mail = `pat-${rnd()}@gmail.example`;
     const d = await driver(f.office, [mail]);
-    const token = (await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: '4321' })).json.token;
+    const token = (await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: '654321' })).json.token;
     expect((await call('POST', '/me/push-devices', token, { token: `ExponentPushToken[${rnd()}${rnd()}]`, platform: 'ios', lang: 'en' })).status).toBe(200);
     const l = await load(f.office, d.id, 'delivered');
     const a = await call('POST', `/loads/${l.id}/paperwork-request`, f.office, { types: ['pod'] });
@@ -412,7 +412,7 @@ describe('office requests by email', () => {
     const mail = `lee-${rnd()}@gmail.example`;
     const d = await driver(f.office, [mail], { emailLang: 'en' });
     const l = await load(f.office, d.id, 'in_transit');
-    const token = (await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: '4321' })).json.token;
+    const token = (await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: '654321' })).json.token;
     const form = new FormData();
     form.append('type', 'bol');
     form.append('files', new File([photo('app-bol')], 'bol.jpg', { type: 'image/jpeg' }));

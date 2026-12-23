@@ -110,8 +110,8 @@ describe.skipIf(!ready)('GPS arrival and departure', () => {
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
     const mk = async (name: string) => {
       const p = phone();
-      const d = await call('POST', '/drivers', office, { name, phone: p, pin: '4321' });
-      return { id: d.json.id as string, token: (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token as string };
+      const d = await call('POST', '/drivers', office, { name, phone: p, pin: '654321' });
+      return { id: d.json.id as string, token: (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token as string };
     };
     ({ id: driverId, token: driver } = await mk('Ana'));
     ({ id: coDriverId, token: coDriver } = await mk('Luis'));

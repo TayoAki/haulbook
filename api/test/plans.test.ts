@@ -103,7 +103,7 @@ async function newCompany() {
   return { token, cid };
 }
 const addDriver = (t: string, extra: Record<string, unknown> = {}) =>
-  call('POST', '/drivers', t, { name: `D ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '1234', ...extra });
+  call('POST', '/drivers', t, { name: `D ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '123456', ...extra });
 const addLoad = (t: string) =>
   call('POST', '/loads', t, { loadNumber: `P-${rnd()}`, pickupNumber: 'PU 1', pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: new Date().toISOString(), deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1500 });
 const setPlan = (cid: string, b: object) => call('PATCH', `/admin/companies/${cid}/plan`, '', b, ADMIN);
@@ -202,7 +202,7 @@ describe.skipIf(!on)('pricing catalog and plans', () => {
   test('an ended trial makes the office read-only, but it can still choose a plan and drivers keep working', async () => {
     const c = await newCompany();
     const phone = `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    const d = await call('POST', '/drivers', c.token, { name: 'Read Only Driver', phone, pin: '1234' });
+    const d = await call('POST', '/drivers', c.token, { name: 'Read Only Driver', phone, pin: '123456' });
     const l = await call('POST', '/loads', c.token, { loadNumber: `RO-${rnd()}`, pickupNumber: 'PU 1', pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: new Date().toISOString(), deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1500, driverId: d.json.id });
     await setPlan(c.cid, { trialEndsAt: new Date(Date.now() - 864e5).toISOString() });
     expect((await call('GET', '/plan', c.token)).json.plan.status).toBe('expired');
@@ -211,7 +211,7 @@ describe.skipIf(!on)('pricing catalog and plans', () => {
     expect(blocked.json.upgrade).toBe(true);
     expect((await call('GET', '/snapshot', c.token)).status).toBe(200);
     expect((await call('POST', '/plan/checkout', c.token, { planKey: 'pro', interval: 'year' })).status).toBe(200);
-    const driver = (await call('POST', '/auth/driver/login', '', { phone, pin: '1234' })).json.token;
+    const driver = (await call('POST', '/auth/driver/login', '', { phone, pin: '123456' })).json.token;
     expect((await call('PATCH', `/loads/${l.json.id}`, driver, { status: 'in_transit' })).status).toBe(200);
   });
 
@@ -318,8 +318,8 @@ describe.skipIf(!on)('Track plan with billing on', () => {
 
   test('drivers on a Track company go on duty and share without a load, with billing on', async () => {
     const phone = `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    expect((await call('POST', '/drivers', t.token, { name: 'Track Driver', phone, pin: '1234', truck: 'K1' })).status).toBe(201);
-    const d = (await call('POST', '/auth/driver/login', '', { phone, pin: '1234' })).json.token;
+    expect((await call('POST', '/drivers', t.token, { name: 'Track Driver', phone, pin: '123456', truck: 'K1' })).status).toBe(201);
+    const d = (await call('POST', '/auth/driver/login', '', { phone, pin: '123456' })).json.token;
     expect((await call('POST', '/me/duty', d, { onDuty: true })).json.onDuty).toBe(true);
     const up = await call('POST', '/me/duty/locations', d, { events: [{ at: new Date().toISOString(), lat: 32.7, lng: -96.8 }] });
     expect(up.json.accepted).toBe(1);

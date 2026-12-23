@@ -3,7 +3,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { DeleteCompany } from './AccountSettings';
+import { DeleteCompany, SignOutEverywhere } from './AccountSettings';
 import { AdminPage, Banner, Body, Button, Card, Field, H1, Muted, Row, Screen, SectionTitle, Toggle, useWide } from './ui';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
@@ -78,6 +78,7 @@ export function TrackOfficeSettings() {
         <Row label="Feedback you've sent" sub="What you asked for and where it stands" icon="chatbubble-ellipses-outline" onPress={() => router.push('/feedback')} />
         <Row label="Sign out" icon="log-out-outline" onPress={async () => { await signOut(); router.replace('/'); }} last />
       </Card>
+      <SignOutEverywhere />
       <DeleteCompany />
     </View>
   );

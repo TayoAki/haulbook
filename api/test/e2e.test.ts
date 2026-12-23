@@ -57,13 +57,13 @@ describe('booking to billing', () => {
 
   test('office adds a driver and a broker; driver signs in with phone + PIN', async () => {
     const phone = `555${String(Date.now()).slice(-7)}`;
-    const d = await call('POST', '/drivers', office, { name: 'Pat Driver', phone, pin: '4321', truck: 'Truck 1' });
+    const d = await call('POST', '/drivers', office, { name: 'Pat Driver', phone, pin: '654321', truck: 'Truck 1' });
     expect(d.status).toBe(201);
     driverId = d.json.id;
     const b = await call('POST', '/brokers', office, { name: 'Acme Brokerage', email: 'ap@acme.example', mc: 'MC 99' });
     expect(b.status).toBe(201);
     brokerId = b.json.id;
-    const l = await call('POST', '/auth/driver/login', '', { phone: `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`, pin: '4321' });
+    const l = await call('POST', '/auth/driver/login', '', { phone: `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`, pin: '654321' });
     expect(l.status).toBe(200);
     driver = l.json.token;
   });

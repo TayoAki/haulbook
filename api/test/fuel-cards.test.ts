@@ -50,10 +50,10 @@ let l1 = '', l2 = '';
 
 async function driver(name: string, truck: string, payType: string) {
   const p = phone();
-  const d = await call('POST', '/drivers', o, { name, phone: p, pin: '4321', truck });
+  const d = await call('POST', '/drivers', o, { name, phone: p, pin: '654321', truck });
   expect(d.status).toBe(201);
   expect((await call('PUT', `/drivers/${d.json.id}/pay`, o, { payType })).status).toBe(200);
-  const token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+  const token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
   return { id: d.json.id as string, token };
 }
 

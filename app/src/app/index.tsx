@@ -44,6 +44,10 @@ export default function SignIn() {
   const [demoOn, setDemoOn] = useState<boolean | null>(null);
   const [choices, setChoices] = useState<{ companyId: string; companyName: string }[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // A driver whose PIN is shorter than 6 digits chooses a new one before going on.
+  const [shortPin, setShortPin] = useState<AuthResult | null>(null);
+  const [newPin, setNewPin] = useState('');
+  const [newPin2, setNewPin2] = useState('');
   const { lang } = useLang();
   useFeedbackTab(tab === 'driver' ? 'Driver' : 'Office');
 
@@ -65,6 +69,10 @@ export default function SignIn() {
     setErr(null);
     try {
       const r = await fn();
+      if (r.pinTooShort) {
+        setShortPin(r);
+        return;
+      }
       await signInLive(r, { demo });
       // The sample company has none of your pages: the demo always starts at home.
       router.replace(demo ? (r.user.role === 'office' ? '/home' : '/trips') : homeFor(r.user.role));
@@ -80,7 +88,35 @@ export default function SignIn() {
     }
   }
 
-  const form = (
+  async function saveNewPin() {
+    if (!shortPin) return;
+    setBusy('pin');
+    setErr(null);
+    try {
+      const { token } = await auth.changePin(shortPin.token, pin, newPin);
+      await signInLive({ ...shortPin, token, pinTooShort: undefined });
+      router.replace(homeFor('driver'));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : t('Could not save the PIN'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const pinForm = (
+    <View style={{ gap: 12 }}>
+      <Body style={{ fontWeight: '700' }}>{t('Choose a new PIN')}</Body>
+      <Muted>{t('PINs are now 6 to 8 digits. Choose a new one to keep going. You will use it from now on.')}</Muted>
+      <Field label={t('New PIN (6–8 digits)')} value={newPin} onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))} keyboardType="number-pad" secureTextEntry maxLength={8} />
+      <Field label={t('New PIN again')} value={newPin2} onChangeText={(v) => setNewPin2(v.replace(/\D/g, ''))} keyboardType="number-pad" secureTextEntry maxLength={8} onSubmitEditing={() => { if (newPin.length >= 6 && newPin === newPin2) saveNewPin(); }} />
+      {newPin2.length >= newPin.length && newPin2 !== newPin ? <Text style={st.err}>{t('The two PINs are not the same.')}</Text> : null}
+      <Button title={t('Save PIN and continue')} loading={busy === 'pin'} disabled={newPin.length < 6 || newPin !== newPin2 || newPin === pin} onPress={saveNewPin} />
+      {err ? <Text style={st.err}>{err}</Text> : null}
+      <Pressable accessibilityRole="button" hitSlop={6} onPress={() => { setShortPin(null); setNewPin(''); setNewPin2(''); setErr(null); }}><Muted style={{ textAlign: 'center' }}>{t('Back to sign in')}</Muted></Pressable>
+    </View>
+  );
+
+  const form = shortPin ? pinForm : (
     <View style={{ gap: 12 }}>
       {next ? <Muted style={{ textAlign: 'center' }}>{tab === 'driver' ? t('Sign in to open that page.') : 'Sign in to open that page.'}</Muted> : null}
       <Segmented<Tab> value={tab} onChange={(t) => { setTab(t); setErr(null); }} options={[{ value: 'office', label: 'Office' }, { value: 'driver', label: 'Driver' }]} />
@@ -109,7 +145,7 @@ export default function SignIn() {
       ) : (
         <>
           <Field label={t('Phone number')} value={phone} onChangeText={(v) => { setPhone(v); setChoices(null); }} keyboardType="phone-pad" placeholder="(214) 555-0142" autoComplete="tel" />
-          <Field label="PIN" value={pin} onChangeText={(v) => { setPin(v); setChoices(null); }} keyboardType="number-pad" secureTextEntry maxLength={8} hint={t('Your office gives you a 4–8 digit PIN')} onSubmitEditing={() => go('driver', () => auth.driver(phone, pin))} />
+          <Field label="PIN" value={pin} onChangeText={(v) => { setPin(v); setChoices(null); }} keyboardType="number-pad" secureTextEntry maxLength={8} hint={t('Your office gives you a 6–8 digit PIN')} onSubmitEditing={() => go('driver', () => auth.driver(phone, pin))} />
           {choices ? (
             <View style={{ gap: 8 }}>
               <Body style={{ fontWeight: '700' }}>{t('You drive for more than one carrier. Pick one.')}</Body>

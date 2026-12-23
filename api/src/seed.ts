@@ -16,7 +16,7 @@ export async function seedSample(companyId: string) {
   ];
   for (const b of brokers) await sql`insert into brokers (id, "companyId", name, email, mc) values (${b.id}, ${companyId}, ${b.name}, ${b.email}, ${b.mc})`;
 
-  const pin = String(1000 + Math.floor(Math.random() * 9000));
+  const pin = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000)); // 6 digits, like every new PIN
   const suffix = String(Date.now()).slice(-4);
   const drivers = [
     { id: id('u'), name: 'Sample Driver One', phone: `555010${suffix}`, truck: 'Truck 12' },

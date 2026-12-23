@@ -49,8 +49,8 @@ describe('one fleet: booked load to paid invoice', () => {
     office = r.json.token;
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
     const p = `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    const d = await call('POST', '/drivers', office, { name: 'Marcus', phone: p, pin: '4321' });
-    driver = { id: d.json.id, token: (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token };
+    const d = await call('POST', '/drivers', office, { name: 'Marcus', phone: p, pin: '654321' });
+    driver = { id: d.json.id, token: (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token };
     // Connect the way the office does: Connect → approve at Intuit → callback with a one-time state.
     const cb = await connectQuickBooks(API, office, REALM);
     expect(cb.status).toBe(200);

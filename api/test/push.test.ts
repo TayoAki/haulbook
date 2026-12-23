@@ -96,9 +96,9 @@ async function company() {
 }
 async function driver(office: string, name = `Driver ${rnd()}`) {
   const p = phone();
-  const d = await call('POST', '/drivers', office, { name, phone: p, pin: '4321', confirmExtraSeat: true });
+  const d = await call('POST', '/drivers', office, { name, phone: p, pin: '654321', confirmExtraSeat: true });
   expect(d.status).toBe(201);
-  const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' });
+  const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' });
   expect(login.status).toBe(200);
   return { id: d.json.id as string, token: login.json.token as string };
 }

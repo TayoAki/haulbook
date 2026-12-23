@@ -68,8 +68,8 @@ describe('rescan and "Ask the driver" from Billing', () => {
     const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Billing rescan ${rnd()} (safe to delete)`, mcNumber: 'MC 3', name: 'Owner', email: `br-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     const p = `6${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    driver.id = (await call('POST', '/drivers', office, { name: 'Dana Cole', phone: p, pin: '4321' })).json.id;
-    driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+    driver.id = (await call('POST', '/drivers', office, { name: 'Dana Cole', phone: p, pin: '654321' })).json.id;
+    driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
     phone = `ExponentPushToken[br${rnd()}${rnd()}]`;
     expect((await call('POST', '/me/push-devices', driver.token, { token: phone, platform: 'ios', appVersion: '1.4.0', lang: 'en' })).status).toBe(200);
     const brokerId = (await call('POST', '/brokers', office, { name: 'Northline', email: 'b@northline.example' })).json.id;

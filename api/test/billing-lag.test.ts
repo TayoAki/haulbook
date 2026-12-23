@@ -129,7 +129,7 @@ describe('billing speed report (HTTP)', () => {
     ids.bw = (await call('POST', '/brokers', office, { name: 'Bluewater Logistics', email: 'ap@bluewater.example', mc: 'MC 712455' })).json.id;
     ids.sf = (await call('POST', '/brokers', office, { name: 'Summit Freight', email: 'ap@summit.example', mc: 'MC 600100' })).json.id;
     for (const [k, name] of [['ana', 'Ana Ruiz'], ['jose', 'Jose Park']]) {
-      const d = await call('POST', '/drivers', office, { name, phone: `6${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '4321', truck: k === 'ana' ? '101' : '102' });
+      const d = await call('POST', '/drivers', office, { name, phone: `6${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '654321', truck: k === 'ana' ? '101' : '102' });
       expect(d.status).toBe(201);
       ids[k] = d.json.id;
     }

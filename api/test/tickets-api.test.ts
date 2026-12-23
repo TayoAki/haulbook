@@ -105,8 +105,8 @@ async function fleet(api: string) {
   const o = await call(api, 'POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'Ticket test fleet (safe to delete)', mcNumber: 'MC 7', name: 'Owner', email, password: 'password123', factorName: 'Test Factoring' });
   const office = o.json.token as string;
   const phone = `555${String(Date.now()).slice(-7)}`;
-  const d = await call(api, 'POST', '/drivers', office, { name: 'Ana Driver', phone, pin: '4321', truck: 'Truck 7' });
-  const driver = (await call(api, 'POST', '/auth/driver/login', '', { phone, pin: '4321' })).json.token as string;
+  const d = await call(api, 'POST', '/drivers', office, { name: 'Ana Driver', phone, pin: '654321', truck: 'Truck 7' });
+  const driver = (await call(api, 'POST', '/auth/driver/login', '', { phone, pin: '654321' })).json.token as string;
   const l = await call(api, 'POST', '/loads', office, {
     loadNumber: `TK-${Math.random().toString(36).slice(2, 7)}`, pickupNumber: 'PU 9', driverId: d.json.id, pickupCity: 'Memphis, TN', deliveryCity: 'Chicago, IL',
     pickupAt: new Date(Date.now() - 864e5).toISOString(), deliveryAt: new Date().toISOString(), rate: 2400,

@@ -73,9 +73,9 @@ async function signup(use?: 'track' | 'full') {
 }
 async function addDriver(office: string, truck: string, name = `Dana ${rnd()}`) {
   const phone = phoneNo();
-  const d = await call('POST', '/drivers', office, { name, phone, pin: '4321', truck });
+  const d = await call('POST', '/drivers', office, { name, phone, pin: '654321', truck });
   expect(d.status).toBe(201);
-  const login = await call('POST', '/auth/driver/login', '', { phone, pin: '4321' });
+  const login = await call('POST', '/auth/driver/login', '', { phone, pin: '654321' });
   expect(login.status).toBe(200);
   return { id: d.json.id as string, name, token: login.json.token as string };
 }
