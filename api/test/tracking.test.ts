@@ -6,6 +6,10 @@
 //   EXPO_ACCESS_TOKEN=expo_test_x EXPO_PUSH_API_BASE=http://127.0.0.1:<FAKE_EXPO_PORT>
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
+import { ownMapCaches } from './helpers';
+
+// This file's fake map service answers in its own way: start from empty shared map caches (helpers.ts).
+ownMapCaches();
 
 const ROOT = Bun.env.API_URL ?? 'http://127.0.0.1:3208';
 const API = ROOT + '/v1';

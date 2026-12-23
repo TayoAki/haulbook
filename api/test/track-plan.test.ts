@@ -7,6 +7,10 @@ import { SQL } from 'bun';
 import catalogFile from '../pricing/catalog.json';
 import { freshness, motion, pickPosition, truckStatus, encodePolyline } from '../src/truck-status';
 import { placeName } from '../src/truck-map';
+import { ownMapCaches } from './helpers';
+
+// This file's fake map service answers in its own way: start from empty shared map caches (helpers.ts).
+ownMapCaches();
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const ROOT = API.replace(/\/v1$/, '');
