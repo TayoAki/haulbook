@@ -1,6 +1,7 @@
 // End-to-end: run against a live server. API_URL defaults to the local test server.
 // Covers setup, sign-in, booking, driver status + scans + extras, office review, packet, FTP send, paid.
 import { describe, expect, test } from 'bun:test';
+import { SQL } from 'bun';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -139,6 +140,44 @@ describe('booking to billing', () => {
     expect(pdf.headers.get('content-type')).toBe('application/pdf');
     const bytes = new Uint8Array(await pdf.arrayBuffer());
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe('%PDF-');
+  });
+
+  // A line break in the saved FTP password once ended the server process for every customer: the FTP library threw
+  // inside a network callback, where no route could catch it.
+  const testFtp = () => ({ host: FTP_HOST || 'ftp.invalid', user: 'rts', password: 'secret', folder: 'inbox' });
+
+  test('FTP details with a line break or hidden character are refused', async () => {
+    const good = { host: 'ftp.example.com', user: 'rts', password: 'secret', folder: 'inbox' };
+    for (const bad of [{ password: 'sec\r\nret' }, { password: 'secret\n' }, { password: 'a\u0000b' }, { user: 'rts\nNOOP' }, { folder: 'in\rbox' }, { host: 'ftp.exa\nmple.com' }]) {
+      const r = await call('PUT', '/settings/factor-ftp', office, { ...good, ...bad });
+      expect(r.status).toBe(422);
+      expect(r.json.error).toContain('line break');
+    }
+    // Not text at all: a clear answer, not a server error.
+    expect((await call('PUT', '/settings/factor-ftp', office, { ...good, password: 12345 })).status).toBe(422);
+    expect((await call('PUT', '/settings/factor-ftp', office, { ...good, host: ['ftp.example.com'] })).status).toBe(422);
+    // An ordinary password with spaces and symbols still saves.
+    expect((await call('PUT', '/settings/factor-ftp', office, { ...good, password: ' p@ss word!#%&"\' ' })).status).toBe(200);
+    expect((await call('PUT', '/settings/factor-ftp', office, testFtp())).status).toBe(200);
+  });
+
+  // Details saved before that check (or written straight to the database) are stopped again at send time.
+  test.skipIf(!Bun.env.DATABASE_URL)('an FTP password with a line break saved earlier cannot stop the server', async () => {
+    const db = new SQL(Bun.env.DATABASE_URL!);
+    try {
+      const [me] = await db`select "companyId" from users where email = ${email}`;
+      await db`update integrations set data = ${JSON.stringify({ ...testFtp(), password: 'sec\r\nret', secure: false })}::jsonb where "companyId" = ${me.companyId} and provider = 'factor_ftp'`;
+    } finally {
+      await db.close();
+    }
+    const before = (await call('GET', '/snapshot', office)).json.loads.find((l: any) => l.id === loadId).status;
+    const r = await call('POST', '/packets/send', office, { loadIds: [loadId] });
+    expect(r.status).toBe(422);
+    expect(r.json.error).toContain('line break');
+    // The server is still answering and nothing was marked sent.
+    expect((await call('GET', '/health', '')).status).toBe(200);
+    expect((await call('GET', '/snapshot', office)).json.loads.find((l: any) => l.id === loadId).status).toBe(before);
+    expect((await call('PUT', '/settings/factor-ftp', office, testFtp())).status).toBe(200);
   });
 
   test.skipIf(!FTP_HOST)('send by FTP marks invoiced; mark paid', async () => {
