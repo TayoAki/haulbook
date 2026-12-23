@@ -64,7 +64,7 @@ describe('settings are checked before they are saved', () => {
       { officeEmails: 'owner@example.com' }, { officeEmails: ['not-an-email'] }, { officeEmails: [5] }, { officeEmails: Array.from({ length: 11 }, (_, i) => `a${i}@example.com`) },
       { requireApproval: 'yes' }, { quickbooksAutoSync: 1 }, { quickbooksAttachPacket: null },
       { factorEmail: 5 }, { factorEmail: 'not-an-email' },
-      { rules: 'detention' }, { rules: [] }, { rules: { detention: { driverSharePct: 140 } } }, { rules: { detention: { driverSharePct: '40' } } }, { rules: { detention: { customerRate: '50' } } }, { rules: { detention: { billCustomer: 'yes' } } }, { rules: { detention: { freeHours: 500 } } }, { rules: { made_up: {} } },
+      { rules: 'detention' }, { rules: [] }, { rules: { detention: { driverSharePct: 140 } } }, { rules: { detention: { driverSharePct: '40' } } }, { rules: { detention: { customerRate: '50' } } }, { rules: { detention: { billCustomer: 'yes' } } }, { rules: { detention: { freeHours: 500 } } }, { rules: { made_up: {} } }, { rules: { constructor: {} } }, { rules: { toString: { customerRate: 5 } } },
       { companyName: 123 }, { companyName: '   ' }, { mcNumber: {} },
     ];
     for (const body of bad) {

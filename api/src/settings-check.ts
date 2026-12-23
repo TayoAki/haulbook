@@ -54,7 +54,8 @@ function cleanRules(input: unknown, current: unknown): Record<string, unknown> |
   const base: Record<string, any> = { ...defaultSettings().rules, ...(isObject(current) ? current : {}) };
   const out: Record<string, unknown> = { ...base };
   for (const [kind, raw] of Object.entries(input)) {
-    if (!(kind in base)) return `"${kind}" is not a kind of extra charge.`;
+    // The kind's own name only: "constructor" and "toString" are on every object, and are not kinds of charge.
+    if (!Object.prototype.hasOwnProperty.call(base, kind)) return `"${kind}" is not a kind of extra charge.`;
     if (!isObject(raw)) return 'Extra-charge rules were not readable.';
     const rule: Record<string, unknown> = { ...base[kind] };
     for (const k of ['customerRate', 'driverRate', 'freeHours']) {

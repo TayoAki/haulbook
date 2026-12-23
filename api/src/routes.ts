@@ -315,14 +315,15 @@ api.post('/auth/driver/login', signInLimit, async (c) => {
 api.post('/auth/driver/pin', requireAuth, async (c) => {
   const s = c.get('session');
   if (s.role !== 'driver') return c.json(bad('Only drivers have a PIN.'), 403);
-  const b = (await c.req.json().catch(() => ({}))) as { current?: string; pin?: string };
-  if (!PIN_RULE.test(b.pin ?? '')) return c.json(bad(`Choose ${PIN_HELP}.`), 422);
+  const sent = ((await c.req.json().catch(() => null)) ?? {}) as { current?: unknown; pin?: unknown };
+  const b = { current: typeof sent.current === 'string' ? sent.current : '', pin: typeof sent.pin === 'string' ? sent.pin : '' };
+  if (!PIN_RULE.test(b.pin)) return c.json(bad(`Choose ${PIN_HELP}.`), 422);
   const t = await takeTry(s.userId);
   if (!t.ok) return c.json(bad(`Too many wrong PINs. Try again in ${t.minutes} min, or ask your office to reset your PIN.`), 429);
   const [u] = await sql`select "passwordHash" from users where id = ${s.userId}`;
-  if (!(await checkSecret(b.current ?? '', u?.passwordHash))) { await wrongTry(s.userId, t.n); return c.json(bad('Your current PIN is wrong.'), 403); }
+  if (!(await checkSecret(b.current, u?.passwordHash))) { await wrongTry(s.userId, t.n); return c.json(bad('Your current PIN is wrong.'), 403); }
   if (b.current === b.pin) return c.json(bad('Choose a PIN that is different from the current one.'), 422);
-  await sql`update users set "passwordHash" = ${await hashSecret(b.pin!)} where id = ${s.userId}`;
+  await sql`update users set "passwordHash" = ${await hashSecret(b.pin)} where id = ${s.userId}`;
   await clearTries(s.userId);
   return c.json({ ok: true, token: await issueToken(s, await endSessions(s.userId)) });
 });
@@ -335,9 +336,10 @@ api.post('/auth/sign-out-everywhere', requireAuth, async (c) => {
 
 /** Forgot password: email a one-hour reset link. Same answer whether or not the email exists. */
 api.post('/auth/password/forgot', resetLimit, async (c) => {
-  const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
+  const sent = ((await c.req.json().catch(() => null)) ?? {}) as { email?: unknown };
+  const email = typeof sent.email === 'string' ? sent.email.slice(0, 200) : '';
   if (!has.email()) return c.json(bad('Password reset by email isn\'t turned on yet. Contact HaulBook support.'), 501);
-  const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
+  const [u] = await sql`select id, name from users where email = ${email.trim().toLowerCase()} and role = 'office' and active`;
   // At most three reset emails an hour for one login, whoever asks and from wherever. The answer is the same either way.
   if (u && (await recentLinks(u.id, 'reset')) < LINKS_PER_HOUR) {
     const link = `${env.publicUrl}/v1/auth/password/reset?token=${await makeToken(u.id, 'reset', 1)}`;
@@ -354,10 +356,11 @@ const resetPage = (token: string, msg = '') => `<!doctype html><meta name=viewpo
 api.get('/auth/password/reset', (c) => c.html(resetPage(c.req.query('token') ?? '')));
 api.post('/auth/password/reset', perAddress('password-reset-use', 20, 60), async (c) => {
   const isForm = (c.req.header('content-type') ?? '').includes('form');
-  const b: any = isForm ? await c.req.parseBody() : await c.req.json();
-  const token = String(b.token ?? ''), password = String(b.password ?? '');
+  const b: any = (isForm ? await c.req.parseBody().catch(() => null) : await c.req.json().catch(() => null)) ?? {};
+  const token = typeof b.token === 'string' ? b.token.slice(0, 200) : '', password = typeof b.password === 'string' ? b.password : '';
   const fail = (m: string, st: 400 | 422 = 400) => (isForm ? c.html(resetPage(token, m), st) : c.json(bad(m), st));
   if (password.length < 8) return fail('Use at least 8 characters.', 422);
+  if (password.length > 200) return fail('Use a password of up to 200 characters.', 422);
   // A reset link, or the invitation for an office login a colleague added.
   const r = await takeToken(token, ['reset', 'invite']);
   if (!r) return fail('This link has expired or was already used. Ask for a new one.');
@@ -1777,8 +1780,9 @@ app.get('/users', officeOnly, async (c) => {
  */
 app.post('/users', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email: string; password?: string; confirmExtraSeat?: boolean }>();
-  const email = (b.email ?? '').trim().toLowerCase();
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as { name: string; email: string; password?: string; confirmExtraSeat?: boolean };
+  if (typeof b.name !== 'string' || typeof b.email !== 'string' || !['string', 'undefined'].includes(typeof b.password)) return c.json(bad('A name and an email address are required.'), 422);
+  const email = b.email.trim().toLowerCase();
   const byInvite = has.email();
   if (!b.name?.trim() || !email.includes('@') || email.length > 200 || b.name.trim().length > 80) return c.json(bad('A name and an email address are required.'), 422);
   if (!byInvite && (b.password ?? '').length < 8) return c.json(bad('Name, email and a password of 8+ characters are required.'), 422);

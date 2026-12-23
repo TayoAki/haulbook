@@ -139,6 +139,14 @@ describe('factor FTP host', () => {
   test('private and local addresses are private', () => {
     for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.4', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fd12:3456::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::1', 'not-an-ip']) expect(privateAddress(ip)).toBe(true);
     for (const ip of ['8.8.8.8', '172.32.0.1', '100.63.0.1', '192.169.0.1', '2606:4700::1111', '::ffff:8.8.8.8']) expect(privateAddress(ip)).toBe(false);
+    // The same addresses written the long way, with leading zeros, in capitals or with a zone are still not public.
+    for (const ip of ['0:0:0:0:0:0:0:1', '0000:0000:0000:0000:0000:0000:0000:0001', '0::1', '0:0:0:0:0:0:0:0', '0:0:0:0:0:ffff:7f00:1', '0:0:0:0:0:FFFF:10.0.0.1', '0064:ff9b::7f00:1', 'fec0::1', 'FE80::1', 'fe80::1%eth0', 'FD12:3456::1', '2001:db8::1', '2001:0:53aa:64c::1', '1::1', '4000::1'])
+      expect(privateAddress(ip)).toBe(true);
+    for (const ip of ['2606:4700:0:0:0:0:0:1111', '2A00:1450:4001:81B::200E', '0:0:0:0:0:ffff:8.8.8.8', '0:0:0:0:0:ffff:808:808']) expect(privateAddress(ip)).toBe(false);
+    expect(ftpHostProblem('[0:0:0:0:0:0:0:1]:21')).toContain('public server');
+    expect(ftpHostProblem('[0:0:0:0:0:ffff:7f00:1]')).toContain('public server');
+    // Addresses in disguise are not server names.
+    for (const h of ['127.1', '0177.0.0.1', '0x7f.0.0.1', '2130706433', '127.000.000.001', 'ftp.example.123']) expect(ftpHostProblem(h)).toContain('server name');
   });
   test('only public hosts are allowed, by name or by address', () => {
     for (const h of ['localhost', 'LOCALHOST:21', '10.0.0.5', 'ftp://192.168.1.4:2121', '169.254.169.254', '[::1]:21', '[fd12::5]', 'db.railway.internal', 'printer.local', 'nas.lan', 'intranet', 'ftp host', 'ftp.example.com:99999']) expect(ftpHostProblem(h)).not.toBeNull();

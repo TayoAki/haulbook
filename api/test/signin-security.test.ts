@@ -337,6 +337,15 @@ describe('limits per network address', () => {
       expect([401, 429]).toContain((await call('POST', '/auth/office/login', '', body)).status);
     for (const body of [{ phone: 5551234567, pin: 123456 }, { phone: ['5'], pin: { a: 1 }, companyId: 7 }, 'not json'])
       expect([401, 429]).toContain((await call('POST', '/auth/driver/login', '', body)).status);
+    expect((await call('POST', '/auth/password/forgot', '', { email: { a: 1 } })).status).toBe(200);
+    expect((await call('POST', '/auth/password/forgot', '', 'not json')).status).toBe(200);
+    for (const body of ['not json', { token: ['x'], password: { a: 1 } }, { token: 'x', password: 'p'.repeat(5000) }]) expect((await call('POST', '/auth/password/reset', '', body)).status).toBe(422);
+    const co = await company();
+    for (const body of [{ name: 5, email: 'x@example.com' }, { name: 'X', email: ['x@example.com'] }, 'not json']) expect((await call('POST', '/users', co.token, body)).status).toBe(422);
+    const ph = phone();
+    await driver(co.token, ph, '111111');
+    const d = (await signIn(ph, '111111')).json.token;
+    for (const body of [{ current: 111111, pin: 222222 }, { current: '111111', pin: ['222222'] }, 'not json']) expect((await call('POST', '/auth/driver/pin', d, body)).status).toBe(422);
     // Sign-up refuses oversized fields.
     for (const body of [{ companyName: long }, { email: `${long}@example.com` }, { password: long }, { name: long }, { email: 5 }]) {
       const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'Long Co', name: 'Owner', email: `long-${rnd()}@example.com`, password: 'password123', ...body });
