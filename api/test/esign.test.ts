@@ -6,7 +6,12 @@ import { SQL } from 'bun';
 import { createHash } from 'node:crypto';
 import jpeg from 'jpeg-js';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { buildEsign, esignPart, receiptFromLoad, type Capture, type EsignPayload } from '../../app/src/lib/esignCore';
+// The app's own e-sign code builds the request, exactly as the phone does. It is loaded without its types: those
+// belong to the app's typecheck (React Native), not the API's.
+const APP_ESIGN = '../../app/src/lib/esignCore';
+const { buildEsign, esignPart, receiptFromLoad } = (await import(APP_ESIGN)) as any;
+type Capture = any;
+type EsignPayload = any;
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3206') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -48,8 +53,8 @@ async function signed(pages: Uint8Array[], o: Partial<Capture> & { gps?: boolean
   const now = new Date().toISOString();
   return buildEsign(
     {
-      sha256Hex: async (d) => sha(d),
-      readPage: async (uri) => files.get(uri)!,
+      sha256Hex: async (d: Uint8Array | string) => sha(d),
+      readPage: async (uri: string) => files.get(uri)!,
       gps: async () => (o.gps === false ? null : { lat: 38.2527, lng: -85.7585, accuracyM: 12, at: now }),
       appVersion: '1.3.0',
       deviceId: 'test-phone',

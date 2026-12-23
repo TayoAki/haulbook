@@ -6,11 +6,12 @@ import { checkSecret, clearTries, endSessions, hashSecret, issueToken, lockedFor
 import { bodyLimits, perAddress } from './limits';
 import { fileHeaders, sniffType, UPLOAD_KINDS } from './filetype';
 import * as usage from './usage';
+import { plainSettings } from './settings-check';
 import { makeToken, markConfirmed, takeToken } from './confirm';
 import { sendConfirmation, sendInvitation } from './confirm-mail';
 import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
-import { id, json, row, rows, sql } from './db';
+import { id, json, row, rows, sql, setFields, NothingToChange } from './db';
 import { env, has } from './env';
 import { escapeHtml, ftpConfigProblem, ftpHostProblem, uploadBatch, type Attachment, type FtpConfig } from './outbound';
 import { loadIntegration, saveIntegration } from './secrets';
@@ -92,6 +93,7 @@ api.onError((err, c) => {
   if (err instanceof BooksError) return c.json(bad(err.message), err.status);
   if (err instanceof esign.EsignError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
+  if (err instanceof NothingToChange) return c.json(bad(err.message), 422);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   if (err instanceof usage.UsageStop) return c.json({ ...bad(err.message), ...(err instanceof usage.UsageLimit ? { limit: err.kind } : { confirmEmail: true }) }, err.status);
   const trk = tracking.trackingErrorStatus(err);
@@ -691,7 +693,7 @@ app.post('/loads', officeOnly, async (c) => {
   });
   if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
   // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
-  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs, ...extras })} where id = ${loadId}`;
+  await sql`update loads set ${setFields({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs, ...extras })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
   // Plan 07: pickup, stop and delivery addresses become facilities (geocoded when GPS arrival times are on).
   await linkLoadFacilities(s.companyId, loadId, b, { geocode: (await gps.gpsState(s.companyId)).on });
@@ -751,7 +753,7 @@ app.patch('/loads/:id', async (c) => {
     if ('truckId' in b || ('driverId' in patch && patch.driverId !== load.driverId)) patch.truckId = await truckForLoad(s.companyId, 'truckId' in b ? b : {}, patch.driverId as string);
   }
   if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
-  if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${load.id}`;
+  if (Object.keys(patch).length) await sql`update loads set ${setFields(patch)} where id = ${load.id}`;
   if (s.role === 'office' && ROUTE_KEYS.some((k) => k in b)) await afterLoadSaved(s.companyId, load.id);
   if (s.role === 'office' && ('pickupAddress' in b || 'deliveryAddress' in b || 'stops' in b))
     await linkLoadFacilities(s.companyId, load.id, b, { geocode: (await gps.gpsState(s.companyId)).on });
@@ -965,7 +967,7 @@ app.patch('/documents/:id', officeOnly, async (c) => {
     delete patch.fields;
     await sql`update documents set fields = ${f}::jsonb where id = ${doc.id}`;
   }
-  if (Object.keys(patch).length) await sql`update documents set ${sql(patch)} where id = ${doc.id}`;
+  if (Object.keys(patch).length) await sql`update documents set ${setFields(patch)} where id = ${doc.id}`;
 
   // Tell the driver when the office needs a new scan. The office's note shows in the app, not on the lock screen.
   if (patch.reviewStatus === 'rescan' && doc.reviewStatus !== 'rescan' && doc.uploadedById)
@@ -1103,13 +1105,16 @@ app.post('/loads/:id/accessorials', async (c) => {
 
 app.patch('/accessorials/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<any>();
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
   for (const k of ['status', 'quantity', 'customerRate', 'driverRate', 'billCustomer', 'payDriver']) if (k in b) patch[k] = b[k];
   if (patch.status && !['pending', 'approved', 'rejected'].includes(patch.status as string)) return c.json(bad('Unknown status'), 422);
+  for (const k of ['quantity', 'customerRate', 'driverRate']) if (k in patch && !(typeof patch[k] === 'number' && Number.isFinite(patch[k]) && (patch[k] as number) >= 0 && (patch[k] as number) < 1e7)) return c.json(bad('Quantity and rates must be numbers, zero or more.'), 422);
+  for (const k of ['billCustomer', 'payDriver']) if (k in patch && typeof patch[k] !== 'boolean') return c.json(bad('Bill customer and pay driver must be on or off.'), 422);
+  if (!Object.keys(patch).length) return c.json(bad('Nothing to change.'), 422);
   if (patch.status === 'approved') await plans.requireFeature(s.companyId, 'extra_charges');
   const [before] = await sql`select status from accessorials where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
-  const [a] = await sql`update accessorials set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
+  const [a] = await sql`update accessorials set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!a) return c.json(bad('Not found'), 404);
   if ((a.status === 'approved' || a.status === 'rejected') && before?.status !== a.status)
     notify(s.companyId, { kind: 'extra_decided', accessorialId: a.id, status: a.status, actorUserId: s.userId });
@@ -1551,14 +1556,39 @@ app.post('/invoices/:id/paid', officeOnly, async (c) => {
   return c.json(row(inv));
 });
 
+/**
+ * Undo "Mark paid": the invoice goes back to sent, as if the payment had not been recorded. Books follows on its next
+ * sweep (the payment entry is reversed). Not once the payment's month is closed in Books: reopen the month first.
+ */
+app.post('/invoices/:id/unpaid', officeOnly, async (c) => {
+  const s = c.get('session');
+  const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  if (!cur) return c.json(bad('Not found'), 404);
+  if (cur.status !== 'paid') return c.json(bad('This invoice is not marked paid.'), 409);
+  const [books] = await sql`select "closedThrough"::text as "closedThrough" from books_settings where "companyId" = ${s.companyId}`;
+  const co = await company(s.companyId);
+  const paidDay = cur.paidAt ? new Intl.DateTimeFormat('en-CA', { timeZone: co.settings?.timeZone || 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cur.paidAt)) : null;
+  if (books?.closedThrough && paidDay && paidDay <= books.closedThrough)
+    return c.json(bad(`This payment is dated ${paidDay}, and Books are closed through ${books.closedThrough}. Reopen that month in Books first.`), 409);
+  const [inv] = await sql`update invoices set status = 'sent', "paidAt" = null, "amountPaid" = null, "paymentNote" = null where id = ${cur.id} and status = 'paid' returning *`;
+  if (!inv) return c.json(bad('This invoice is not marked paid.'), 409);
+  await sql`update loads set status = 'invoiced' where id = ${inv.loadId} and status = 'paid'`;
+  return c.json(row(inv));
+});
+
 // ---- settings, people, brokers
 
 app.patch('/settings', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<any>();
+  const b = (await c.req.json().catch(() => null)) as any;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json(bad('Nothing to change.'), 422);
   const co = await company(s.companyId);
   const next = { ...co.settings };
-  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket', 'quickbooksNumberPrefix', 'esignPod']) if (k in b) next[k] = b[k];
+  for (const k of ['factorName', 'factorMethod', 'billingMode', 'timeZone', 'quickbooksNumberPrefix', 'esignPod']) if (k in b) next[k] = b[k];
+  // Switches, email addresses, extra-charge rules, the company name and MC number: checked before they are saved.
+  const plain = plainSettings(b, co.settings);
+  if (typeof plain === 'string') return c.json(bad(plain), 422);
+  Object.assign(next, plain.settings);
   // On invoices: the company's mailing address and phone, and how brokers pay it when billed directly.
   for (const [k, max] of [['companyAddress', 240], ['companyPhone', 30], ['remitInstructions', 400]] as const) {
     if (!(k in b)) continue;
@@ -1593,7 +1623,7 @@ app.patch('/settings', officeOnly, async (c) => {
   }
   Object.assign(next, await tracking.trackingSettings(s.companyId, b));
   Object.assign(next, await truckMap.trackSettings(s.companyId, b));
-  await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
+  await sql`update companies set settings = ${json(next)}::jsonb, name = ${plain.companyName ?? co.name}, "mcNumber" = ${plain.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
 
@@ -1650,7 +1680,7 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
     Object.assign(patch, { failedLogins: 0, failedSince: null, lockedUntil: null });
   }
   const [d] = Object.keys(patch).length
-    ? await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
+    ? await sql`update users set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
     : await sql`select id, name, phone, truck, active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver'`;
   if (!d) return c.json(bad('Not found'), 404);
   // A new PIN signs the driver out on every phone: whoever had the old one is out too.
@@ -1698,7 +1728,7 @@ app.patch('/brokers/:id', officeOnly, async (c) => {
   const [before] = await sql`select mc from brokers where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
   // A new MC number: the authority Collections cached was for the old one.
   if (b.mc !== undefined && before && b.mc !== before.mc) patch.fmcsa = null;
-  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
+  const [r] = await sql`update brokers set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!r) return c.json(bad('Not found'), 404);
   // A new MC: check it with FMCSA and fill the legal name and DOT number.
   const check = b.mc !== undefined && b.mc.trim() && b.mc !== before?.mc ? await checkCompanyBroker(s.companyId, r.id) : null;
@@ -1797,7 +1827,7 @@ app.patch('/users/:id', officeOnly, async (c) => {
   if (b.name) patch.name = b.name.trim();
   if (b.active !== undefined) patch.active = !!b.active;
   if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
-  const [u] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
+  const [u] = await sql`update users set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
   if (!u) return c.json(bad('Not found'), 404);
   if (b.active !== undefined) resyncSeats(s.companyId);
   return c.json(row(u));

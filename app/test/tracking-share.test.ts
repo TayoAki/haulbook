@@ -1,8 +1,8 @@
 // Plan 08 seam 2: the phone's trip location module (app/src/lib/tripLocationCore.ts) with live sharing for a broker
-// tracking link, OS mocked at its boundary. Needs no server: `bun test test/app-tracking-share.test.ts`.
+// tracking link, OS mocked at its boundary. Needs no server: `bun test test/tracking-share.test.ts`.
 // Real battery cost and background behaviour need the field test on real phones.
 import { describe, expect, test } from 'bun:test';
-import * as core from '../../app/src/lib/tripLocationCore';
+import * as core from '../src/lib/tripLocationCore';
 
 function phone(o: { os?: string; bg?: string; active?: core.ActiveAnswer } = {}) {
   const files: Record<string, string> = {};

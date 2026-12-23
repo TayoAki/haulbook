@@ -21,7 +21,7 @@
 //   - "h left after" = drive time left in the day at the end of this load (min of drive and shift).
 import type { Context, Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
-import { rows, sql } from './db';
+import { rows, sql, setFields } from './db';
 import { addDay, board, isDay, LOCKED_STATUSES, overlaps } from './dispatch';
 import { env } from './env';
 import { cachedPoint, legMiles, ProviderDown, routingOn, straightMiles, type LatLng } from './mileage';
@@ -655,7 +655,7 @@ export function registerMatch(app: Hono<Env>, deps: { patchLoad: PatchLoad }) {
     const companyId = c.get('session').companyId;
     const patch = cleanNeeds(await c.req.json<any>());
     if (!Object.keys(patch).length) throw new MatchError(422, 'Nothing to change.');
-    const r = await sql`update loads set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${companyId} returning id, "needsEquipment", "needsHazmat", "maxHeightCm"`;
+    const r = await sql`update loads set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${companyId} returning id, "needsEquipment", "needsHazmat", "maxHeightCm"`;
     if (!r.length) throw new MatchError(404, 'Load not found');
     return c.json(r[0]);
   }));

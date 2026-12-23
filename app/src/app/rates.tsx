@@ -19,11 +19,18 @@ function RatesForm({ initial }: { initial: Record<AccessorialType, AccessorialRu
   const { updateSettings } = useStore();
   const [rules, setRules] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const set = (t: AccessorialType, patch: Partial<AccessorialRule>) => setRules((r) => ({ ...r, [t]: { ...r[t], ...patch } }));
   const n = (s: string) => Number(s.replace(/[^0-9.]/g, '')) || 0;
 
   return (
-    <Screen footer={<Button title="Save rates" loading={saving} onPress={async () => { setSaving(true); await updateSettings({ rules }); setSaving(false); }} />}>
+    <Screen footer={<Button title="Save rates" loading={saving} onPress={async () => {
+      setSaving(true);
+      setErr(null);
+      // A refused save says why, and the button comes back.
+      try { await updateSettings({ rules }); } catch (e) { setErr(e instanceof Error ? e.message : 'Could not save the rates'); } finally { setSaving(false); }
+    }} />}>
+      {err ? <Banner tone="red" title="The rates were not saved" body={err} /> : null}
       <Banner tone="amber" icon="help-circle" title="Decide: who pays for each extra?" body="Set whether each charge is billed to the customer, paid to the driver, or both. These are placeholder numbers." />
       {(Object.keys(rules) as AccessorialType[]).map((t) => {
         const r = rules[t];

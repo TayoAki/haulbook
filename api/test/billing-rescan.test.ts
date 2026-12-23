@@ -5,7 +5,10 @@
 // Needs the API (./dev.sh api) with EXPO_PUSH_API_BASE pointing at FAKE_EXPO_PORT (dev.sh does both).
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { buildEsign, esignPart } from '../../app/src/lib/esignCore';
+// The app's own e-sign code builds the request, exactly as the phone does. It is loaded without its types: those
+// belong to the app's typecheck (React Native), not the API's.
+const APP_ESIGN = '../../app/src/lib/esignCore';
+const { buildEsign, esignPart } = (await import(APP_ESIGN)) as any;
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3221') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -133,7 +136,7 @@ describe('rescan and "Ask the driver" from Billing', () => {
     await pushFor(phone, n0 + 1);
     await call('PATCH', `/loads/${l3.id}`, driver.token, { status: 'in_transit' });
     const now = new Date().toISOString();
-    const payload = await buildEsign({ sha256Hex: async (x) => sha(x), readPage: async () => JPEG, gps: async () => null, appVersion: '1.4.0', deviceId: 't', tz: 'UTC' },
+    const payload = await buildEsign({ sha256Hex: async (x: Uint8Array | string) => sha(x), readPage: async () => JPEG, gps: async () => null, appVersion: '1.4.0', deviceId: 't', tz: 'UTC' },
       { signerName: 'M. Peña', lang: 'en', shownAt: now, consentedAt: now, signedAt: now, strokes: [[{ x: 0.1, y: 0.2, t: 0 }, { x: 0.4, y: 0.5, t: 40 }]], padAspect: 2.5, bol: { sealNumber: 'S1' } }, [{ uri: 'file:///b.jpg' }], 'bol');
     const f = scan('bol');
     f.append('esign', esignPart(payload));

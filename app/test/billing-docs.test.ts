@@ -1,15 +1,15 @@
 // Billing's paperwork controls (app/src/lib/billingDocs.ts): which documents billers can send back for a rescan,
 // what's missing, the open request, and that a POD sent back leaves "Ready" (as the server's blockers do).
-// No server needed: `bun test test/app-billing-docs.test.ts`.
+// No server needed: `bun test test/billing-docs.test.ts`.
 import { describe, expect, mock, test } from 'bun:test';
-import { blockers } from '../src/billing';
+import { blockers } from '../../api/src/billing';
 
 // lib/billing → lib/format → lib/i18n touches React Native and Expo modules: stub them at that boundary.
 mock.module('react-native', () => ({ Platform: { OS: 'ios' } }));
 mock.module('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en' }] }));
 mock.module('expo-secure-store', () => ({ getItem: () => null, setItem: () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }));
 // Imported by a computed path so the API's type check doesn't pull in React Native's global types.
-const app = (m: string) => import(`../../app/src/lib/${m}`);
+const app = (m: string) => import(`../src/lib/${m}`);
 const { readiness } = (await app('billing')) as any;
 const { paperworkFor, requestText, rescanReasons } = (await app('billingDocs')) as any;
 

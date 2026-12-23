@@ -16,11 +16,12 @@ import { colors } from '../../theme';
 
 export default function InvoicePacket() {
   const { loadId } = useLocalSearchParams<{ loadId: string }>();
-  const { data, load: getLoad, readinessOf, markPaid } = useStore();
+  const { data, load: getLoad, readinessOf, markPaid, unmarkPaid } = useStore();
   const [previewing, setPreviewing] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   const [paying, setPaying] = useState<{ amount: string; note: string } | null>(null);
   const [payErr, setPayErr] = useState<string | null>(null);
+  const [undoAsk, setUndoAsk] = useState(false);
   const load = getLoad(loadId);
   if (!data.settings) return null; // opened from a link: wait for the first load
   if (!load) return <Screen><Empty icon="alert-circle-outline" title="Load not found" /></Screen>;
@@ -97,6 +98,7 @@ export default function InvoicePacket() {
     >
       <Stack.Screen options={{ title: sent ? number : 'Invoice packet' }} />
       {sent ? (
+        <>
         <Banner
           tone={existing!.status === 'paid' ? 'green' : existing!.status === 'exported' ? 'amber' : 'blue'}
           icon={existing!.status === 'paid' ? 'checkmark-circle' : existing!.status === 'exported' ? 'download-outline' : 'paper-plane'}
@@ -116,9 +118,18 @@ export default function InvoicePacket() {
             existing!.quickbooks === 'synced' ? 'In QuickBooks' : data.settings.integrations.quickbooks ? 'Not in QuickBooks yet' : '',
             existing!.paymentNote ?? '',
           ].filter(Boolean).join(' · ')}
-          action={existing!.status === 'exported' ? 'Record upload' : undefined}
-          onAction={existing!.status === 'exported' ? () => router.push({ pathname: '/submitted', params: { ids: existing!.id } }) : undefined}
+          action={existing!.status === 'exported' ? 'Record upload' : existing!.status === 'paid' ? (undoAsk ? 'Yes, undo paid' : 'Undo paid') : undefined}
+          onAction={existing!.status === 'exported' ? () => router.push({ pathname: '/submitted', params: { ids: existing!.id } })
+            : existing!.status === 'paid' ? async () => {
+              // Asks first: the first press changes the button to "Yes, undo paid".
+              if (!undoAsk) return setUndoAsk(true);
+              setUndoAsk(false);
+              setPayErr(null);
+              try { await unmarkPaid(existing!.id); } catch (e) { setPayErr(e instanceof Error ? e.message : 'Could not undo the payment'); }
+            } : undefined}
         />
+        {existing!.status === 'paid' && payErr ? <Muted style={{ color: colors.red }}>{payErr}</Muted> : null}
+        </>
       ) : !r.ready ? (
         <Banner tone="red" title="Not ready to send" body={r.blockers.join(' · ')} action="Fix" onAction={() => router.push(`/load/${load.id}`)} />
       ) : null}

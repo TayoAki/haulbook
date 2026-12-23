@@ -29,6 +29,7 @@ export default function DriverPay() {
   const basisKey = JSON.stringify([driver?.payType, driver?.payBasis]);
   useEffect(() => {
     if (!driver) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fills the form when the driver arrives (opened from a link)
     setPayType(driver.payType ?? '');
     setKind(driver.payBasis?.kind ?? '');
     setRate(driver.payBasis ? String(driver.payBasis.rate) : '');

@@ -50,6 +50,7 @@ export default function Scan() {
 
   // Read the text whenever the pages change (on the phone, a second or two per page).
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- no pages, no text: cleared with the pages
     if (!pages.length) return setText('');
     if (pages.every((p) => p.uri.startsWith('sample:'))) {
       setText(sampleText(type === 'lumper' ? 'receipt' : 'pod', load ?? undefined));

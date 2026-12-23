@@ -4,7 +4,7 @@
 //   rpm(load, extras)             pure, in rpm.ts
 // Geocoding, routing, caching and the provider (HERE today, PC*MILER later) stay inside.
 import { createHash } from 'node:crypto';
-import { row, sql } from './db';
+import { row, sql, setFields } from './db';
 import { env, has } from './env';
 import { allows, recordCost, requireFeature } from './plans';
 import { milesMismatch, rpm } from './rpm';
@@ -301,7 +301,7 @@ export async function routeLoad(companyId: string, loadId: string, opts: { force
     patch.miles = r.routedMiles;
     patch.milesSource = r.routedMiles !== null ? r.source : null;
   }
-  await sql`update loads set ${sql(patch)} where id = ${loadId}`;
+  await sql`update loads set ${setFields(patch)} where id = ${loadId}`;
   return { result: r };
 }
 

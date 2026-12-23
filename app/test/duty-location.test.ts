@@ -1,7 +1,7 @@
 // Track plan: the phone's on-duty mode in app/src/lib/tripLocationCore.ts (the same module as plan 07/08 trip location),
-// with expo-location, the file system and the API mocked. Needs no server: `bun test test/app-duty-location.test.ts`.
+// with expo-location, the file system and the API mocked. Needs no server: `bun test test/duty-location.test.ts`.
 import { describe, expect, test } from 'bun:test';
-import * as core from '../../app/src/lib/tripLocationCore';
+import * as core from '../src/lib/tripLocationCore';
 
 type Answer = 'ok' | 'stop' | 'drop' | 'retry';
 

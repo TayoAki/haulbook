@@ -1,7 +1,7 @@
 // The phone's notification module (app/src/lib/pushCore.ts) with expo-notifications and the API mocked at
-// their boundary. Lives here because the app has no test runner; it needs no server: `bun test test/app-push.test.ts`.
+// their boundary. Lives here because the app has no test runner; it needs no server: `bun test test/push.test.ts`.
 import { describe, expect, test } from 'bun:test';
-import { createPush, hrefFor, olderThan, routeTap, type PushDeps } from '../../app/src/lib/pushCore';
+import { createPush, hrefFor, olderThan, routeTap, type PushDeps } from '../src/lib/pushCore';
 
 function phone(o: { os?: string; isDevice?: boolean; permission?: string; answer?: string; tokenFails?: boolean } = {}) {
   const calls: string[] = [];

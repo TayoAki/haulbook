@@ -1,3 +1,4 @@
+import { startingTimes } from '../../lib/reportTimes';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -27,13 +28,16 @@ export default function ReportExtra() {
   const load = getLoad(loadId);
   const fromGps = !!(visitId && gpsIn && gpsOut);
   const [type, setType] = useState<AccessorialType>(startType ?? 'detention');
-  // Typed by hand: checked in at the appointment (never later than now), left now. Never a time in the future.
-  const [arrivedAt, setArrived] = useState(() => {
-    if (fromGps) return gpsIn!;
-    const appt = load?.deliveryAt ? Date.parse(load.deliveryAt) : Date.now();
-    return new Date(Math.min(appt, Date.now())).toISOString();
-  });
-  const [departedAt, setDeparted] = useState(() => (fromGps ? gpsOut! : new Date().toISOString()));
+  // Typed by hand: checked in at the appointment for the stop the driver is at, left now (lib/reportTimes).
+  const [start] = useState(() => startingTimes(load));
+  const [arrivedAt, setArrivedAt] = useState(() => (fromGps ? gpsIn! : start.arrivedAt));
+  const [departedAt, setDepartedAt] = useState(() => (fromGps ? gpsOut! : start.departedAt));
+  // A problem with the times is only said once the driver has changed one.
+  const [timesTouched, setTimesTouched] = useState(false);
+  // The clock, for "Left is in the future": read when the form opens and again whenever a time is changed.
+  const [now, setNow] = useState(() => Date.now());
+  const setArrived = (v: string) => { setTimesTouched(true); setNow(Date.now()); setArrivedAt(v); };
+  const setDeparted = (v: string) => { setTimesTouched(true); setNow(Date.now()); setDepartedAt(v); };
   const changed = fromGps && (arrivedAt !== gpsIn || departedAt !== gpsOut);
   const [days, setDays] = useState(1);
   const [stopCity, setStopCity] = useState('');
@@ -60,7 +64,7 @@ export default function ReportExtra() {
   const billable = billableDetentionHours(arrivedAt, departedAt, free);
 
   // Five minutes of slack for the phone's clock.
-  const future = Date.parse(departedAt) > Date.now() + 5 * 6e4;
+  const future = Date.parse(departedAt) > now + 5 * 6e4;
   const timeProblem = type !== 'detention' ? null : future ? t('Left is in the future. Set when you actually left.') : onSite <= 0 ? t('Left must be after checked in.') : null;
   const valid =
     (type === 'detention' && onSite > 0 && !future) ||
@@ -174,7 +178,7 @@ export default function ReportExtra() {
           ) : null}
           <DateStepper label={t('Checked in')} value={arrivedAt} onChange={setArrived} />
           <DateStepper label={t('Left')} value={departedAt} onChange={setDeparted} />
-          {timeProblem ? <Muted style={{ color: colors.red, fontWeight: '600' }}>{timeProblem}</Muted> : null}
+          {timeProblem && timesTouched ? <Muted style={{ color: colors.red, fontWeight: '600' }}>{timeProblem}</Muted> : null}
           <Card style={{ backgroundColor: colors.navy, borderColor: colors.navy }}>
             <HStack style={{ justifyContent: 'space-between' }}>
               <Body style={{ color: '#fff' }}>On site</Body>

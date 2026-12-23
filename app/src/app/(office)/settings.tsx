@@ -69,6 +69,7 @@ export default function Settings() {
   useEffect(() => { if (session?.mode === 'live') getApi().emailStatus().then(setMailStatus).catch(() => {}); }, [session?.token]);
   useEffect(() => {
     if (s) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fills the form when the settings arrive
       setCompany({ name: s.companyName, mc: s.mcNumber, address: s.companyAddress ?? '', phone: s.companyPhone ?? '', remit: s.remitInstructions ?? '' });
       setFactorEmail(s.factorEmail);
       setFactorName(s.factorName ?? '');

@@ -1,7 +1,7 @@
 // The app's feedback core (app/src/lib/feedbackCore.ts): route → screen name, breadcrumb, last API error, the context
-// and the "We'll include" line. No server needed: `bun test test/app-feedback.test.ts`.
+// and the "We'll include" line. No server needed: `bun test test/feedback.test.ts`.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { buildContext, cleanPath, clearApiError, createBreadcrumb, describeIncluded, ft, noteApiError, payloadOf, recentApiError, screenFor } from '../../app/src/lib/feedbackCore';
+import { buildContext, cleanPath, clearApiError, createBreadcrumb, describeIncluded, ft, noteApiError, payloadOf, recentApiError, screenFor } from '../src/lib/feedbackCore';
 
 describe('screenFor: expo-router paths to names people use', () => {
   test('office tabs, with the tab inside a screen', () => {

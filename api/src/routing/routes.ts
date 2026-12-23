@@ -3,7 +3,7 @@
 import { plainCell } from '../csv';
 import type { Hono } from 'hono';
 import { officeOnly, type Env } from '../auth';
-import { json, row, rows, sql } from '../db';
+import { json, row, rows, sql, setFields } from '../db';
 import { geocodeAddress, ProviderDown } from '../mileage';
 import { PlanError, requireFeature, trackingOnly } from '../plans';
 import { env } from '../env';
@@ -154,7 +154,7 @@ export function registerRouting(app: Hono<Env>, deps: { request: (path: string, 
     num('capacityPallets', 1, 60, 'Pallets', true);
     num('capacityLbs', 500, 80000, 'Capacity (lbs)', true);
     if (!Object.keys(patch).length) throw new RoutingError(422, 'Nothing to change.');
-    const [t] = await sql`update trucks set ${sql(patch)} where id = ${c.req.param('id')!} and "companyId" = ${s.companyId} returning id, unit, mpg, "capacityPallets", "capacityLbs"`;
+    const [t] = await sql`update trucks set ${setFields(patch)} where id = ${c.req.param('id')!} and "companyId" = ${s.companyId} returning id, unit, mpg, "capacityPallets", "capacityLbs"`;
     if (!t) throw new RoutingError(404, 'Truck not found');
     return c.json({ ...row<any>(t), mpg: t.mpg != null ? Number(t.mpg) : null });
   });

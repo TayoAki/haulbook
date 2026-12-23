@@ -227,6 +227,7 @@ export function httpApi(token: string): HaulbookApi {
     requestPaperwork: (loadId, types, note) => call('POST', `/loads/${loadId}/paperwork-request`, { types, note }),
     closePaperworkRequest: async (id) => void (await call('POST', `/paperwork-requests/${id}/close`)),
     markPaid: (id, amount, note) => call<Invoice>('POST', `/invoices/${id}/paid`, { amount, note }),
+    unmarkPaid: (id) => call<Invoice>('POST', `/invoices/${id}/unpaid`),
     packetUrl: async (loadId) => (await call<{ url: string }>('POST', `/loads/${loadId}/packet`)).url,
 
     async extractRateCon(pages) {

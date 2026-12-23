@@ -51,6 +51,7 @@ interface Store {
   draftInvoice(loadId: string): Promise<void>;
   sendPackets(loadIds: string[], method: SubmitMethod): Promise<void>;
   markPaid(invoiceId: string, amount?: number, note?: string): Promise<void>;
+  unmarkPaid(invoiceId: string): Promise<void>;
   exportPackets(loadIds: string[]): Promise<PacketExport>;
   markSubmitted(invoiceIds: string[], reference?: string): Promise<void>;
   markFunded(invoiceId: string, amount?: number, split?: { fee?: number; reserve?: number }): Promise<void>;
@@ -96,6 +97,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
+  // eslint-disable-next-line react-hooks/refs -- callbacks made earlier read the latest session from this ref
   sessionRef.current = session;
   const [outbox, setOutbox] = useState<OutboxJob[]>(() => readJobs());
   const flushing = useRef(false);
@@ -270,6 +272,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       draftInvoice: after(async (loadId: string) => void (await getApi().draftInvoice(loadId))),
       sendPackets: after(async (ids: string[], m: SubmitMethod) => void (await getApi().sendPackets(ids, m))),
       markPaid: after(async (id: string, amount?: number, note?: string) => void (await getApi().markPaid(id, amount, note))),
+      unmarkPaid: after(async (id: string) => void (await getApi().unmarkPaid(id))),
       exportPackets: after((ids: string[]) => getApi().exportPackets(ids)),
       markSubmitted: after(async (ids: string[], ref?: string) => void (await getApi().markSubmitted(ids, ref))),
       markFunded: after(async (id: string, amount?: number, split?: { fee?: number; reserve?: number }) => void (await getApi().markFunded(id, amount, split))),

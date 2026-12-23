@@ -4,6 +4,21 @@ import { env } from './env';
 export const sql = new SQL(env.databaseUrl);
 
 /** Idempotent schema. Runs on every boot. Columns use camelCase so rows map straight to the app's types. */
+/** An update was asked for with no fields to change. Answered as 422 "Nothing to change." (routes.ts onError). */
+export class NothingToChange extends Error {
+  constructor() { super('Nothing to change.'); }
+}
+
+/**
+ * The "set ..." part of an update, from a patch object: update t set ${setFields(patch)} where ...
+ * An empty patch is the caller's mistake, not a server error: it throws NothingToChange instead of sending
+ * SQL that cannot run.
+ */
+export function setFields(patch: Record<string, unknown>) {
+  if (!Object.keys(patch).length) throw new NothingToChange();
+  return sql(patch);
+}
+
 export async function migrate() {
   await sql.unsafe(`
   create table if not exists companies (

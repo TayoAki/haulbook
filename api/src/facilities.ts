@@ -2,7 +2,7 @@
 // A load's pickup, stops and delivery point at facilities; the same address is the same facility on later loads,
 // so the office fixes a pin once. Pins come from the geocoder (HERE, the same adapter as truck miles), the office,
 // or a driver's first good "I'm here" fix. A failed geocode never blocks booking: the facility has no pin yet.
-import { id, row, rows, sql } from './db';
+import { id, row, rows, sql, setFields } from './db';
 import { ProviderDown, geocodeAddress } from './mileage';
 import { DEFAULT_RULES, type StopPlace } from './visits';
 
@@ -110,7 +110,7 @@ export async function updateFacility(companyId: string, facilityId: string, b: a
     const pin = opts.geocode ? await pinFor(companyId, address) : { lat: null, lng: null, source: null, error: null };
     Object.assign(patch, { address, addressKey: key, lat: pin.lat, lng: pin.lng, source: pin.source, geocodeError: pin.error });
   }
-  const [r] = await sql`update facilities set ${sql(patch)} where id = ${facilityId} returning *`;
+  const [r] = await sql`update facilities set ${setFields(patch)} where id = ${facilityId} returning *`;
   return row<Facility>(r);
 }
 
@@ -137,7 +137,7 @@ export async function linkLoadFacilities(companyId: string, loadId: string, b: a
     const f = a ? await matchOrCreate(companyId, { address: a, name: b[`${end}FacilityName`] }, opts) : null;
     patch[`${end}FacilityId`] = f?.id ?? null;
   }
-  if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${loadId} and "companyId" = ${companyId}`;
+  if (Object.keys(patch).length) await sql`update loads set ${setFields(patch)} where id = ${loadId} and "companyId" = ${companyId}`;
   if (Array.isArray(b.stops) && b.stops.some((s: any) => s && ('address' in s || 'facilityId' in s))) {
     const [l] = await sql`select stops from loads where id = ${loadId}`;
     const stops: any[] = (typeof l.stops === 'string' ? JSON.parse(l.stops) : l.stops) ?? [];

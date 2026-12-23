@@ -10,7 +10,7 @@
 // Nothing here moves money and nothing changes a card (no limits, no locking): HaulBook only reads purchases.
 import { toCsv } from './csv';
 import { createHash } from 'node:crypto';
-import { id, json, rows, sql } from './db';
+import { id, json, rows, sql, setFields } from './db';
 import { IftaError, assertOpen, cleanFuel, companyTz, fuelOut, importFuel, localDay, missingFields, parseFuelCsv, type FuelInput, type FuelMapping } from './fuel';
 import { isIftaFuel, parseQuarter } from './ifta-worksheet';
 import { addDeduction, removeDeduction } from './settlements';
@@ -133,7 +133,7 @@ export async function patchCard(companyId: string, cardId: string, b: any) {
   if ('last4' in b || 'provider' in b) throw new CardError(422, 'To change the card number, deactivate this card and add the new one.');
   if (Object.keys(patch).length) {
     try {
-      await sql`update fuel_cards set ${sql(patch)} where id = ${cardId}`;
+      await sql`update fuel_cards set ${setFields(patch)} where id = ${cardId}`;
     } catch (e) {
       if (/unique|duplicate/i.test(String((e as Error).message))) throw new CardError(409, `Another active ${PROVIDER_LABEL[cur.provider]} card ends in ${cur.last4}. Deactivate it first.`);
       throw e;
@@ -212,7 +212,7 @@ async function rematchCard(companyId: string, card: FuelCard) {
       const open = await assertOpen(companyId, localDay(at, tz)).then(() => true, () => false);
       if (open) Object.assign(patch, { status: 'confirmed', reviewedAt: new Date().toISOString() });
     }
-    await sql`update fuel_purchases set ${sql(patch)} where id = ${f.id}`;
+    await sql`update fuel_purchases set ${setFields(patch)} where id = ${f.id}`;
   }
   await deductFor(companyId, list.map((f: any) => f.id));
   return list.length;

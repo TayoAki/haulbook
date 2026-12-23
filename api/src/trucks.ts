@@ -2,7 +2,7 @@
 // A truck has a unit number, VIN, plate, fuel type, IFTA flag, ELD link and a routing profile.
 // Drivers are assigned to a truck by date (truck_assignments); a load stores the truck it ran on.
 // The old free-text "truck" on the driver still works: it is kept in step with the assignment.
-import { id, row, rows, sql } from './db';
+import { id, row, rows, sql, setFields } from './db';
 
 export class TruckError extends Error {
   constructor(public status: 404 | 409 | 422, message: string) {
@@ -183,7 +183,7 @@ export async function updateTruck(companyId: string, truckId: string, b: any) {
   const t = cleanTruck(b, true);
   if (t.active === true && !cur.active) await uniqueOk(companyId, { unit: t.unit ?? cur.unit, vin: t.vin ?? cur.vin }, truckId);
   else await uniqueOk(companyId, t, truckId);
-  if (Object.keys(t).length) await sql`update trucks set ${sql(t)} where id = ${truckId}`;
+  if (Object.keys(t).length) await sql`update trucks set ${setFields(t)} where id = ${truckId}`;
   if (t.active === false) {
     // A truck taken out of service has no drivers.
     const ds = await sql`select "driverId" from truck_assignments where "truckId" = ${truckId} and "endsAt" is null`;

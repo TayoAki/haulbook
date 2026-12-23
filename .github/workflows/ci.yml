@@ -1,0 +1,101 @@
+# The gate before production: every push and pull request runs the API tests, both typechecks, the app's lint and its
+# logic tests. Railway can be told to wait for this before it deploys (service Settings > "Wait for CI").
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API tests and typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hb
+          POSTGRES_PASSWORD: hb
+          POSTGRES_DB: haulbook_fint
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hb -d haulbook_fint"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install API packages
+        working-directory: api
+        run: bun install --frozen-lockfile
+      - name: Typecheck the API (source, scripts and tests)
+        working-directory: api
+        run: bun run typecheck
+      # scripts/test-env.sh starts the API with every feature switched on against fake partners (no real keys).
+      # The first server creates the database tables; the other two start once it answers.
+      - name: Start the test servers
+        run: |
+          wait_for() {
+            for i in $(seq 1 90); do
+              curl -sf "http://127.0.0.1:$1/v1/health" > /dev/null && return 0
+              sleep 1
+            done
+            echo "The API on port $1 did not start."
+            return 1
+          }
+          ./scripts/test-env.sh api > api.log 2>&1 &
+          wait_for 3290
+          ./scripts/test-env.sh plans-api > plans-api.log 2>&1 &
+          ./scripts/test-env.sh open-api > open-api.log 2>&1 &
+          wait_for 3390
+          wait_for 3490
+      - name: API tests
+        run: ./scripts/test-env.sh test
+      - name: Plan tests
+        run: ./scripts/test-env.sh plans-test
+      - name: Open sign-up tests
+        run: ./scripts/test-env.sh open-test
+      - name: Server logs, when a step failed
+        if: failure()
+        run: tail -n 150 api.log plans-api.log open-api.log || true
+
+  app:
+    name: App typecheck, lint and logic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install app packages
+        working-directory: app
+        run: npm ci
+      # The app's logic tests also import the server's code, to check that both sides agree.
+      - name: Install API packages
+        working-directory: api
+        run: bun install --frozen-lockfile
+      - name: Typecheck the app
+        working-directory: app
+        run: npm run typecheck
+      - name: Lint the app
+        working-directory: app
+        run: npm run lint
+      - name: App logic tests
+        working-directory: app
+        run: npm test

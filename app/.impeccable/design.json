@@ -1,0 +1,522 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T16:21:27.411938Z",
+  "title": "Design System: HaulBook",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#F4F2EE",
+        "tonalRamp": [
+          "#2B2821",
+          "#4D4432",
+          "#6C6046",
+          "#8B7B5A",
+          "#AB9C7D",
+          "#C7BDA8",
+          "#E1DBD1",
+          "#F4F3F1"
+        ]
+      },
+      "card-white": {
+        "role": "neutral",
+        "displayName": "Card White",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#262626",
+          "#404040",
+          "#595959",
+          "#737373",
+          "#949494",
+          "#B8B8B8",
+          "#D9D9D9",
+          "#F2F2F2"
+        ]
+      },
+      "paper-shade": {
+        "role": "neutral",
+        "displayName": "Paper Shade",
+        "canonical": "#EFECE6",
+        "tonalRamp": [
+          "#2B2821",
+          "#4E4432",
+          "#6D6046",
+          "#8C7B5A",
+          "#AB9C7C",
+          "#C7BDA8",
+          "#E1DCD0",
+          "#F4F3F1"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#16181D",
+        "tonalRamp": [
+          "#232529",
+          "#373C48",
+          "#4D5466",
+          "#636C82",
+          "#858EA3",
+          "#AEB3C1",
+          "#D4D6DE",
+          "#F1F2F3"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Ink Soft",
+        "canonical": "#4A4F59",
+        "tonalRamp": [
+          "#242628",
+          "#3A3E46",
+          "#515761",
+          "#686F7D",
+          "#8A919E",
+          "#B1B5BE",
+          "#D5D8DC",
+          "#F2F2F3"
+        ]
+      },
+      "ink-quiet": {
+        "role": "neutral",
+        "displayName": "Ink Quiet",
+        "canonical": "#666B74",
+        "tonalRamp": [
+          "#252628",
+          "#3C3F44",
+          "#54585F",
+          "#6B717A",
+          "#8D929B",
+          "#B3B6BC",
+          "#D6D8DB",
+          "#F2F2F3"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#E2DED6",
+        "tonalRamp": [
+          "#2A2822",
+          "#4B4335",
+          "#695E4A",
+          "#86795F",
+          "#A69A82",
+          "#C4BCAB",
+          "#DFDBD2",
+          "#F4F3F1"
+        ]
+      },
+      "safety-orange": {
+        "role": "primary",
+        "displayName": "Safety Orange",
+        "canonical": "#E8590C",
+        "tonalRamp": [
+          "#3B2012",
+          "#792F06",
+          "#AA4109",
+          "#DA540B",
+          "#F47733",
+          "#F8A477",
+          "#FBCEB6",
+          "#F9F0EB"
+        ]
+      },
+      "safety-orange-strong": {
+        "role": "primary",
+        "displayName": "Safety Orange Strong",
+        "canonical": "#CC4E0B",
+        "tonalRamp": [
+          "#3B2012",
+          "#792E07",
+          "#A94109",
+          "#DA530C",
+          "#F47734",
+          "#F8A478",
+          "#FBCEB6",
+          "#F9F0EB"
+        ]
+      },
+      "safety-orange-ink": {
+        "role": "primary",
+        "displayName": "Safety Orange Ink",
+        "canonical": "#B74609",
+        "tonalRamp": [
+          "#3B2011",
+          "#7A2E06",
+          "#AA4108",
+          "#DB540B",
+          "#F57733",
+          "#F8A477",
+          "#FBCEB6",
+          "#F9F0EB"
+        ]
+      },
+      "orange-wash": {
+        "role": "primary",
+        "displayName": "Orange Wash",
+        "canonical": "#FDE9DD",
+        "tonalRamp": [
+          "#3B2112",
+          "#783207",
+          "#A9450A",
+          "#D9590D",
+          "#F37C35",
+          "#F7A878",
+          "#FBD0B7",
+          "#F9F1EB"
+        ]
+      },
+      "cab-navy": {
+        "role": "secondary",
+        "displayName": "Cab Navy",
+        "canonical": "#1B2A41",
+        "tonalRamp": [
+          "#1D2430",
+          "#253A5A",
+          "#34517E",
+          "#4369A2",
+          "#688BC0",
+          "#9AB1D5",
+          "#C9D5E9",
+          "#EFF2F5"
+        ]
+      },
+      "go-green": {
+        "role": "status",
+        "displayName": "Go Green",
+        "canonical": "#1C7C44",
+        "tonalRamp": [
+          "#183524",
+          "#176839",
+          "#219250",
+          "#2ABB67",
+          "#50D889",
+          "#8BE5B0",
+          "#C1F1D5",
+          "#EDF7F1"
+        ]
+      },
+      "green-wash": {
+        "role": "status",
+        "displayName": "Green Wash",
+        "canonical": "#E1F3E8",
+        "tonalRamp": [
+          "#1C3024",
+          "#245B3A",
+          "#337F51",
+          "#42A468",
+          "#66C28A",
+          "#99D6B1",
+          "#C8E9D5",
+          "#EFF6F2"
+        ]
+      },
+      "caution-amber": {
+        "role": "status",
+        "displayName": "Caution Amber",
+        "canonical": "#966319",
+        "tonalRamp": [
+          "#372916",
+          "#6D4812",
+          "#996519",
+          "#C58221",
+          "#E0A247",
+          "#EBC185",
+          "#F4DEBD",
+          "#F8F3ED"
+        ]
+      },
+      "amber-wash": {
+        "role": "status",
+        "displayName": "Amber Wash",
+        "canonical": "#FBF0D9",
+        "tonalRamp": [
+          "#392D14",
+          "#73520C",
+          "#A27311",
+          "#D09416",
+          "#EBB33D",
+          "#F1CC7E",
+          "#F8E4BA",
+          "#F8F4EC"
+        ]
+      },
+      "stop-red": {
+        "role": "status",
+        "displayName": "Stop Red",
+        "canonical": "#C2362B",
+        "tonalRamp": [
+          "#351A18",
+          "#681D17",
+          "#922920",
+          "#BC342A",
+          "#D85A50",
+          "#E5918A",
+          "#F1C4C0",
+          "#F7EEED"
+        ]
+      },
+      "red-wash": {
+        "role": "status",
+        "displayName": "Red Wash",
+        "canonical": "#FBE3E0",
+        "tonalRamp": [
+          "#381815",
+          "#71190F",
+          "#9E2414",
+          "#CB2E1A",
+          "#E75441",
+          "#EF8D81",
+          "#F6C2BB",
+          "#F8EEEC"
+        ]
+      },
+      "info-blue": {
+        "role": "status",
+        "displayName": "Info Blue",
+        "canonical": "#2457C5",
+        "tonalRamp": [
+          "#162036",
+          "#14306C",
+          "#1C4397",
+          "#2356C2",
+          "#4A79DE",
+          "#86A6E9",
+          "#BECFF3",
+          "#EDF0F8"
+        ]
+      },
+      "blue-wash": {
+        "role": "status",
+        "displayName": "Blue Wash",
+        "canonical": "#E2EAFB",
+        "tonalRamp": [
+          "#152038",
+          "#0F2E70",
+          "#16419D",
+          "#1C53CA",
+          "#4377E5",
+          "#82A4EE",
+          "#BCCEF6",
+          "#ECF0F8"
+        ]
+      },
+      "switch-off": {
+        "role": "neutral",
+        "displayName": "Switch Off",
+        "canonical": "#8C877D",
+        "tonalRamp": [
+          "#282725",
+          "#44413C",
+          "#5F5B54",
+          "#7A756C",
+          "#9A968D",
+          "#BCB9B3",
+          "#DBDAD6",
+          "#F3F2F2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The screen name, one per screen."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section heads, panel titles, money totals."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card titles and the driver's next appointment."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Rows, descriptions, values."
+      },
+      "secondary": {
+        "displayName": "Secondary",
+        "purpose": "The quiet line under a title."
+      },
+      "section-label": {
+        "displayName": "Section Label",
+        "purpose": "Uppercase section headings."
+      },
+      "tag": {
+        "displayName": "Tag",
+        "purpose": "Status pills."
+      },
+      "pickup-number": {
+        "displayName": "Pickup Number",
+        "purpose": "The driver's pickup number on the navy card."
+      }
+    },
+    "shadows": [
+      {
+        "name": "segmented-thumb",
+        "value": "0 1px 3px rgba(0,0,0,0.08)",
+        "purpose": "Selected option in a segmented control."
+      },
+      {
+        "name": "switch-knob",
+        "value": "0 1px 2px rgba(0,0,0,0.18)",
+        "purpose": "Switch knob."
+      },
+      {
+        "name": "paper-thumb",
+        "value": "0 2px 4px rgba(0,0,0,0.06)",
+        "purpose": "Scanned page thumbnails."
+      },
+      {
+        "name": "side-panel",
+        "value": "0 0 24px rgba(0,0,0,0.15)",
+        "purpose": "Billing packet panel edge."
+      }
+    ],
+    "motion": [
+      {
+        "name": "fade",
+        "value": "platform default fade",
+        "purpose": "Modals and the tour; no custom motion system."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide",
+        "value": "900px"
+      }
+    ],
+    "focusRing": {
+      "value": "2px solid #E8590C, offset 2px",
+      "purpose": "Keyboard focus on the web (focus-visible only)."
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one orange action in an area: Book a load, Send packets.",
+      "html": "<button class=\"ds-btn-primary\">Send 3 packets · $9,840</button>",
+      "css": ".ds-btn-primary{font:700 16px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff;background:#CC4E0B;border:1px solid #CC4E0B;border-radius:12px;height:50px;padding:0 18px;cursor:pointer}.ds-btn-primary:hover{background:#B74609}.ds-btn-primary:active{opacity:.85}.ds-btn-primary:focus-visible{outline:2px solid #E8590C;outline-offset:2px}"
+    },
+    {
+      "name": "Dark Button",
+      "kind": "button",
+      "refersTo": "button-dark",
+      "description": "A primary step that isn't money, mostly on driver screens.",
+      "html": "<button class=\"ds-btn-dark\">Loaded, I've picked up</button>",
+      "css": ".ds-btn-dark{font:700 16px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff;background:#1B2A41;border:1px solid #1B2A41;border-radius:12px;height:50px;padding:0 18px;cursor:pointer}.ds-btn-dark:active{opacity:.85}.ds-btn-dark:focus-visible{outline:2px solid #E8590C;outline-offset:2px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Everything that isn't the main action.",
+      "html": "<button class=\"ds-btn-secondary\">Preview PDF</button>",
+      "css": ".ds-btn-secondary{font:700 16px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#16181D;background:#fff;border:1px solid #E2DED6;border-radius:12px;height:50px;padding:0 18px;cursor:pointer}.ds-btn-secondary:hover{background:#EFECE6}.ds-btn-secondary:focus-visible{outline:2px solid #E8590C;outline-offset:2px}"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Filters that double as a legend, with counts.",
+      "html": "<div class=\"ds-chips\"><button class=\"ds-chip ds-on\">All 4</button><button class=\"ds-chip\">Moving 1</button><button class=\"ds-chip\">Not updating 1</button></div>",
+      "css": ".ds-chips{display:flex;gap:8px}.ds-chip{font:600 14px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#4A4F59;background:#fff;border:1px solid #E2DED6;border-radius:999px;padding:9px 12px;cursor:pointer}.ds-chip.ds-on{background:#1B2A41;border-color:#1B2A41;color:#fff}.ds-chip:focus-visible{outline:2px solid #E8590C;outline-offset:2px}"
+    },
+    {
+      "name": "Card with Rows",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "White form on the paper: rows divided by hairlines.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-row\"><div><b>Pickup · Houston, TX</b><span>#SF-48377 · Marcus Reed</span></div><i>›</i></div><div class=\"ds-row\"><div><b>Delivery · St. Louis, MO</b><span>#PL-3322 · Luis Ortega</span></div><i>›</i></div></div>",
+      "css": ".ds-card{background:#fff;border:1px solid #E2DED6;border-radius:16px;padding:0 14px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}.ds-row{display:flex;align-items:center;justify-content:space-between;padding:13px 0}.ds-row+.ds-row{border-top:1px solid #E2DED6}.ds-row b{display:block;font:700 15px/21px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#16181D}.ds-row span{font:400 13px/18px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#666B74}.ds-row i{font-style:normal;color:#666B74}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text field with its label above.",
+      "html": "<label class=\"ds-field\">Carrier name (on invoices)<input value=\"Reed Transport LLC\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:6px;font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#4A4F59}.ds-field input{font:400 16px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#16181D;background:#fff;border:1px solid #E2DED6;border-radius:12px;height:48px;padding:0 12px}.ds-field input:focus-visible{outline:2px solid #E8590C;outline-offset:2px}"
+    },
+    {
+      "name": "Status Tags",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "Status always in a word, on its wash.",
+      "html": "<div class=\"ds-tags\"><span class=\"ds-tag ds-g\">Ready to send</span><span class=\"ds-tag ds-a\">Needs you</span><span class=\"ds-tag ds-r\">Missing</span><span class=\"ds-tag ds-b\">Sample data</span></div>",
+      "css": ".ds-tags{display:flex;gap:6px}.ds-tag{font:700 12px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;border-radius:999px;padding:3px 8px}.ds-g{color:#1C7C44;background:#E1F3E8}.ds-a{color:#966319;background:#FBF0D9}.ds-r{color:#C2362B;background:#FBE3E0}.ds-b{color:#2457C5;background:#E2EAFB}"
+    },
+    {
+      "name": "Pickup Number Card",
+      "kind": "custom",
+      "refersTo": "pickup-number-card",
+      "description": "The driver's pickup number, readable at arm's length.",
+      "html": "<div class=\"ds-pu\"><span>Pickup number</span><b>PU 55210</b></div>",
+      "css": ".ds-pu{background:#1B2A41;border-radius:16px;padding:14px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}.ds-pu span{display:block;font:400 13px/18px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:rgba(255,255,255,.78)}.ds-pu b{font:800 30px/1.2 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;letter-spacing:1.5px;color:#fff;font-variant-numeric:tabular-nums}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Dispatch Clipboard",
+    "overview": "HaulBook looks like a well-kept dispatch clipboard: a warm paper surface with crisp white forms clipped to it, filled in with plain dark ink. Every screen is a form or a list a carrier already knows (a load sheet, an invoice packet, a week board), so the design never asks for attention it hasn't earned. Safety orange is the highlighter: it marks the one thing to do next, and nothing else.\n\nThe office uses it at a desk all day, so it stays calm and dense enough to scan. Drivers use it in a cab, often gloved or in a hurry, so their screens get bigger type, one primary button and the pickup number in letters you can read at arm's length. Both are the same clipboard: same paper, same ink, same orange.\n\nIt is not a glossy SaaS dashboard: no gradients, no glass, no hero metrics with sparklines, no decorative illustration. Numbers that matter (money, miles, counts) are shown plainly and lined up.",
+    "keyCharacteristics": [
+      "Warm paper background, white cards with hairline borders, flat.",
+      "Dark ink text in three strengths; secondary text still reads at 4.5:1.",
+      "Safety orange only for the next action, the current place and live status; navy for the sidebar, selected chips and the driver's pickup-number card.",
+      "Status in four plain colours (green done, amber needs you, red blocked, blue info), always with words.",
+      "Money first: totals in the headline, tabular numerals, one number per tile."
+    ],
+    "rules": [
+      {
+        "name": "The Highlighter Rule",
+        "body": "Safety orange marks the single next action or the current place. If two orange things compete on one screen, one of them is wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Three Oranges Rule",
+        "body": "Bright orange for marks, strong orange for fills behind white text, ink orange for words. Never put white text on bright orange or orange text in bright orange.",
+        "section": "colors"
+      },
+      {
+        "name": "The Words-With-Colour Rule",
+        "body": "A status colour never stands alone: every tag, banner and dot carries a word (\"Missing\", \"Not updating\", \"Ready to send\").",
+        "section": "colors"
+      },
+      {
+        "name": "The One-Number Rule",
+        "body": "A stat tile shows one number big (the dollars or the count), and the rest goes in its label. \"$4,760 / 2 ready to invoice\", never \"2 · $4,760\".",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Money Rule",
+        "body": "Money, miles and counts that line up in tiles, headers and totals use tabular numerals.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Clipboard Rule",
+        "body": "Cards don't float. If something needs to stand out, give it a border, a wash or a word, not a shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep one orange action per screen area and make it say what it does.",
+      "**Do** use Ink Quiet (#666B74), not lighter greys, for secondary text.",
+      "**Do** put white text only on Safety Orange Strong (#CC4E0B), Cab Navy, Go Green or Stop Red.",
+      "**Do** say what's missing and what to do next, in carrier words (rate con, POD, packet).",
+      "**Do** keep driver screens at 15px body or larger, with one footer button.",
+      "**Do** give every status colour a word."
+    ],
+    "donts": [
+      "**Don't** put white text on bright Safety Orange (#E8590C), or use it for words.",
+      "**Don't** add shadows to cards, gradients, glass or glow.",
+      "**Don't** use a coloured bar down one side of a card to show state; use a full border, a wash or a tag.",
+      "**Don't** float buttons over content on phones (the Feedback link lives in the page flow).",
+      "**Don't** show a faded, disabled button when the fix is a step the user can take; say the step.",
+      "**Don't** go below 11px text, or below 3:1 for controls like switches and checkboxes."
+    ]
+  }
+}
