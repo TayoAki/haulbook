@@ -42,7 +42,8 @@ jobs:
         working-directory: api
         run: bun run typecheck
       # scripts/test-env.sh starts the API with every feature switched on against fake partners (no real keys).
-      # The first server creates the database tables; the other two start once it answers.
+      # Each server checks the database tables when it starts, so they start one after another: two doing that
+      # at the same moment can lock each other out.
       - name: Start the test servers
         run: |
           wait_for() {
@@ -56,8 +57,8 @@ jobs:
           ./scripts/test-env.sh api > api.log 2>&1 &
           wait_for 3290
           ./scripts/test-env.sh plans-api > plans-api.log 2>&1 &
-          ./scripts/test-env.sh open-api > open-api.log 2>&1 &
           wait_for 3390
+          ./scripts/test-env.sh open-api > open-api.log 2>&1 &
           wait_for 3490
       - name: API tests
         run: ./scripts/test-env.sh test
