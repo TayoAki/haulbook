@@ -18,7 +18,7 @@ async function fleet() {
   const d = await call('POST', '/drivers', office, { name: 'Dee Driver', phone, pin: '123456' });
   const driver = (await call('POST', '/auth/driver/login', '', { phone, pin: '123456' })).json.token as string;
   const broker = await call('POST', '/brokers', office, { name: `Broker ${rnd()}`, email: 'ap@broker.example' });
-  const load = await call('POST', '/loads', office, { loadNumber: `F${rnd()}`, brokerId: broker.json.id, driverId: d.json.id, pickupCity: 'Dallas, TX', pickupAt: new Date(Date.now() - 864e5).toISOString(), deliveryCity: 'Tulsa, OK', deliveryAt: new Date().toISOString(), rate: 1000 });
+  const load = await call('POST', '/loads', office, { loadNumber: `F${rnd()}`, brokerId: broker.json.id, driverId: d.json.id, pickupCity: 'Bozeman, MT', pickupAt: new Date(Date.now() - 864e5).toISOString(), deliveryCity: 'Billings, MT', deliveryAt: new Date().toISOString(), rate: 1000 });
   expect(load.status).toBe(201);
   return { office, driver, driverId: d.json.id as string, brokerId: broker.json.id as string, loadId: load.json.id as string };
 }

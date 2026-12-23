@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import catalogFile from '../pricing/catalog.json';
 import { freshness, motion, pickPosition, truckStatus, encodePolyline } from '../src/truck-status';
+import { placeName } from '../src/truck-map';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const ROOT = API.replace(/\/v1$/, '');
@@ -83,6 +84,14 @@ const truckOf = async (office: string, unit: string) => (await call('GET', '/tru
 const pt = (lat: number, lng: number, msAgo: number, extra: Record<string, unknown> = {}) => ({ at: ago(msAgo), lat, lng, accuracyM: 12, ...extra });
 
 describe('best-available source and status (pure)', () => {
+  test('a cached place is named the usual way, with or without a label from the map service', () => {
+    expect(placeName(null, 'memphis, tn')).toBe('Memphis, TN');
+    expect(placeName('', 'fort worth, tx')).toBe('Fort Worth, TX');
+    expect(placeName(undefined, 'winston-salem, nc')).toBe('Winston-Salem, NC');
+    expect(placeName(null, 'st. louis, mo')).toBe('St. Louis, MO');
+    expect(placeName('Memphis, TN, United States', 'memphis, tn')).toBe('Memphis, TN');
+    expect(placeName('Laredo, Texas', 'laredo, tx')).toBe('Laredo, Texas');
+  });
   const now = Date.parse('2026-12-11T18:00:00Z');
   const at = (min: number) => new Date(now - min * M).toISOString();
   const eld = { at: at(2), lat: 35, lng: -90 }, phone = { at: at(1), lat: 35.1, lng: -90.1 };

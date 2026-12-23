@@ -30,7 +30,7 @@ async function company() {
 }
 async function load(office: string) {
   const broker = await call('POST', '/brokers', office, { name: `Broker ${rnd()}`, email: 'ap@broker.example' });
-  const r = await call('POST', '/loads', office, { loadNumber: `H${rnd()}`, brokerId: broker.json.id, pickupCity: 'Dallas, TX', pickupAt: new Date().toISOString(), deliveryCity: 'Tulsa, OK', deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1000 });
+  const r = await call('POST', '/loads', office, { loadNumber: `H${rnd()}`, brokerId: broker.json.id, pickupCity: 'Bozeman, MT', pickupAt: new Date().toISOString(), deliveryCity: 'Billings, MT', deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1000 });
   expect(r.status).toBe(201);
   return r.json.id as string;
 }

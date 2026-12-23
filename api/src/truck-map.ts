@@ -157,12 +157,25 @@ export async function nearestCity(lat: number, lng: number, o: { companyId?: str
   }
 }
 
+/**
+ * A cached place's name for people. Its label when the map service gave one; otherwise its key, which is stored
+ * in lower case ("memphis, tn"), written the usual way: "Memphis, TN".
+ */
+export function placeName(label: unknown, key: unknown): string {
+  const given = typeof label === 'string' ? label.trim() : '';
+  if (given) return given.replace(/,\s*(United States|USA)$/i, '');
+  return String(key ?? '').split(',').map((part, i) => {
+    const t = part.trim();
+    return i > 0 && /^[a-z]{2}$/i.test(t) ? t.toUpperCase() : t.replace(/(^|[\s-])[a-z]/g, (c) => c.toUpperCase());
+  }).filter(Boolean).join(', ');
+}
+
 async function knownPlace(lat: number, lng: number) {
   const cand = await sql`select key, label, lat, lng from places where lat between ${lat - 1} and ${lat + 1} and lng between ${lng - 1.3} and ${lng + 1.3} limit 500`;
   let best: { name: string; d: number } | null = null;
   for (const c of cand) {
     const d = ts.distanceM({ lat, lng }, { lat: Number(c.lat), lng: Number(c.lng) }) / 1609.344;
-    if (d <= 60 && (!best || d < best.d)) best = { name: String(c.label || c.key).replace(/,\s*(United States|USA)$/i, ''), d };
+    if (d <= 60 && (!best || d < best.d)) best = { name: placeName(c.label, c.key), d };
   }
   return best ? { name: best.name, miles: Math.round(best.d) } : null;
 }
