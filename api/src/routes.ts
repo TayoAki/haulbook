@@ -5,6 +5,9 @@ import { AiUnavailable, checkPod, classifyDocument, readRateCon } from './ai';
 import { checkSecret, clearTries, endSessions, hashSecret, issueToken, lockedFor, normPhone, noteFail, officeOnly, PIN_HELP, PIN_RULE, requireAuth, takeTry, wrongTry, type Env } from './auth';
 import { bodyLimits, perAddress } from './limits';
 import { fileHeaders, sniffType, UPLOAD_KINDS } from './filetype';
+import * as usage from './usage';
+import { makeToken, markConfirmed, takeToken } from './confirm';
+import { sendConfirmation, sendInvitation } from './confirm-mail';
 import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
@@ -90,6 +93,7 @@ api.onError((err, c) => {
   if (err instanceof esign.EsignError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
+  if (err instanceof usage.UsageStop) return c.json({ ...bad(err.message), ...(err instanceof usage.UsageLimit ? { limit: err.kind } : { confirmEmail: true }) }, err.status);
   const trk = tracking.trackingErrorStatus(err);
   if (trk) return c.json(bad((err as Error).message), trk);
   const gs = gps.gpsErrorStatus(err);
@@ -221,20 +225,28 @@ publicAccountRoutes(api);
 api.post('/auth/setup', setupLimit, async (c) => {
   // use: "track" = Track plan trial (tracking only), anything else = the full office on the catalog's trial plan.
   const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string }>();
-  if (!env.openSignup && (!env.setupKey || b.setupKey !== env.setupKey)) return c.json(bad('Setup key is wrong.'), 403);
+  // The setup key is HaulBook's own invitation: a company made with it is trusted as it is. A company that signs
+  // itself up (open sign-up, no key) confirms its email before HaulBook sends email or reads documents for it.
+  const invited = !!env.setupKey && b.setupKey === env.setupKey;
+  if (!env.openSignup && !invited) return c.json(bad('Setup key is wrong.'), 403);
   if (!b.companyName?.trim() || !b.email?.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
   const email = b.email.trim().toLowerCase();
+  // An invitation nobody accepted does not hold the address: the person can still set up their own company.
+  await sql`update users set email = null, active = false where email = ${email} and role = 'office' and "passwordHash" is null and "emailVerifiedAt" is null`;
   const [exists] = await sql`select 1 from users where email = ${email}`;
-  if (exists) return c.json(bad('That email already has an account.'), 409);
+  if (exists) return c.json(bad('That email already has an account. Use "Forgot password?" on the sign-in screen to get in.'), 409);
+  const confirmed = invited || !has.email();
   const companyId = id('co');
   const userId = id('u');
   const factorName = typeof b.factorName === 'string' ? b.factorName.trim().slice(0, 80) : '';
   await sql`insert into companies (id, name, "mcNumber", settings) values (${companyId}, ${b.companyName.trim()}, ${b.mcNumber ?? ''}, ${json({ ...defaultSettings(), factorName })}::jsonb)`;
-  await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${userId}, ${companyId}, 'office', ${b.name?.trim() || 'Office'}, ${email}, ${await hashSecret(b.password)})`;
+  await sql`insert into users (id, "companyId", role, name, email, "passwordHash", "emailVerifiedAt") values (${userId}, ${companyId}, 'office', ${b.name?.trim() || 'Office'}, ${email}, ${await hashSecret(b.password)}, ${confirmed ? new Date() : null})`;
   await plans.startTrial(companyId, b.use === 'track' ? 'track' : undefined);
   await truckMap.afterSignup(companyId, b.use);
   const sample = b.sampleData ? await seedSample(companyId) : undefined;
-  return c.json({ token: await issueToken({ userId, companyId, role: 'office' }), user: { id: userId, name: b.name, role: 'office' }, sample });
+  // The account works either way; a failed email can be sent again from the app.
+  if (!confirmed) await sendConfirmation({ id: userId, name: b.name?.trim() || 'Office', email }).catch((e) => console.error('confirmation email failed', e));
+  return c.json({ token: await issueToken({ userId, companyId, role: 'office' }), user: { id: userId, name: b.name, role: 'office' }, sample, emailConfirmed: confirmed });
 });
 
 api.post('/auth/office/login', signInLimit, async (c) => {
@@ -319,10 +331,7 @@ api.post('/auth/password/forgot', resetLimit, async (c) => {
   if (!has.email()) return c.json(bad('Password reset by email isn\'t turned on yet. Contact HaulBook support.'), 501);
   const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
   if (u) {
-    const token = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('base64url');
-    const hash = new Bun.CryptoHasher('sha256').update(token).digest('hex');
-    await sql`insert into password_resets ("tokenHash", "userId", "expiresAt") values (${hash}, ${u.id}, now() + interval '1 hour')`;
-    const link = `${env.publicUrl}/v1/auth/password/reset?token=${token}`;
+    const link = `${env.publicUrl}/v1/auth/password/reset?token=${await makeToken(u.id, 'reset', 1)}`;
     await mail.send({ kind: 'reset', to: [email.trim().toLowerCase()], subject: 'Reset your HaulBook password', html: `<p>Hi ${escapeHtml(u.name)},</p><p><a href="${link}">Choose a new password</a>. The link works for one hour.</p><p>If you didn't ask for this, ignore this email.</p>` });
   }
   return c.json({ ok: true });
@@ -340,14 +349,38 @@ api.post('/auth/password/reset', perAddress('password-reset-use', 20, 60), async
   const token = String(b.token ?? ''), password = String(b.password ?? '');
   const fail = (m: string, st: 400 | 422 = 400) => (isForm ? c.html(resetPage(token, m), st) : c.json(bad(m), st));
   if (password.length < 8) return fail('Use at least 8 characters.', 422);
-  const hash = new Bun.CryptoHasher('sha256').update(token).digest('hex');
-  const [r] = await sql`update password_resets set used = true where "tokenHash" = ${hash} and not used and "expiresAt" > now() returning "userId"`;
+  // A reset link, or the invitation for an office login a colleague added.
+  const r = await takeToken(token, ['reset', 'invite']);
   if (!r) return fail('This link has expired or was already used. Ask for a new one.');
   await sql`update users set "passwordHash" = ${await hashSecret(password)} where id = ${r.userId}`;
+  // The link came by email: the address is proven.
+  await markConfirmed(r.userId);
   // A new password signs every device out, and a login locked by wrong tries works again.
   await endSessions(r.userId);
   await clearTries(r.userId);
   return isForm ? c.html('<body style="font:17px system-ui;text-align:center;padding:60px"><h2>Password saved</h2><p>Go back to HaulBook and sign in.</p>') : c.json({ ok: true });
+});
+
+const confirmPage = (title: string, body: string) => `<!doctype html><meta name=viewport content="width=device-width"><title>${escapeHtml(title)}</title>
+<body style="font:17px system-ui;max-width:420px;margin:60px auto;padding:0 20px;text-align:center"><h2>${escapeHtml(title)}</h2><p>${escapeHtml(body)}</p></body>`;
+
+/** The link in the confirmation email. */
+api.get('/auth/email/confirm', perAddress('email-confirm', 30, 60), async (c) => {
+  const r = await takeToken(c.req.query('token') ?? '', ['confirm']);
+  if (!r) return c.html(confirmPage('This link has expired or was already used', 'If your email is not confirmed yet, send a new link from the banner on Home in HaulBook.'), 400);
+  await markConfirmed(r.userId);
+  return c.html(confirmPage('Email confirmed', 'Email sending and document reading are on. Go back to HaulBook.'));
+});
+
+/** Send the confirmation email again (the banner on Home). */
+api.post('/auth/email/resend', resetLimit, requireAuth, async (c) => {
+  const s = c.get('session');
+  if (!has.email()) return c.json(bad("Email isn't turned on yet on this server."), 501);
+  const [u] = await sql`select id, name, email, "emailVerifiedAt" from users where id = ${s.userId} and role = 'office'`;
+  if (!u?.email) return c.json(bad('This login has no email address.'), 422);
+  if (u.emailVerifiedAt) return c.json({ ok: true, confirmed: true });
+  await sendConfirmation(u);
+  return c.json({ ok: true, confirmed: false, sentTo: u.email });
 });
 
 /** Demo logins: one tap, no password, demo company only. */
@@ -834,7 +867,13 @@ async function recheckPages(docId: string) {
 /** Sort an "other" scan by type (Jev, from the phone's text), then check a POD (Jev on the image, vision model if unsure). */
 async function documentChecks(docId: string, type: string, pages: { key: string; contentType: string }[], ocrText: string) {
   let docType = type;
+  const [owner] = await sql`select "companyId" from documents where id = ${docId}`;
+  if (!owner) return;
+  // Each check is one of the company's document reads for today (usage.ts). With none left the scan stays as filed:
+  // the office reads it by eye, as it would with AI off.
+  const allowed = () => usage.trySpend(owner.companyId, 'ai');
   if (type === 'other') {
+    if (!(await allowed())) return;
     const c = await classifyDocument(ocrText);
     if (c && c.type !== 'other') {
       docType = c.type;
@@ -848,6 +887,7 @@ async function documentChecks(docId: string, type: string, pages: { key: string;
     return;
   }
   if (docType !== 'pod') return;
+  if (!(await allowed())) return;
   const files = await Promise.all(pages.map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
   const r = await checkPod(files, ocrText);
   // Jev costs about $0.0002 a page; a vision-model fallback about $0.0004 (rate con benchmark).
@@ -960,7 +1000,10 @@ app.post('/ai/rate-con', officeOnly, async (c) => {
     const files = await Promise.all(pages.filter((p) => !p.sample).map(async (p) => ({ data: (await getFile(p.key))!.data, contentType: p.contentType })));
     try {
       // PDF text + rules first, then a cheap vision model, then a strong one (see ai.ts).
-      r = await readRateCon(files, { carrierMc: co.mcNumber, carrierName: co.name });
+      // One of today's document reads (usage.ts), given back when the PDF's own text was enough.
+      await usage.spend(s.companyId, 'ai');
+      r = await readRateCon(files, { carrierMc: co.mcNumber, carrierName: co.name }).catch(async (e) => { await usage.refund(s.companyId, 'ai'); throw e; });
+      if (!(r.cost > 0)) await usage.refund(s.companyId, 'ai');
       await plans.recordCost(s.companyId, 'ai_rate_con', r.cost);
     } catch (e) {
       // The demo company still gets a reading when the server has no AI key, so the flow can be tried.
@@ -1683,22 +1726,63 @@ app.get('/loads', officeOnly, async (c) => {
 // ---- office team: more than one office login per company
 
 app.get('/users', officeOnly, async (c) => {
-  const r = await sql`select id, name, email, active, "createdAt" from users where "companyId" = ${c.get('session').companyId} and role = 'office' order by "createdAt"`;
+  // pending: invited, has not chosen a password yet.
+  const r = await sql`select id, name, email, active, "createdAt", ("passwordHash" is null) as pending from users where "companyId" = ${c.get('session').companyId} and role = 'office' order by "createdAt"`;
   return c.json(rows(r));
 });
 
+/**
+ * Add an office login. With email on, the person gets an invitation and chooses their own password from its link:
+ * nobody else ever knows it, and the address is proven before it is bound to a login. Without email on the server,
+ * the office sets a first password as before.
+ */
 app.post('/users', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email: string; password: string; confirmExtraSeat?: boolean }>();
+  const b = await c.req.json<{ name: string; email: string; password?: string; confirmExtraSeat?: boolean }>();
   const email = (b.email ?? '').trim().toLowerCase();
-  if (!b.name?.trim() || !email.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Name, email and a password of 8+ characters are required.'), 422);
+  const byInvite = has.email();
+  if (!b.name?.trim() || !email.includes('@') || email.length > 200 || b.name.trim().length > 80) return c.json(bad('A name and an email address are required.'), 422);
+  if (!byInvite && (b.password ?? '').length < 8) return c.json(bad('Name, email and a password of 8+ characters are required.'), 422);
   const [exists] = await sql`select 1 from users where email = ${email}`;
   if (exists) return c.json(bad('That email already has an account.'), 409);
   await plans.checkLimit(s.companyId, 'officeSeats', b.confirmExtraSeat === true);
   const uid = id('u');
-  await sql`insert into users (id, "companyId", role, name, email, "passwordHash") values (${uid}, ${s.companyId}, 'office', ${b.name.trim()}, ${email}, ${await hashSecret(b.password)})`;
+  await sql`insert into users (id, "companyId", role, name, email, "passwordHash", "emailVerifiedAt") values (${uid}, ${s.companyId}, 'office', ${b.name.trim()}, ${email}, ${byInvite ? null : await hashSecret(b.password!)}, ${byInvite ? null : new Date()})`;
+  let warning: string | undefined;
+  if (byInvite) {
+    try {
+      await invite(s, { id: uid, name: b.name.trim(), email });
+    } catch (e) {
+      // Not allowed right now (email not confirmed, or today's email allowance is used up): nothing is left behind.
+      if (e instanceof usage.UsageStop) {
+        await sql`delete from password_resets where "userId" = ${uid}`;
+        await sql`delete from users where id = ${uid}`;
+        throw e;
+      }
+      // The email service failed: the login stays, waiting, and the invitation can be sent again.
+      console.error('invitation email failed', e);
+      warning = 'The login was added, but the invitation email could not be sent. Send it again from the team list in a few minutes.';
+    }
+  }
   resyncSeats(s.companyId);
-  return c.json({ id: uid, name: b.name.trim(), email, active: true }, 201);
+  return c.json({ id: uid, name: b.name.trim(), email, active: true, pending: byInvite, warning }, 201);
+});
+
+async function invite(s: { companyId: string; userId: string }, u: { id: string; name: string; email: string }) {
+  const [co] = await sql`select name from companies where id = ${s.companyId}`;
+  const [me] = await sql`select name from users where id = ${s.userId}`;
+  await sendInvitation(u, { companyId: s.companyId, companyName: co?.name ?? 'your company', inviterName: me?.name ?? 'A colleague' });
+}
+
+/** Send the invitation again, while the person has not chosen a password yet. */
+app.post('/users/:id/invite', officeOnly, async (c) => {
+  const s = c.get('session');
+  if (!has.email()) return c.json(bad("Email isn't turned on yet on this server."), 501);
+  const [u] = await sql`select id, name, email, "passwordHash" from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' and active`;
+  if (!u) return c.json(bad('Not found'), 404);
+  if (u.passwordHash) return c.json(bad(`${u.name} has already chosen a password. They can use "Forgot password?" on the sign-in screen.`), 409);
+  await invite(s, u);
+  return c.json({ ok: true, sentTo: u.email });
 });
 
 app.patch('/users/:id', officeOnly, async (c) => {

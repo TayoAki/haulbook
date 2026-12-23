@@ -1,4 +1,5 @@
 // Reads that several routes share, plus the shapes sent to the app.
+import { emailConfirmed } from './confirm';
 import { sql, row, rows } from './db';
 import { planFor } from './plans';
 import { env, has } from './env';
@@ -45,6 +46,8 @@ export async function integrationsFor(companyId: string) {
     ...(await quickbooksInfo(companyId)),
     factorFtp: set.has('factor_ftp'),
     email: has.email(),
+    /** False while a company that signed itself up has not confirmed its email: no sending or document reading yet. */
+    emailConfirmed: await emailConfirmed(companyId),
     /** Rate cons by email (Resend Receiving). */
     inboundEmail: has.inbound(),
     ai: has.ai(),

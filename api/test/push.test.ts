@@ -4,6 +4,7 @@
 // Needs the API started with EXPO_ACCESS_TOKEN=expo_test_x EXPO_PUSH_API_BASE=http://127.0.0.1:4112
 // (FAKE_EXPO_PORT), e.g. `EXPO_ACCESS_TOKEN=expo_test_x EXPO_PUSH_API_BASE=http://127.0.0.1:4112 ./dev.sh api`.
 import { afterAll, describe, expect, test } from 'bun:test';
+import { addOfficeLogin } from './helpers';
 import { SQL } from 'bun';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
@@ -350,7 +351,7 @@ describe('notify: office events and preferences', () => {
     const d = await driver(o.token, 'Rosa Diaz');
     // A second office user (the dispatcher) with the app installed.
     const email = `disp-${rnd()}@example.com`;
-    expect((await call('POST', '/users', o.token, { name: 'Dispatch Dan', email, password: 'password123', confirmExtraSeat: true })).status).toBe(201);
+    expect((await addOfficeLogin(API, o.token, { name: 'Dispatch Dan', email, password: 'password123', confirmExtraSeat: true })).status).toBe(201);
     const disp = (await call('POST', '/auth/office/login', '', { email, password: 'password123' })).json.token as string;
     const ownerT = tok('owner'), dispT = tok('disp');
     await register(o.token, ownerT);
@@ -412,7 +413,7 @@ describe('store readiness', () => {
     const t = tok();
     await register(d.token, t);
     const email = `second-${rnd()}@example.com`;
-    await call('POST', '/users', o.token, { name: 'Second', email, password: 'password123', confirmExtraSeat: true });
+    await addOfficeLogin(API, o.token, { name: 'Second', email, password: 'password123', confirmExtraSeat: true });
     const second = (await call('POST', '/auth/office/login', '', { email, password: 'password123' })).json.token as string;
     expect((await call('GET', '/me/company/deletion', o.token)).json.canDelete).toBe(true);
     expect((await call('GET', '/me/company/deletion', second)).json.canDelete).toBe(false);

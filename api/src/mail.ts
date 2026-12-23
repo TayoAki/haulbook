@@ -4,10 +4,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { id, json, row, sql } from './db';
 import { env, has } from './env';
 import { recordCost } from './plans';
+import * as usage from './usage';
 
 export interface Attachment { filename: string; content: Uint8Array }
 
-export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice' | 'reminder' | 'statement' | 'driver_reply' | 'feedback';
+export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice' | 'reminder' | 'statement' | 'driver_reply' | 'feedback' | 'confirm' | 'invite';
 
 export interface MailMessage {
   to: string[];
@@ -49,6 +50,8 @@ export function mailKey(...parts: unknown[]) {
 
 export async function send(m: MailMessage): Promise<{ id: string }> {
   if (!has.email()) throw new Error('Email is not configured (set RESEND_API_KEY and EMAIL_FROM).');
+  // A company's daily email allowance (usage.ts). HaulBook's own mail (password reset, feedback) has no company.
+  if (m.companyId) await usage.spend(m.companyId, 'email', m.to.length);
   const body = {
     from: fromHeader(m.fromName),
     to: m.to,
@@ -68,10 +71,12 @@ export async function send(m: MailMessage): Promise<{ id: string }> {
       signal: AbortSignal.timeout(60_000),
     });
   } catch (e) {
+    if (m.companyId) await usage.refund(m.companyId, 'email', m.to.length);
     await logFailed(m, `Email failed: ${(e as Error).message}`);
     throw new Error(`Email failed: ${(e as Error).message}`);
   }
   if (!res.ok) {
+    if (m.companyId) await usage.refund(m.companyId, 'email', m.to.length);
     const msg = `Email failed (${res.status}): ${(await res.text()).slice(0, 200)}`;
     await logFailed(m, msg);
     throw new Error(msg);

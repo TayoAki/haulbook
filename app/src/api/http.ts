@@ -121,6 +121,8 @@ export const auth = {
   driver: (phone: string, pin: string, companyId?: string) => request<AuthResult>(null, 'POST', '/auth/driver/login', { phone, pin, companyId }),
   /** A driver chooses a new PIN. Every other phone is signed out; the answer carries this phone's new session. */
   changePin: (token: string, current: string, pin: string) => request<{ ok: boolean; token: string }>(token, 'POST', '/auth/driver/pin', { current, pin }),
+  /** Send the email confirmation link again (a company that signed itself up). */
+  resendConfirmation: (token: string) => request<{ ok: boolean; confirmed: boolean; sentTo?: string }>(token, 'POST', '/auth/email/resend'),
   /** Ends every session of the signed-in user, this one included. */
   signOutEverywhere: (token: string) => request<{ ok: boolean }>(token, 'POST', '/auth/sign-out-everywhere'),
   forgotPassword: (email: string) => request<{ ok: boolean }>(null, 'POST', '/auth/password/forgot', { email }),
@@ -256,6 +258,7 @@ export function httpApi(token: string): HaulbookApi {
     loadHistory: (offset, limit, q) => call('GET', `/loads?offset=${offset}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
     officeUsers: () => call<OfficeUser[]>('GET', '/users'),
     addOfficeUser: (input) => call<OfficeUser>('POST', '/users', input),
+    inviteOfficeUser: (id) => call<{ ok: boolean; sentTo: string }>('POST', `/users/${id}/invite`),
     getPlan: () => call<PlanInfo>('GET', '/plan'),
     planCheckout: (planKey, interval) => call<{ url: string }>('POST', '/plan/checkout', { planKey, interval }),
     planChange: (planKey, interval) => call<PlanView>('POST', '/plan/change', { planKey, interval }),

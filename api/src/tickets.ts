@@ -12,6 +12,7 @@ import { id, json, sql } from './db';
 import { env, has } from './env';
 import { extractFuel } from './ocr';
 import { allows, recordCost } from './plans';
+import * as usage from './usage';
 import { getFile } from './storage';
 import { pdfText } from './ratecon';
 
@@ -341,7 +342,15 @@ export async function readForCompany(companyId: string, pages: { key: string; co
   if (!(await onPlan(companyId))) return notRead(kind, 'AI reading is not on your plan.');
   const files = await filesOf(pages);
   if (!files.length && !opts.ocrText) return notRead(kind, 'Nothing to read.');
+  // One of today's document reads (usage.ts), given back when the rules read it without a model.
+  try {
+    await usage.spend(companyId, 'ai');
+  } catch (e) {
+    if (e instanceof usage.UsageStop) return notRead(kind, e.message);
+    throw e;
+  }
   const r = await readTicket(files, opts);
+  if (!(r.cost > 0)) await usage.refund(companyId, 'ai');
   await recordCost(companyId, 'ai_ticket', r.cost);
   return r;
 }

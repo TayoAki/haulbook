@@ -317,7 +317,10 @@ export interface HaulbookApi {
   /** Older loads than the snapshot carries (it has the latest 500). */
   loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
   officeUsers(): Promise<OfficeUser[]>;
-  addOfficeUser(input: { name: string; email: string; password: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
+  /** With email on, the server sends an invitation and the password is not used. */
+  addOfficeUser(input: { name: string; email: string; password?: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
+  /** Send the invitation again to a login that has not chosen a password yet. */
+  inviteOfficeUser(id: string): Promise<{ ok: boolean; sentTo: string }>;
   updateOfficeUser(id: string, patch: { name?: string; active?: boolean }): Promise<OfficeUser>;
   settlements(from: string, to: string): Promise<{ from: string; to: string; drivers: Settlement[] }>;
   updateBroker(id: string, patch: { name?: string; email?: string; mc?: string; termsDays?: number; needsPaperPod?: boolean; autoTrackingLink?: boolean; address?: string; billDirect?: boolean }): Promise<Broker>;
@@ -985,6 +988,10 @@ export const mockApi: HaulbookApi = {
     const u: OfficeUser = { id: uid('u'), name: input.name, email: input.email.toLowerCase(), active: true };
     db.officeUsers.push(u);
     return clone(u);
+  },
+
+  async inviteOfficeUser() {
+    return liveOnly();
   },
 
   async updateOfficeUser(id, patch) {

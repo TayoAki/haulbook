@@ -1,6 +1,7 @@
 // Regression tests for the gaps found by the 1,000-user persona simulation (Dec 2026).
 // Run against a live server like e2e.test.ts: API_URL (default http://127.0.0.1:3100), SETUP_KEY.
 import { describe, expect, test } from 'bun:test';
+import { addOfficeLogin } from './helpers';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -158,7 +159,7 @@ describe('office', () => {
   test('second office login, settings, settlements, history', async () => {
     const o = await company();
     const email = `clerk-${rnd()}@example.com`;
-    expect((await call('POST', '/users', o, { name: 'Clerk', email, password: 'password123' })).status).toBe(201);
+    expect((await addOfficeLogin(API, o, { name: 'Clerk', email, password: 'password123' })).status).toBe(201);
     expect((await call('POST', '/auth/office/login', '', { email, password: 'password123' })).status).toBe(200);
     const s = await call('PATCH', '/settings', o, { billingMode: 'direct', timeZone: 'America/Los_Angeles' });
     expect(s.json.billingMode).toBe('direct');

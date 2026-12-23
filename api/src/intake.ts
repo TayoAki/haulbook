@@ -2,6 +2,7 @@
 // mail and posts email.received (metadata only); we answer 200 at once, then fetch the email and its attachments,
 // read each PDF or photo with the same reader as Book a load, and make a draft load the office confirms.
 // Nothing becomes a load without the office booking it.
+import * as usage from './usage';
 import { sniffType } from './filetype';
 import type { Hono } from 'hono';
 import { AiUnavailable, readRateCon } from './ai';
@@ -237,12 +238,19 @@ export async function processInbound(inboundId: string) {
       await putFile(key, data, contentType);
       const pages = [{ key, contentType }];
       try {
-        const r = await readRateCon([{ data, contentType }], { carrierMc: co.mcNumber, carrierName: co.name });
+        // One of today's document reads (usage.ts), given back when the PDF's own text was enough.
+        await usage.spend(cid, 'ai');
+        const r = await readRateCon([{ data, contentType }], { carrierMc: co.mcNumber, carrierName: co.name }).catch(async (e) => { await usage.refund(cid, 'ai'); throw e; });
+        if (!(r.cost > 0)) await usage.refund(cid, 'ai');
         await recordCost(cid, 'ai_rate_con', r.cost);
         const broker = await matchBroker(cid, r);
         await addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, pages, reading: rateConForm(r, broker?.id, co.settings?.timeZone), brokerId: broker?.id, knownSender });
       } catch (e) {
-        const reason = e instanceof AiUnavailable
+        const reason = e instanceof usage.EmailNotConfirmed
+          ? `${name} was not read: confirm your email first (see the banner on Home). Open it and fill in the details by hand.`
+          : e instanceof usage.UsageLimit
+          ? `${name} was not read: today's limit of document reads is used up. Open it and fill in the details by hand.`
+          : e instanceof AiUnavailable
           ? `${name} is a scan or photo, and AI reading is off on this server. Open it and fill in the details by hand.`
           : `${name} could not be read. Open it and fill in the details by hand.`;
         await addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, pages, reason, knownSender });

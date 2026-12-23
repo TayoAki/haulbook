@@ -14,6 +14,7 @@ import { IftaReminderBanner } from '../../components/ifta';
 import { TodayDetentionAndPages } from '../../components/detention';
 import { TodayBilling } from '../../components/TodayBilling';
 import { SetupChecklist } from '../../components/SetupChecklist';
+import { ConfirmEmailBanner } from '../../components/AccountSettings';
 import { Tour } from '../../components/Tour';
 
 export default function Today() {
@@ -170,6 +171,7 @@ export default function Today() {
         </Pressable>
       </HStack>
 
+      <ConfirmEmailBanner />
       <Tour />
       <SetupChecklist />
       <IftaReminderBanner />

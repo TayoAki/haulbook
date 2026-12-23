@@ -268,3 +268,44 @@ describe('limits per network address', () => {
     expect(ok.status).not.toBe(413);
   });
 });
+
+describe('office logins are added by invitation', () => {
+  test('the person chooses their own password from the link; until then the login waits', async () => {
+    const a = await company();
+    const email = `invitee-${rnd()}${rnd()}@example.com`;
+    const added = await call('POST', '/users', a.token, { name: 'Bea Bookkeeper', email, password: 'ignored-by-the-server' });
+    expect(added.status).toBe(201);
+    expect(added.json).toMatchObject({ email, active: true, pending: true });
+    // No password works yet, not even the one the office typed.
+    expect((await call('POST', '/auth/office/login', '', { email, password: 'ignored-by-the-server' })).status).toBe(401);
+    expect((await call('GET', '/users', a.token)).json.find((u: any) => u.email === email).pending).toBe(true);
+
+    const m = [...sent].reverse().find((x) => x.to.includes(email));
+    expect(m.subject).toContain('on HaulBook');
+    expect(m.html).toContain('Owner added you to');
+    const link = linkTo(email, '/auth/password/reset');
+    const token = new URL(link).searchParams.get('token');
+
+    // The invitation can be sent again while it is waiting.
+    const again = await call('POST', `/users/${added.json.id}/invite`, a.token);
+    expect(again.status).toBe(200);
+    expect(again.json.sentTo).toBe(email);
+
+    expect((await call('POST', '/auth/password/reset', '', { token, password: 'my-own-password' })).status).toBe(200);
+    const mine = await call('POST', '/auth/office/login', '', { email, password: 'my-own-password' });
+    expect(mine.status).toBe(200);
+    expect((await call('GET', '/users', mine.json.token)).json.find((u: any) => u.email === email).pending).toBe(false);
+    // Nothing left to invite.
+    expect((await call('POST', `/users/${added.json.id}/invite`, a.token)).status).toBe(409);
+    // Another company cannot send invitations for this login.
+    const b = await company();
+    expect((await call('POST', `/users/${added.json.id}/invite`, b.token)).status).toBe(404);
+  });
+
+  test('a name and an email address are required; a taken address is refused', async () => {
+    const a = await company();
+    expect((await call('POST', '/users', a.token, { name: '', email: 'x@example.com' })).status).toBe(422);
+    expect((await call('POST', '/users', a.token, { name: 'X', email: 'not-an-email' })).status).toBe(422);
+    expect((await call('POST', '/users', a.token, { name: 'X', email: a.email })).status).toBe(409);
+  });
+});

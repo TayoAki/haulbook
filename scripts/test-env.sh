@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration branch: every merged feature switched on against fakes. Usage: ./dev.sh api | test [files] | plans-api | plans-test
+# Integration branch: every merged feature switched on against fakes. Usage: ./dev.sh api | test [files] | plans-api | plans-test | open-api | open-test
 # Local test harness: runs the API and tests against fake partner services (all values are fakes, never real keys).
 cd $(dirname $0)/../api
 export DATABASE_URL=postgres://hb:hb@127.0.0.1:5432/haulbook_fint JWT_SECRET=sim-secret-0123456789abcdef SETUP_KEY=setup-local CRON_SECRET=cron-local
@@ -9,4 +9,7 @@ case "$1" in
   plans-api) export PORT=3390 PUBLIC_URL=http://127.0.0.1:3390 BILLING_ENFORCE=true STRIPE_SECRET_KEY=sk_test_x STRIPE_API_BASE=http://127.0.0.1:4290 STRIPE_WEBHOOK_SECRET=whsec_test PLATFORM_ADMIN_TOKEN=admin-test; exec bun src/index.ts ;;
   test) shift; API_URL=http://127.0.0.1:3290 FAKE_QBO_PORT=4190 FAKE_STRIPE_PORT=4290 FAKE_RESEND_PORT=4191 FAKE_HERE_PORT=4192 FAKE_EXPO_PORT=4193 FAKE_FMCSA_PORT=4194 FAKE_ELD_PORT=4195 FAKE_MAPBOX_PORT=4196 FAKE_ATOB_PORT=4197 ATOB_WEBHOOK_SECRET=whsec_aGF1bGJvb2stZjE2LWF0b2ItdGVzdC1zZWNyZXQ= RESEND_WEBHOOK_SECRET=whsec_aGF1bGJvb2stZjAxLXRlc3Qtd2ViaG9vay1zZWNyZXQ= bun test "$@" ;;
   plans-test) API_URL=http://127.0.0.1:3390 FAKE_STRIPE_PORT=4290 PLANS_TESTS=1 bun test test/plans.test.ts ;;
+  # Open sign-up (companies that sign themselves up and confirm their email): the same fakes, sign-up open, on :3490.
+  open-api) export PORT=3490 PUBLIC_URL=http://127.0.0.1:3490 OPEN_SIGNUP=true $FEAT; exec bun src/index.ts ;;
+  open-test) API_URL=http://127.0.0.1:3490 FAKE_RESEND_PORT=4191 bun test test/open-signup.test.ts ;;
 esac
