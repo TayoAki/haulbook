@@ -180,6 +180,33 @@ describe('booking to billing', () => {
     expect((await call('PUT', '/settings/factor-ftp', office, testFtp())).status).toBe(200);
   });
 
+  test.skipIf(!FTP_HOST)("a wrong FTP password is reported in plain words, without the server's own text", async () => {
+    expect((await call('PUT', '/settings/factor-ftp', office, { ...testFtp(), password: 'not-the-password' })).status).toBe(200);
+    const r = await call('POST', '/packets/send', office, { loadIds: [loadId] });
+    expect(r.status).toBe(502);
+    expect(r.json.error).toContain('refused the user name or password');
+    expect(r.json.error).not.toMatch(/530|127\.0\.0\.1|Authentication/i);
+    expect((await call('PUT', '/settings/factor-ftp', office, testFtp())).status).toBe(200);
+  });
+
+  // With INTEGRATIONS_KEY set (the test harness and production set it), the password is not readable in the database.
+  test.skipIf(!Bun.env.DATABASE_URL)('the saved FTP password is sealed in the database', async () => {
+    const db = new SQL(Bun.env.DATABASE_URL!);
+    try {
+      const [me] = await db`select "companyId" from users where email = ${email}`;
+      const [row] = await db`select data from integrations where "companyId" = ${me.companyId} and provider = 'factor_ftp'`;
+      const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+      expect(data.host).toBe(testFtp().host);
+      // ELD connections are only on when the server has INTEGRATIONS_KEY, the same key that seals this row.
+      if (!(await call('GET', '/health', '')).json.eld?.geotab) return;
+      expect(data.password).toBeUndefined();
+      expect(String(data.sealed)).toStartWith('enc:v1:');
+      expect(JSON.stringify(data)).not.toContain('secret');
+    } finally {
+      await db.close();
+    }
+  });
+
   test.skipIf(!FTP_HOST)('send by FTP marks invoiced; mark paid', async () => {
     const r = await call('POST', '/packets/send', office, { loadIds: [loadId] });
     expect(r.status).toBe(200);

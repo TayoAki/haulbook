@@ -116,7 +116,7 @@ async function fleet(api: string) {
   return { office, driver, loadId: l.json.id as string, companyId: companyId as string };
 }
 
-const photo = (scenario: string) => new File([`\xFF\xD8\xFF\xE0 fake jpeg SCENARIO=${scenario} \xFF\xD9`], 'receipt.jpg', { type: 'image/jpeg' });
+const photo = (scenario: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), ` fake jpeg SCENARIO=${scenario} `, new Uint8Array([0xff, 0xd9])], 'receipt.jpg', { type: 'image/jpeg' });
 function form(parts: Record<string, string | File | undefined>) {
   const f = new FormData();
   for (const [k, v] of Object.entries(parts)) if (v !== undefined) f.append(k, v);

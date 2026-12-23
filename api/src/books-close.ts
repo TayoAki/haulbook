@@ -4,6 +4,7 @@
 //   the month end, delivered loads not invoiced, draft settlements) are shown but don't.
 //   close: the period lock moves to the month end (only forward) and the close is recorded with its numbers.
 //   export: a ZIP of CSV files for any date range, the month-close packet when the range is a month.
+import { plainCell } from './csv';
 import { BooksError, closeThrough, isDay, localDay } from './books';
 import { listAssets } from './books-assets';
 import { listReconciliations } from './books-bank';
@@ -78,8 +79,7 @@ export async function listCloses(companyId: string) {
 // ---------------------------------------------------------------- the export
 
 const cell = (v: unknown) => {
-  const s = v === null || v === undefined ? '' : String(v);
-  const safe = /^[=+\-@]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s; // no spreadsheet formulas from names
+  const safe = plainCell(v); // no spreadsheet formulas from names
   return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 const csv = (rows: unknown[][]) => rows.map((r) => r.map(cell).join(',')).join('\n') + '\n';

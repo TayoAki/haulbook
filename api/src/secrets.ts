@@ -7,11 +7,13 @@ import { sql } from './db';
 import { env } from './env';
 
 /**
- * Integration: only ELD/telematics rows use this module. QuickBooks keeps plan 03's own encryption (QBO_TOKEN_KEY,
+ * Integration: ELD/telematics rows and the factor FTP login use this module. QuickBooks keeps plan 03's own encryption (QBO_TOKEN_KEY,
  * qbo-vault.ts), so its rows are never touched here (no double encryption).
  */
 export const TELEMATICS_ROWS = ['samsara', 'motive', 'geotab'] as const;
-const ours = (provider: string) => (TELEMATICS_ROWS as readonly string[]).includes(provider);
+/** Rows this module seals: the ELD connections and the factor's FTP login (its password). */
+const SEALED_ROWS = [...TELEMATICS_ROWS, 'factor_ftp'] as const;
+const ours = (provider: string) => (SEALED_ROWS as readonly string[]).includes(provider);
 
 /** Fields that are always sealed when a key is set. */
 export const SECRET_FIELDS = ['accessToken', 'refreshToken', 'password', 'sessionId'] as const;
@@ -76,7 +78,7 @@ export async function loadIntegration(companyId: string, provider: string): Prom
 }
 
 export async function saveIntegration(companyId: string, provider: string, obj: Record<string, any>, db: any = sql) {
-  if (!ours(provider)) throw new Error(`secrets.ts is for ELD connections only, not ${provider}`);
+  if (!ours(provider)) throw new Error(`secrets.ts is for ELD connections and the factor FTP login, not ${provider}`);
   await db`insert into integrations ("companyId", provider, data) values (${companyId}, ${provider}, ${seal(obj)}::jsonb)
             on conflict ("companyId", provider) do update set data = excluded.data`;
 }
@@ -90,10 +92,10 @@ export async function patchIntegration(companyId: string, provider: string, patc
   });
 }
 
-/** Boot: seal plain secrets left in ELD rows from before INTEGRATIONS_KEY was set. Never QuickBooks rows. */
+/** Boot: seal plain secrets left in ELD and factor FTP rows from before they were sealed. Never QuickBooks rows. */
 export async function sealPlainRows() {
   if (!sealing()) return 0;
-  const all = await sql`select "companyId", provider, data from integrations where provider in ${sql([...TELEMATICS_ROWS])}`;
+  const all = await sql`select "companyId", provider, data from integrations where provider in ${sql([...SEALED_ROWS])}`;
   let n = 0;
   for (const r of all) {
     const raw = parse(r.data);

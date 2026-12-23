@@ -1,6 +1,7 @@
 // Driver settlements (plan 10). One module owns driver pay maths: load pay (team split), approved extras,
 // reimbursements kept apart from pay, deductions (one-off, recurring, escrow), adjustments, approval, export.
 // HaulBook calculates, shows and exports. It never moves money: "paid" is a fact the office records.
+import { plainCell } from './csv';
 import { statementFromTemplate } from './template-render';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { ACCESSORIAL_LABELS, buildInvoiceLines, type AccessorialType } from './billing';
@@ -726,7 +727,7 @@ export async function warnings(companyId: string) {
 
 // ---------------------------------------------------------------- export and year-end
 
-const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const csvCell = (v: unknown) => `"${plainCell(v).replace(/"/g, '""')}"`;
 export const EXPORT_COLUMNS = ['statement_number', 'driver_name', 'pay_type', 'period_start', 'period_end', 'gross_pay', 'reimbursements', 'deductions', 'net_pay', 'status', 'paid_date', 'paid_method', 'paid_reference'];
 export const YEAR_COLUMNS = ['driver_name', 'pay_type', 'statements', 'gross_pay', 'reimbursements', 'deductions', 'net_pay'];
 

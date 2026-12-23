@@ -15,6 +15,8 @@ export const env = {
   samplePages: e('SAMPLE_PAGES') === 'true',
   /** Let new carriers create their own company without the setup key. */
   openSignup: e('OPEN_SIGNUP') === 'true',
+  /** FTP hosts that may be private addresses (comma-separated). For the test harness's local FTP server only. */
+  ftpAllowedHosts: e('FTP_ALLOWED_HOSTS').toLowerCase().split(',').map((h) => h.trim()).filter(Boolean),
   /**
    * Request header that names the caller's network address, for per-address limits (limits.ts). Railway's proxy
    * sets X-Real-IP, so that is the default there. Empty elsewhere: the connection's own address is used.

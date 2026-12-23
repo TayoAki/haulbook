@@ -1,13 +1,16 @@
+import { plainCell } from './csv';
 import { Hono } from 'hono';
 import { timingSafeEqual } from 'node:crypto';
 import { AiUnavailable, checkPod, classifyDocument, readRateCon } from './ai';
 import { checkSecret, clearTries, endSessions, hashSecret, issueToken, lockedFor, normPhone, noteFail, officeOnly, PIN_HELP, PIN_RULE, requireAuth, takeTry, wrongTry, type Env } from './auth';
 import { bodyLimits, perAddress } from './limits';
+import { fileHeaders, sniffType, UPLOAD_KINDS } from './filetype';
 import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
-import { escapeHtml, ftpConfigProblem, uploadBatch, type Attachment, type FtpConfig } from './outbound';
+import { escapeHtml, ftpConfigProblem, ftpHostProblem, uploadBatch, type Attachment, type FtpConfig } from './outbound';
+import { loadIntegration, saveIntegration } from './secrets';
 import * as mail from './mail';
 import * as emailIn from './intake';
 import { brokerOut, brokerProblems, brokerRoutes, brokersJob, checkCompanyBroker, cleanBrokerChecks, matchBroker, problemLine, rateConBrokerCheck, rateConForm } from './brokers';
@@ -121,12 +124,13 @@ async function storeUploads(companyId: string, prefix: string, files: unknown[],
   for (const f of files) {
     if (!(f instanceof File)) continue;
     if (f.size > MAX_FILE) throw new HttpError(422, `${f.name || 'A file'} is over 15 MB.`);
-    const type = f.type || 'image/jpeg';
-    if (!/^image\/|application\/pdf/.test(type)) throw new HttpError(422, 'Only photos and PDFs can be uploaded.');
     const bytes = new Uint8Array(await f.arrayBuffer());
     // iPhone HEIC photos can't be placed in the invoice PDF, so the factor would get a blank page.
-    if (/heic|heif/i.test(type) || isHeic(bytes))
+    if (/heic|heif/i.test(f.type) || isHeic(bytes))
       throw new HttpError(422, 'This photo is in iPhone HEIC format. Take it with the scanner in HaulBook, or set iPhone Settings > Camera > Formats to Most Compatible.');
+    // The type comes from the file's bytes, never from what the sender called it (filetype.ts).
+    const type = sniffType(bytes);
+    if (!type) throw new HttpError(422, UPLOAD_KINDS);
     const key = `${companyId}/${prefix}/${id('f')}.${extFor(type)}`;
     await putFile(key, bytes, type);
     pages.push({ key, contentType: type });
@@ -369,7 +373,7 @@ api.get('/files/:key{.+}', async (c) => {
   if (!verifyFileSig(key, c.req.query('exp'), c.req.query('sig'))) return c.json(bad('Link expired'), 403);
   const f = await getFile(key);
   if (!f) return c.json(bad('Not found'), 404);
-  return new Response(f.data, { headers: { 'content-type': f.contentType, 'cache-control': 'private, max-age=3600' } });
+  return new Response(f.data, { headers: fileHeaders(key, f.contentType, f.data) });
 });
 
 // QuickBooks: OAuth callback, reconnect and disconnect pages, webhooks (api/src/qbo-sync.ts).
@@ -1198,11 +1202,11 @@ app.post('/packets/send', officeOnly, async (c) => {
     }
     if (noEmail.length) return c.json(bad(`Add the broker's billing email for ${noEmail.join(', ')} first.`), 422);
   } else if (method === 'ftp') {
-    const [r] = await sql`select data from integrations where "companyId" = ${s.companyId} and provider = 'factor_ftp'`;
-    ftp = r ? (typeof r.data === 'string' ? JSON.parse(r.data) : r.data) : null;
+    // The password is sealed in the database (secrets.ts); this opens it, and seals a row saved before sealing.
+    ftp = (await loadIntegration(s.companyId, 'factor_ftp')) as FtpConfig | null;
     if (!ftp) return c.json(bad('Add your factor FTP details in Settings first.'), 422);
-    // Details saved before line breaks were refused: stop here, before anything is built or sent.
-    const ftpProblem = ftpConfigProblem(ftp);
+    // Details saved before these checks existed: stop here, before anything is built or sent.
+    const ftpProblem = ftpConfigProblem(ftp) ?? ftpHostProblem(ftp.host);
     if (ftpProblem) return c.json(bad(`Fix your factor FTP details in Settings first. ${ftpProblem}`), 422);
   } else if (!co.settings.factorEmail) return c.json(bad("Add your factor's email address in Settings first."), 422);
   else if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending isn\'t turned on yet. Export the packets instead, or contact HaulBook support.'), 501);
@@ -1225,7 +1229,7 @@ app.post('/packets/send', officeOnly, async (c) => {
     const p = await packetFor(s.companyId, lid, inv, s);
     attachments.push({ filename: p.filename, content: p.pdf });
     csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', inv.total.toFixed(2), p.load.pickupCity, p.load.deliveryCity, scheduleDay(p.load.deliveredAt, CO_TZ)]
-      .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+      .map((v) => `"${plainCell(v).replace(/"/g, '""')}"`).join(','));
     sent.push({ inv, load: p.load, broker: p.broker, key: p.key });
   }
   const schedule = { filename: `schedule_${new Date().toISOString().slice(0, 10)}_${Date.now().toString(36)}.csv`, content: new TextEncoder().encode(csv.join('\n')) };
@@ -1271,7 +1275,8 @@ app.post('/packets/send', officeOnly, async (c) => {
       }
     }
   } catch (e) {
-    await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok, detail) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, false, ${String(e)})`;
+    // The saved detail may hold the partner's own words (kept for support); the answer below is the plain version.
+    await sql`insert into submissions (id, "companyId", method, "invoiceIds", ok, detail) values (${id('sub')}, ${s.companyId}, ${method}, ${json(sent.map((x) => x.inv.id))}::jsonb, false, ${String((e as Error).cause ?? e).slice(0, 500)})`;
     return c.json(bad(`Could not send to ${direct ? 'the broker' : co.settings.factorName}: ${(e as Error).message}`), 502);
   }
 
@@ -1383,7 +1388,7 @@ app.post('/packets/export', officeOnly, async (c) => {
     const src = await PDFDocument.load(p.pdf);
     for (const pg of await merged.copyPages(src, src.getPageIndices())) merged.addPage(pg);
     csv.push([inv.number, p.load.loadNumber, p.broker?.name ?? '', p.broker?.mc ?? '', Number(inv.total).toFixed(2), p.load.pickupCity, p.load.deliveryCity, scheduleDay(p.load.deliveredAt, CO_TZ)]
-      .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+      .map((v) => `"${plainCell(v).replace(/"/g, '""')}"`).join(','));
     await sql`update invoices set status = 'exported', "exportedAt" = coalesce("exportedAt", ${now}), "packetKey" = ${p.key} where id = ${inv.id}`;
     await sql`update loads set status = 'invoiced' where id = ${lid}`;
     invIds.push(inv.id);
@@ -1556,10 +1561,10 @@ app.put('/settings/factor-ftp', officeOnly, async (c) => {
   const trimmed = (v: unknown) => (typeof v === 'string' ? v.trim() : v);
   const cfg = { host: trimmed(b.host), user: trimmed(b.user), password: b.password, folder: trimmed(b.folder) || '', secure: !!b.secure };
   // Text only, with no line breaks or other control characters: one in the password ended the server process (outbound.ts).
-  const problem = ftpConfigProblem(cfg);
+  const problem = ftpConfigProblem(cfg) ?? ftpHostProblem(cfg.host as string);
   if (problem) return c.json(bad(problem), 422);
-  await sql`insert into integrations ("companyId", provider, data) values (${s.companyId}, 'factor_ftp', ${json(cfg)}::jsonb)
-            on conflict ("companyId", provider) do update set data = excluded.data`;
+  // Saved with the password sealed when INTEGRATIONS_KEY is set (secrets.ts).
+  await saveIntegration(s.companyId, 'factor_ftp', cfg);
   return c.json(await settingsOut(s.companyId));
 });
 

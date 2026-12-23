@@ -1,5 +1,6 @@
 // HTTP for route optimization. Registered from routes.ts: registerRouting(app, { request }) and registerRoutingPublic(api).
 // Everything is office only and behind the route_optimization plan feature (except the signed map link).
+import { plainCell } from '../csv';
 import type { Hono } from 'hono';
 import { officeOnly, type Env } from '../auth';
 import { json, row, rows, sql } from '../db';
@@ -36,7 +37,7 @@ async function noLoadsOnTrack(companyId: string, what: string) {
     throw new PlanError(402, `Upgrade to Fleet to ${what}. Track plans routes from addresses; you can export them.`, { upgrade: true, feature: 'full_office' });
 }
 
-const csvCell = (v: unknown) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+const csvCell = (v: unknown) => { const t = plainCell(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 
 /** A planned day as a CSV (one row per stop) and a printable list per truck (one page each). */
 function planExports(plan: any) {

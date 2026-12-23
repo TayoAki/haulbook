@@ -20,6 +20,20 @@ const types = {
 };
 const EDITOR_APPS = { docs: 'HaulBook Docs', pdf: 'HaulBook PDF' };
 
+/**
+ * Sent with every answer. Browsers are told not to guess file types, to keep to https, and to send other sites only
+ * this site's name (never the page address). Only HaulBook itself may show these pages in a frame (it frames its own
+ * editors), which stops another site from laying an invisible copy of the app under a visitor's clicks.
+ */
+const SAFE = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'x-frame-options': 'SAMEORIGIN',
+};
+/** The app's own pages also refuse plugins and forms that post elsewhere. The editors under /editors/ keep their own rules. */
+const APP_POLICY = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'";
+
 function notInstalled(res, app) {
   const name = EDITOR_APPS[app] ?? 'The editors';
   res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-editors': 'not-installed' }).end(
@@ -75,6 +89,7 @@ async function serveEditor(req, res, path) {
 }
 
 createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(SAFE)) res.setHeader(k, v);
   let rawPath;
   try {
     rawPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -82,6 +97,7 @@ createServer(async (req, res) => {
     return res.writeHead(400).end('Bad request');
   }
   if (rawPath === '/editors' || rawPath.startsWith('/editors/')) return serveEditor(req, res, rawPath).catch(() => res.writeHead(500).end('Error'));
+  res.setHeader('content-security-policy', APP_POLICY);
   const path = normalize(rawPath).replace(/^(\.\.[/\\])+/, '');
   let file = join(root, path);
   const isAsset = extname(path) !== '';
