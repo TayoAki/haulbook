@@ -1,5 +1,6 @@
 // Office: a load's documents in HaulBook PDF. Edit one (saved as a new version, the original kept), see and restore
 // versions, combine several into one new document, or edit a copy of the invoice packet. E-signed PODs are locked.
+import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import { getApi } from '../api';
@@ -116,7 +117,7 @@ export function LoadEditorsCard({ load }: { load: Load }) {
 
   return (
     <>
-      <SectionTitle title="Fix and combine PDFs" action={live && docs.length > 1 && !picking ? 'Combine' : undefined} onAction={() => { setPicking(true); setPicked([]); setMsg(null); }} />
+      <SectionTitle title="Sign and fix PDFs" action={live && docs.length > 1 && !picking ? 'Combine' : undefined} onAction={() => { setPicking(true); setPicked([]); setMsg(null); }} />
       {!live ? <Card><Muted>HaulBook PDF needs the live server.</Muted></Card> : (
         <Card style={{ paddingVertical: 0 }}>
           {msg ? <View style={{ paddingTop: 10 }}><Banner tone={msg.tone} title={msg.text} body={msg.body} /></View> : null}
@@ -135,7 +136,9 @@ export function LoadEditorsCard({ load }: { load: Load }) {
                   ) : (
                     <>
                       {locked ? <Pill label="Locked" icon="lock-closed-outline" /> : null}
-                      <Button small variant={locked ? 'ghost' : 'secondary'} icon="create-outline" title="Edit in HaulBook PDF" onPress={() => edit(d)} />
+                      {/* The everyday job: a signature and a few typed words. The full editor stays for the rare bigger one. */}
+                      {locked ? null : <Button small variant="secondary" icon="pencil-outline" title="Sign or add text" onPress={() => router.push(`/sign/${d.id}`)} />}
+                      <Button small variant="ghost" icon="create-outline" title="Full editor" onPress={() => edit(d)} />
                       <Button small variant="ghost" title={open === d.id ? 'Hide versions' : 'Versions'} onPress={() => { const next = open === d.id ? null : d.id; setOpen(next); if (next) loadVersions(d.id); }} />
                     </>
                   )}

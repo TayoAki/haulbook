@@ -138,6 +138,95 @@ describe('driver pay setup (ticket 02)', () => {
     expect((await call('PUT', `/drivers/${d.id}/pay`, o, { payBasis: { kind: 'percent', rate: 150 } })).status).toBe(422);
     expect((await call('PUT', `/drivers/${d.id}/pay`, d.token, { payType: 'employee' })).status).toBe(403);
   });
+
+  test('a pay rule set later fills the loads that had no pay, and only those', async () => {
+    const o = await company();
+    const d = await driver(o);
+    const book = (extra: Record<string, unknown>) => call('POST', '/loads', o, { loadNumber: `Q-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: noon(THIS_WEEK), deliveryAt: noon(addDays(THIS_WEEK, 1)), rate: 2000, ...extra });
+    // Booked before any rule: no pay on the load.
+    const waiting = await book({ driverId: d.id, miles: 400 });
+    expect(waiting.status).toBe(201);
+    expect(waiting.json.driverPay).toBeUndefined();
+    const typed = await book({ driverId: d.id, miles: 400, driverPay: 555 });
+    // No miles typed and no truck route to work them out from (Honolulu has none), so a per-mile rule has to wait.
+    const noMiles = await book({ driverId: d.id, pickupCity: 'Honolulu, HI' });
+    expect(noMiles.json.miles).toBeUndefined();
+    const noDriver = await book({ miles: 400 });
+
+    const set = await call('PUT', `/drivers/${d.id}/pay`, o, { payBasis: { kind: 'per_mile', rate: 0.5 } });
+    expect(set.status).toBe(200);
+    expect(set.json.filled).toBe(1);
+    const pay = async (id: string) => (await call('GET', '/snapshot', o)).json.loads.find((l: any) => l.id === id).driverPay;
+    expect(await pay(waiting.json.id)).toBe(200);
+    // Typed pay is never touched; a per-mile rule waits for miles; a load without a driver has nobody to pay.
+    expect(await pay(typed.json.id)).toBe(555);
+    expect(await pay(noMiles.json.id)).toBeUndefined();
+    expect(await pay(noDriver.json.id)).toBeUndefined();
+
+    // Miles typed later: the rule can be worked out now.
+    const withMiles = await call('PATCH', `/loads/${noMiles.json.id}`, o, { miles: 300 });
+    expect(withMiles.status).toBe(200);
+    expect(withMiles.json.driverPay).toBe(150);
+    // The driver is put on the open load: the rule fills it (as before).
+    expect((await call('PATCH', `/loads/${noDriver.json.id}`, o, { driverId: d.id })).json.driverPay).toBe(200);
+
+    // Saving the rule again finds nothing left to fill, and a new rule never rewrites pay that is there.
+    const again = await call('PUT', `/drivers/${d.id}/pay`, o, { payBasis: { kind: 'per_load', rate: 900 } });
+    expect(again.json.filled).toBe(0);
+    expect(await pay(waiting.json.id)).toBe(200);
+    expect(await pay(withMiles.json.id)).toBe(150);
+    // Taking the rule away fills nothing and leaves the loads as they are.
+    const off = await call('PUT', `/drivers/${d.id}/pay`, o, { payBasis: null });
+    expect(off.json.filled).toBe(0);
+    expect(off.json.payBasis).toBeUndefined();
+    expect(await pay(waiting.json.id)).toBe(200);
+    // Pay cleared on a load with no rule stays empty.
+    expect((await call('PATCH', `/loads/${typed.json.id}`, o, { driverPay: null })).json.driverPay).toBeUndefined();
+  });
+
+  test('a load with no pay uses the pay rule on the statement, and an approved statement is left alone', async () => {
+    const o = await company();
+    const d1 = await driver(o), d2 = await driver(o);
+    // Two delivered loads with no pay and no rule yet (one per driver), last week.
+    const l1 = await delivered(o, addDays(LAST_WEEK, 1), { driverId: d1.id });
+    const l2 = await delivered(o, addDays(LAST_WEEK, 2), { driverId: d2.id });
+    expect(l1.driverPay).toBeUndefined();
+    const w1 = await draft(o, LAST_WEEK);
+    const s1 = forDriver(w1.statements, d1.id), s2 = forDriver(w1.statements, d2.id);
+    expect(s1.lines.find((x: any) => x.loadId === l1.id).amount).toBe(0);
+    expect(s1.lines.find((x: any) => x.loadId === l1.id).flag).toBe('No driver pay on this load');
+
+    // Driver 1's statement is approved as it is: settled. Driver 2's stays a draft.
+    expect((await call('POST', `/settlements/${s1.id}/approve`, o)).status).toBe(200);
+    const r1 = await call('PUT', `/drivers/${d1.id}/pay`, o, { payBasis: { kind: 'per_load', rate: 700 } });
+    const r2 = await call('PUT', `/drivers/${d2.id}/pay`, o, { payBasis: { kind: 'percent', rate: 25 } });
+    expect(r1.json.filled).toBe(0);
+    expect(r2.json.filled).toBe(1);
+    const loads = (await call('GET', '/snapshot', o)).json.loads;
+    expect(loads.find((l: any) => l.id === l1.id).driverPay).toBeUndefined();
+    expect(loads.find((l: any) => l.id === l2.id).driverPay).toBe(500);
+
+    // Drafting again: the approved statement keeps its lines, the draft now carries the pay.
+    const w2 = await draft(o, LAST_WEEK);
+    const a1 = forDriver(w2.statements, d1.id), a2 = forDriver(w2.statements, d2.id);
+    expect(a1.status).toBe('approved');
+    expect(a1.lines.find((x: any) => x.loadId === l1.id).amount).toBe(0);
+    const line2 = a2.lines.find((x: any) => x.loadId === l2.id);
+    expect(line2.amount).toBe(500);
+    expect(line2.flag).toBeUndefined();
+    expect(a2.gross).toBe(500);
+    expect(s2.gross).toBe(0);
+    // A load from before rules filled in pay (the rule is set, the load's pay is still empty): the statement
+    // works the pay out from the rule instead of showing $0.
+    await db`update loads set "driverPay" = null where id = ${l2.id}`;
+    const w3 = await draft(o, LAST_WEEK);
+    const line3 = forDriver(w3.statements, d2.id).lines.find((x: any) => x.loadId === l2.id);
+    expect(line3.amount).toBe(500);
+    expect(line3.flag).toBeUndefined();
+    // Another company's driver is never reached by this company's rule.
+    const other = await company('Other');
+    expect((await call('PUT', `/drivers/${d2.id}/pay`, other, { payBasis: { kind: 'per_load', rate: 1 } })).status).toBe(404);
+  });
 });
 
 describe('weekly statements (ticket 03)', () => {

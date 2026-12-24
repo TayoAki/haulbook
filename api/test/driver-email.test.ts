@@ -162,9 +162,11 @@ async function emailIn(to: string, from: string, attachments: Omit<FakeAttachmen
   });
   // The reply (if any) goes out before the email is marked processed.
   const bareFrom = (from.match(/<([^>]+)>/)?.[1] ?? from).toLowerCase();
-  const replies = rs.sent.slice(before).filter((m) => m.to?.[0] === bareFrom);
+  const replies = rs.sent.slice(before).filter((m) => m.to?.[0] === bareFrom && !isNewLoad(m));
   return { emailId, row, replies };
 }
+/** The "New load" email sent when a driver is put on a load. It is not a reply or a request, so those checks skip it. */
+const isNewLoad = (m: any) => (m?.tags ?? []).some((t: any) => t?.name === 'kind' && t?.value === 'new_load');
 const docsOf = async (inboundId: string) => db`select * from documents where "inboundEmailId" = ${inboundId} order by "uploadedAt"`;
 const textOf = (m: any) => String(m?.html ?? '').replace(/<[^>]+>/g, '\n').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
 
@@ -195,7 +197,7 @@ async function load(office: string, driverId: string, status: 'booked' | 'in_tra
 describe('driver emails on the record and settings', () => {
   test('a driver can have one or more emails; bad and duplicate addresses are refused; Settings shows the card', async () => {
     const f = await fleet();
-    expect(f.settings.driverEmail).toEqual({ enabled: true, alsoEmailRequests: false, address: f.address, available: true });
+    expect(f.settings.driverEmail).toEqual({ enabled: true, alsoEmailRequests: false, newLoads: true, address: f.address, available: true, canSend: true });
     const mail = `ana-${rnd()}@gmail.example`;
     const d = await driver(f.office, [mail, `Ana.Two-${rnd()}@Yahoo.example`]);
     expect(d.json.emails).toHaveLength(2);
@@ -310,10 +312,11 @@ describe('driver paperwork by email', () => {
     const ooo = await emailIn(f.address, anaMail, [], { subject: 'Automatic reply: Paperwork needed' });
     expect(ooo.replies).toHaveLength(0);
     // A stranger (or a bounce from mailer-daemon) goes to the rate con flow as before: no reply to them.
-    const before = rs.sent.length;
+    const replyCount = () => rs.sent.filter((m) => !isNewLoad(m)).length;
+    const before = replyCount();
     await emailIn(f.address, 'MAILER-DAEMON@mx.example', [], { subject: 'Undeliverable: Got it' });
     await emailIn(f.address, `stranger-${rnd()}@gmail.example`, [jpg('pod.jpg')], { subject: 'pod' });
-    expect(rs.sent.length).toBe(before);
+    expect(replyCount()).toBe(before);
     // Five replies in the last hour already: the paperwork is filed, the reply is not sent.
     const busy = `busy-${rnd()}@gmail.example`;
     const bz = await driver(f.office, [busy]);
@@ -373,7 +376,7 @@ describe('office requests by email', () => {
     expect(r.status).toBe(201);
     expect(r.json.emailedAt).toBeTruthy();
     expect(r.json.emailedTo).toEqual([mail]);
-    const out = rs.sent.slice(before).find((m) => m.to[0] === mail);
+    const out = rs.sent.slice(before).find((m) => m.to[0] === mail && !isNewLoad(m));
     expect(out.subject).toContain(`load #${l.n}`);
     const tag = out.subject.match(/\[HB-REQ-([a-z0-9]+)\]/)[1];
     expect(out.reply_to[0]).toBe(f.address.replace('@', `+${tag}@`));
@@ -421,7 +424,7 @@ describe('office requests by email', () => {
     const before = rs.sent.length;
     const rv = await call('PATCH', `/documents/${scan.json.id}`, f.office, { reviewStatus: 'rescan', reviewNote: 'Bottom is cut off' });
     expect(rv.json.rescanEmailedAt).toBeTruthy();
-    const out = rs.sent.slice(before).find((m) => m.to[0] === mail);
+    const out = rs.sent.slice(before).find((m) => m.to[0] === mail && !isNewLoad(m));
     expect(out.subject).toContain(`Please resend the BOL for load #${l.n}`);
     expect(textOf(out)).toContain('Bottom is cut off');
     const e = await emailIn(out.reply_to[0], mail, [jpg('IMG_9.jpg')], { subject: `Re: ${out.subject}` });
@@ -430,6 +433,79 @@ describe('office requests by email', () => {
     expect(doc.type).toBe('bol');
     const [old] = await db`select "reviewStatus" from documents where id = ${scan.json.id}`;
     expect(old.reviewStatus).toBe('rejected');
+  });
+});
+
+describe('new loads by email', () => {
+  const newLoadTo = (to: string, loadNumber: string) => rs.sent.find((m) => m.to?.[0] === to && isNewLoad(m) && String(m.subject).includes(`#${loadNumber}`));
+
+  test('a driver with an email gets what they need to run the load, in their language, and no money', async () => {
+    const f = await fleet();
+    const mail = `leo-${rnd()}@gmail.example`, mailEs = `rosa-${rnd()}@gmail.example`;
+    const leo = await driver(f.office, [mail], { name: 'Leo Marsh' });
+    const rosa = await driver(f.office, [mailEs], { name: 'Rosa Diaz', emailLang: 'es' });
+    const n = `NL-${rnd()}`;
+    const l = await call('POST', '/loads', f.office, {
+      loadNumber: n, pickupNumber: 'PU 55402', driverId: leo.id, coDriverId: rosa.id, pickupCity: 'Little Rock, AR', deliveryCity: 'Louisville, KY',
+      pickupAt: '2026-12-28T15:00:00.000Z', deliveryAt: '2026-12-28T23:00:00.000Z', rate: 4321.55, driverPay: 987.65, coDriverPay: 876.54, fuelSurcharge: 123.45,
+      deliveryNumber: 'DL 88019', commodity: 'Paper rolls', weightLbs: 42180, notes: 'Call the guard shack on arrival.', needsEquipment: 'reefer', temperature: '34 F',
+      pickupFacilityName: 'Gulf Coast Paper Co.', pickupAddress: '4400 Mill Rd, Little Rock, AR 72206', stops: [{ city: 'Memphis, TN', type: 'delivery' }],
+    });
+    expect(l.status).toBe(201);
+
+    const en = await waitFor(async () => newLoadTo(mail, n));
+    expect(en.subject).toBe(`New load #${n}: Little Rock, AR to Louisville, KY`);
+    expect(en.to).toEqual([mail]);
+    // Replies go to the company's own address, where driver paperwork is filed.
+    expect(en.reply_to).toEqual([f.address]);
+    const text = textOf(en);
+    for (const want of ['Hi Leo,', 'Pickup', 'Gulf Coast Paper Co.', '4400 Mill Rd, Little Rock, AR 72206', 'Mon, Dec 28, 9:00 AM CST', 'Pickup number: PU 55402', 'Stop 1 (drop)', 'Memphis, TN',
+      'Delivery', 'Louisville, KY', 'Mon, Dec 28, 5:00 PM CST', 'Delivery number: DL 88019', 'Load details', 'Freight: Paper rolls, 42,180 lbs', 'Equipment: Reefer set to 34 F', 'From dispatch: Call the guard shack on arrival.', 'Team load: you are running it with Rosa Diaz.', 'sent by HaulBook'])
+      expect(text).toContain(want);
+    // Nothing about the rate, the fuel surcharge or anyone's pay.
+    for (const never of ['4321.55', '4,321', '987.65', '876.54', '123.45', '$']) expect(text).not.toContain(never);
+
+    const es = await waitFor(async () => newLoadTo(mailEs, n));
+    expect(es.subject).toBe(`Nueva carga #${n}: Little Rock, AR a Louisville, KY`);
+    const texto = textOf(es);
+    for (const want of ['Hola Rosa:', 'Recogida', 'Número de recogida: PU 55402', 'Parada 1 (entrega)', 'Entrega', 'Número de entrega: DL 88019', 'Detalles de la carga', 'Equipo: Refrigerado a 34 F', 'Carga en equipo: la lleva con Leo Marsh.', 'enviado por HaulBook']) expect(texto).toContain(want);
+    for (const never of ['4321.55', '987.65', '876.54', '$']) expect(texto).not.toContain(never);
+    // One email each, not one per address list or per driver pair.
+    await Bun.sleep(400);
+    expect(rs.sent.filter((m) => isNewLoad(m) && String(m.subject).includes(`#${n}`))).toHaveLength(2);
+  });
+
+  test('assigned later sends it then; no pickup number says to ask; the switch turns it off', async () => {
+    const f = await fleet();
+    const mail = `kim-${rnd()}@gmail.example`;
+    const kim = await driver(f.office, [mail, `kim2-${rnd()}@gmail.example`]);
+    const open = await call('POST', '/loads', f.office, { loadNumber: `NL-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: day(1), deliveryAt: day(2), rate: 1500 });
+    expect(open.status).toBe(201);
+    await Bun.sleep(300);
+    expect(newLoadTo(mail, open.json.loadNumber)).toBeUndefined();
+    expect((await call('PATCH', `/loads/${open.json.id}`, f.office, { driverId: kim.id })).status).toBe(200);
+    const m = await waitFor(async () => newLoadTo(mail, open.json.loadNumber));
+    // Both of the driver's addresses, in one email.
+    expect(m.to).toHaveLength(2);
+    expect(textOf(m)).toContain('Pickup number: ask dispatch');
+    expect(textOf(m)).toContain('It is in HaulBook under My loads.');
+    // A change that keeps the same driver is not a new load.
+    expect((await call('PATCH', `/loads/${open.json.id}`, f.office, { notes: 'Gate 4' })).status).toBe(200);
+    await Bun.sleep(400);
+    expect(rs.sent.filter((x) => isNewLoad(x) && String(x.subject).includes(`#${open.json.loadNumber}`))).toHaveLength(1);
+
+    const off = await call('PATCH', '/settings', f.office, { driverEmail: { newLoads: false } });
+    expect(off.json.driverEmail).toMatchObject({ newLoads: false, enabled: true });
+    const quiet = await load(f.office, kim.id, 'booked');
+    await Bun.sleep(500);
+    expect(newLoadTo(mail, quiet.n)).toBeUndefined();
+    // Back on, and a driver with no address simply gets none.
+    expect((await call('PATCH', '/settings', f.office, { driverEmail: { newLoads: true } })).json.driverEmail.newLoads).toBe(true);
+    const noMail = await driver(f.office, []);
+    const before = rs.sent.length;
+    const l2 = await load(f.office, noMail.id, 'booked');
+    await Bun.sleep(400);
+    expect(rs.sent.slice(before).filter((x) => isNewLoad(x) && String(x.subject).includes(`#${l2.n}`))).toHaveLength(0);
   });
 });
 

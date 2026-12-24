@@ -2,6 +2,7 @@ import { Redirect, usePathname } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { View, useWindowDimensions } from 'react-native';
 import { FeedbackButton } from '../../components/Feedback';
+import { SearchButton } from '../../components/Search';
 import { isTrackOffice } from '../../api/track';
 import { Sidebar, type NavItem } from '../../components/Sidebar';
 import { Icon, ScreenTopContext, type IconName } from '../../components/ui';
@@ -9,7 +10,7 @@ import { useStore } from '../../store/AppStore';
 import { WIDE, colors } from '../../theme';
 
 /** Track plan: full-office screens that redirect to the map. */
-const TRACK_HIDDEN = new Set(['/home', '/inbox', '/schedule', '/dispatch', '/billing', '/brokers', '/documents']);
+const TRACK_HIDDEN = new Set(['/home', '/inbox', '/schedule', '/dispatch', '/billing', '/brokers', '/documents', '/reports']);
 
 const tab = (icon: IconName) => {
   const TabIcon = ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
@@ -56,6 +57,8 @@ export default function OfficeLayout() {
     ...(mapOn ? [{ name: 'map', label: 'Map', icon: 'map-outline' as const, section: 'Work' }] : []),
     { name: 'routes', label: 'Routes', icon: 'git-network-outline', section: 'Work', href: '/routes' },
     { name: 'billing', label: 'Billing', icon: 'receipt-outline', badge: ready, section: 'Work' },
+    // Finished loads in folders by driver, with their paperwork from any day.
+    { name: 'reports', label: 'Reports', icon: 'archive-outline', section: 'Work' },
     // Books (plan 17): the company's own ledger, while it is in beta for this company.
     ...(data.settings?.booksBeta ? [{ name: 'books', label: 'Books', icon: 'calculator-outline' as const, section: 'Work', href: '/books' }] : []),
     { name: 'drivers', label: 'Drivers', icon: 'people-outline', section: 'Company' },
@@ -74,7 +77,7 @@ export default function OfficeLayout() {
   return (
     // Phones: the Feedback link sits at the top of each tab's content (in the page flow), so it never covers the
     // screen's own buttons like Today's "+". Wide screens have it in the sidebar footer.
-    <ScreenTopContext.Provider value={wide ? null : <FeedbackButton variant="icon" />}>
+    <ScreenTopContext.Provider value={wide ? null : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><SearchButton variant="icon" /><FeedbackButton variant="icon" /></View>}>
     <View style={{ flex: 1 }}>
     <Tabs
       tabBar={wide ? (props) => <Sidebar {...props} items={items} cta={track ? { label: 'Add a truck', href: '/trucks?add=1' } : undefined} /> : undefined}
@@ -105,6 +108,7 @@ export default function OfficeLayout() {
       <Tabs.Screen name="brokers" options={track ? { title: 'Brokers', href: null } : { title: 'Brokers', ...phoneHidden, tabBarIcon: tab('business-outline') }} />
       <Tabs.Screen name="dispatch" options={track ? { title: 'Dispatch', href: null } : { title: 'Dispatch', ...phoneHidden, tabBarIcon: tab('grid-outline') }} />
       <Tabs.Screen name="documents" options={track ? { title: 'Documents', href: null } : { title: 'Documents', ...phoneHidden, tabBarIcon: tab('folder-open-outline') }} />
+      <Tabs.Screen name="reports" options={track ? { title: 'Reports', href: null } : { title: 'Reports', ...phoneHidden, tabBarIcon: tab('archive-outline') }} />
     </Tabs>
     </View>
     </ScreenTopContext.Provider>

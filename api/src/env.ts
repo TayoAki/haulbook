@@ -76,6 +76,8 @@ export const env = {
   /** Tests only: point the API at a fake Resend. */
   resendApiBase: e('RESEND_API_BASE', 'https://api.resend.com').replace(/\/$/, ''),
   /** Signing secret of the Resend webhook (whsec_...). Without it, delivery events and inbound mail are refused. */
+  /** Where people open the web app (e.g. https://haulbook-web-production.up.railway.app). Optional: emails to drivers link to their load when it is set. */
+  webUrl: e('WEB_URL').replace(/\/$/, ''),
   resendWebhookSecret: e('RESEND_WEBHOOK_SECRET'),
   /** Receiving domain with its MX at Resend, e.g. in.haulbook.app. Set = rate cons by email is on. */
   inboundDomain: e('INBOUND_EMAIL_DOMAIN').toLowerCase(),

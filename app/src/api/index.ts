@@ -133,8 +133,14 @@ import type { NewTrackingLink, WhereIsTruck, DispatchBoard, DispatchMove, Equipm
   BooksReconciliation,
   BooksRegister,
   BooksRule,
+  LoadFile,
+  WorkFilter,
+  WorkGroupBy,
+  WorkGroups,
+  WorkRow,
 } from '../types';
 import { milesReportLocal } from '../lib/miles';
+import { finishedGroupsLocal, finishedRowsLocal, loadFileLocal, searchLocal } from '../lib/reports';
 import { rpm } from '../lib/rpm';
 
 export interface Snapshot {
@@ -318,6 +324,14 @@ export interface HaulbookApi {
   sendDetentionNotice(id: string, email: { to: string[]; subject: string; body: string }): Promise<DetentionNotice>;
   /** Older loads than the snapshot carries (it has the latest 500). */
   loadHistory(offset: number, limit: number, q?: string): Promise<{ total: number; loads: Load[] }>;
+  /** Search from any office screen: loads by load number, invoice number, pickup or delivery number, broker or city. Best match first. */
+  searchLoads(q: string): Promise<{ q: string; total: number; loads: WorkRow[] }>;
+  /** Reports: finished loads in folders (by driver, month, week or broker), each with its count and amount. */
+  finishedGroups(by: WorkGroupBy, filter?: WorkFilter): Promise<WorkGroups>;
+  /** Reports: finished loads, newest pickup first. */
+  finishedLoads(filter: WorkFilter, offset?: number, limit?: number): Promise<{ total: number; rows: WorkRow[] }>;
+  /** One load with everything filed on it, however old. */
+  loadFile(loadId: string): Promise<LoadFile>;
   officeUsers(): Promise<OfficeUser[]>;
   /** With email on, the server sends an invitation and the password is not used. */
   addOfficeUser(input: { name: string; email: string; password?: string; confirmExtraSeat?: boolean }): Promise<OfficeUser>;
@@ -346,7 +360,8 @@ export interface HaulbookApi {
   /** One row per load and a totals row, for the accountant. */
   milesCsv(from: string, to: string, group: 'truck' | 'driver' | 'broker'): Promise<{ url: string }>;
   // ---- driver settlements (statements). Live server only.
-  setDriverPay(driverId: string, pay: { payType?: PayType | null; payBasis?: PayBasis | null }): Promise<Driver>;
+  /** filled: how many of the driver's loads had no pay and got it from the rule just saved. */
+  setDriverPay(driverId: string, pay: { payType?: PayType | null; payBasis?: PayBasis | null }): Promise<Driver & { filled?: number }>;
   saveSettlementSettings(patch: Partial<SettlementSettings>): Promise<SettlementSettings>;
   /** Draft (or re-draft) the week's statements. weekStart = YYYY-MM-DD, the first day of the pay week. */
   draftSettlements(weekStart?: string): Promise<SettlementWeek>;
@@ -978,6 +993,23 @@ export const mockApi: HaulbookApi = {
     await wait();
     const all = db.loads.filter((l) => !q || `${l.loadNumber} ${l.pickupCity} ${l.deliveryCity}`.toLowerCase().includes(q.toLowerCase()));
     return { total: all.length, loads: clone(all.slice(offset, offset + limit)) };
+  },
+
+  async searchLoads(q) {
+    await wait(120);
+    return clone(searchLocal(db, q));
+  },
+  async finishedGroups(by, filter) {
+    await wait(120);
+    return clone(finishedGroupsLocal(db, by, filter));
+  },
+  async finishedLoads(filter, offset, limit) {
+    await wait(120);
+    return clone(finishedRowsLocal(db, filter, offset, limit));
+  },
+  async loadFile(loadId) {
+    await wait(120);
+    return clone(must(loadFileLocal(db, loadId) ?? undefined, 'Load'));
   },
 
   async officeUsers() {

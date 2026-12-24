@@ -37,7 +37,8 @@ const MAX_EMAILS = 3;
 
 export function driverEmailSettings(settings: any) {
   const d = settings?.driverEmail ?? {};
-  return { enabled: d.enabled !== false, alsoEmailRequests: d.alsoEmailRequests === true };
+  // newLoads: a driver with an email address is emailed each load they are put on (on unless turned off).
+  return { enabled: d.enabled !== false, alsoEmailRequests: d.alsoEmailRequests === true, newLoads: d.newLoads !== false };
 }
 
 /** PATCH /settings: { driverEmail: { enabled?, alsoEmailRequests? } }. */
@@ -45,12 +46,12 @@ export function settingsPatch(b: any, current: any) {
   if (!b || typeof b.driverEmail !== 'object' || !b.driverEmail) return {};
   const cur = driverEmailSettings(current);
   const x = b.driverEmail;
-  return { driverEmail: { enabled: typeof x.enabled === 'boolean' ? x.enabled : cur.enabled, alsoEmailRequests: typeof x.alsoEmailRequests === 'boolean' ? x.alsoEmailRequests : cur.alsoEmailRequests } };
+  return { driverEmail: { enabled: typeof x.enabled === 'boolean' ? x.enabled : cur.enabled, alsoEmailRequests: typeof x.alsoEmailRequests === 'boolean' ? x.alsoEmailRequests : cur.alsoEmailRequests, newLoads: typeof x.newLoads === 'boolean' ? x.newLoads : cur.newLoads } };
 }
 
-/** What Settings shows: the address drivers send to (the company's inbound address) and the two switches. */
+/** What Settings shows: the address drivers send to (the company's inbound address) and the switches. canSend: outgoing email works, which is all the new-load email needs. */
 export function settingsOut(settings: any, inbound: { address: string; sample?: boolean } | null) {
-  return { ...driverEmailSettings(settings), address: inbound?.address ?? null, available: has.inbound() && has.email() };
+  return { ...driverEmailSettings(settings), address: inbound?.address ?? null, available: has.inbound() && has.email(), canSend: has.email() };
 }
 
 export const status = () => ({ driverEmail: has.inbound() && has.email() });
@@ -549,4 +550,113 @@ export async function emailRequest(companyId: string, r: { kind: 'paperwork'; re
     console.error('emailing the driver failed', e);
     return null;
   }
+}
+
+// ---------------------------------------------------------------- new load, by email
+
+const EQUIP: Record<Lang, Record<string, string>> = {
+  en: { van: 'Dry van', reefer: 'Reefer', flatbed: 'Flatbed', step_deck: 'Step deck', tanker: 'Tanker', power_only: 'Power only' },
+  es: { van: 'Caja seca', reefer: 'Refrigerado', flatbed: 'Plataforma', step_deck: 'Step deck', tanker: 'Tanque', power_only: 'Solo tractor' },
+};
+const NL = {
+  en: {
+    subject: (n: string, from: string, to: string) => `New load #${n}: ${from} to ${to}`,
+    hi: (name: string) => `Hi ${name},`,
+    intro: (co: string) => `You have a new load from ${co}.`,
+    pickup: 'Pickup', delivery: 'Delivery', stop: (i: number, kind: string) => `Stop ${i} (${kind === 'pickup' ? 'pickup' : 'drop'})`,
+    pickupNo: 'Pickup number', askDispatch: 'ask dispatch', deliveryNo: 'Delivery number',
+    details: 'Load details', freight: 'Freight', equipment: 'Equipment', reefer: (t: string) => `set reefer to ${t}`, reeferAt: (t: string) => `Reefer set to ${t}`, notes: 'From dispatch',
+    team: (other: string) => `Team load: you are running it with ${other}.`,
+    open: 'Open the load in HaulBook', app: 'It is in HaulBook under My loads. Scan your paperwork there after each stop.',
+  },
+  es: {
+    subject: (n: string, from: string, to: string) => `Nueva carga #${n}: ${from} a ${to}`,
+    hi: (name: string) => `Hola ${name}:`,
+    intro: (co: string) => `Tiene una carga nueva de ${co}.`,
+    pickup: 'Recogida', delivery: 'Entrega', stop: (i: number, kind: string) => `Parada ${i} (${kind === 'pickup' ? 'recogida' : 'entrega'})`,
+    pickupNo: 'Número de recogida', askDispatch: 'pregunte a la oficina', deliveryNo: 'Número de entrega',
+    details: 'Detalles de la carga', freight: 'Carga', equipment: 'Equipo', reefer: (t: string) => `refrigerado a ${t}`, reeferAt: (t: string) => `Refrigerado a ${t}`, notes: 'Nota de la oficina',
+    team: (other: string) => `Carga en equipo: la lleva con ${other}.`,
+    open: 'Abra la carga en HaulBook', app: 'Está en HaulBook, en Mis cargas. Escanee sus papeles ahí después de cada parada.',
+  },
+};
+
+/** "Mon, Dec 28, 9:00 AM CST" in the company's time zone. */
+const whenAt = (iso: unknown, tz: string, lang: Lang) =>
+  // Plain spaces: newer date formatting puts a narrow no-break space before AM / PM, which some mail apps show badly.
+  new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz, timeZoneName: 'short' }).format(new Date(String(iso))).replace(/[\u202f\u00a0]/g, ' ');
+
+/**
+ * What the driver needs to run the load: where and when to pick up and deliver, the numbers to give at the gate,
+ * the freight, and the office's notes. Never the rate or anyone's pay. Returns a subject and blocks of lines
+ * (the first line of a block is its heading).
+ */
+export function newLoadEmail(x: {
+  lang: Lang; tz: string; company: string; driverName: string; otherDriver?: string; link?: string;
+  load: { loadNumber: string; pickupNumber?: string | null; pickupCity: string; pickupAt: unknown; deliveryCity: string; deliveryAt: unknown; deliveryNumber?: string | null;
+    commodity?: string | null; weightLbs?: number | null; needsEquipment?: string | null; temperature?: string | null; notes?: string | null; stops?: { city: string; type?: string; address?: string; name?: string }[] };
+  pickup?: { name?: string; address?: string } | null; delivery?: { name?: string; address?: string } | null;
+}) {
+  const t = NL[x.lang], l = x.load;
+  const place = (f: { name?: string; address?: string } | null | undefined, city: string) => [f?.name?.trim(), f?.address?.trim() || city].filter(Boolean) as string[];
+  const blocks: string[][] = [[t.hi(x.driverName.trim().split(/\s+/)[0] || x.driverName), t.intro(x.company)]];
+  blocks.push([t.pickup, ...place(x.pickup, l.pickupCity), whenAt(l.pickupAt, x.tz, x.lang), `${t.pickupNo}: ${l.pickupNumber?.trim() || t.askDispatch}`]);
+  (l.stops ?? []).forEach((s, i) => blocks.push([t.stop(i + 1, s.type ?? 'delivery'), ...place(s, s.city)]));
+  blocks.push([t.delivery, ...place(x.delivery, l.deliveryCity), whenAt(l.deliveryAt, x.tz, x.lang), ...(l.deliveryNumber?.trim() ? [`${t.deliveryNo}: ${l.deliveryNumber.trim()}`] : [])]);
+  const freight = [l.commodity?.trim(), l.weightLbs ? `${Number(l.weightLbs).toLocaleString('en-US')} lbs` : ''].filter(Boolean).join(', ');
+  // "Reefer set to 34 F" for a reefer (or when only a temperature was given); "Dry van, set reefer to 34 F" in the odd case of both.
+  const kind = EQUIP[x.lang][l.needsEquipment ?? ''] ?? '', temp = l.temperature?.trim() ?? '';
+  const equip = temp && (l.needsEquipment === 'reefer' || !kind) ? t.reeferAt(temp) : [kind, temp ? t.reefer(temp) : ''].filter(Boolean).join(', ');
+  const facts = [freight ? `${t.freight}: ${freight}` : '', equip ? `${t.equipment}: ${equip}` : '', l.notes?.trim() ? `${t.notes}: ${l.notes.trim()}` : '', x.otherDriver ? t.team(x.otherDriver) : ''].filter(Boolean);
+  if (facts.length) blocks.push([t.details, ...facts]);
+  blocks.push([x.link ? `${t.open}: ${x.link}` : t.app]);
+  return { subject: t.subject(l.loadNumber, l.pickupCity, l.deliveryCity).slice(0, 200), blocks };
+}
+
+/**
+ * Email each newly assigned driver their load (the push says "New load"; this is the same news with the details,
+ * for drivers without the phone app or who want it in their inbox). Never fails the booking: errors are logged.
+ * Returns the addresses it went to.
+ */
+export async function emailNewLoad(companyId: string, loadId: string, driverIds: (string | null | undefined)[], actorUserId?: string): Promise<string[]> {
+  const sent: string[] = [];
+  try {
+    if (!has.email()) return sent;
+    const [c] = await sql`select name, settings from companies where id = ${companyId}`;
+    const settings = row<any>(c)?.settings;
+    if (!c || !driverEmailSettings(settings).newLoads) return sent;
+    const [l] = await sql`select l.*, pf.name as "pfName", pf.address as "pfAddress", df.name as "dfName", df.address as "dfAddress"
+      from loads l left join facilities pf on pf.id = l."pickupFacilityId" left join facilities df on df.id = l."deliveryFacilityId"
+      where l.id = ${loadId} and l."companyId" = ${companyId}`;
+    if (!l) return sent;
+    const load = row<any>(l);
+    const tz = settings?.timeZone || 'America/Chicago';
+    const co = await companyAddress(companyId);
+    const onLoad = [load.driverId, load.coDriverId].filter(Boolean) as string[];
+    for (const id of [...new Set(driverIds.filter(Boolean) as string[])]) {
+      // Only people on the load, and not the person who just put themselves on it.
+      if (!onLoad.includes(id) || id === actorUserId) continue;
+      const [u] = await sql`select id, name, emails, "emailLang", active from users where id = ${id} and "companyId" = ${companyId}`;
+      const to: string[] = (typeof u?.emails === 'string' ? JSON.parse(u.emails) : u?.emails) ?? [];
+      if (!u?.active || !to.length) continue;
+      const lang = await driverLang(u as any);
+      const otherId = onLoad.find((d) => d !== id);
+      const [other] = otherId ? await sql`select name from users where id = ${otherId}` : [];
+      const mailOut = newLoadEmail({
+        lang, tz, company: String(c.name), driverName: String(u.name), otherDriver: other?.name ? String(other.name) : undefined,
+        link: env.webUrl ? `${env.webUrl}/trip/${load.id}` : undefined,
+        load, pickup: { name: load.pfName, address: load.pfAddress }, delivery: { name: load.dfName, address: load.dfAddress },
+      });
+      const html = mailOut.blocks.map((b, i) => (i === 0 || b.length === 1 ? `<p>${b.map(esc).join('<br>')}</p>` : `<p><b>${esc(b[0])}</b><br>${b.slice(1).map(esc).join('<br>')}</p>`)).join('') + `<p>${esc(T.signOff(lang, String(c.name)))}</p>`;
+      try {
+        await mail.send({ kind: 'new_load', companyId, fromName: String(c.name), to, subject: mailOut.subject, html, ...(co ? { replyTo: [co.address] } : {}) });
+        sent.push(...to);
+      } catch (e) {
+        console.error('new-load email to a driver failed', e);
+      }
+    }
+  } catch (e) {
+    console.error('new-load email failed', e);
+  }
+  return sent;
 }

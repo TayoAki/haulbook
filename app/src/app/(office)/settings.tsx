@@ -2,7 +2,7 @@ import type { Settings as SettingsT } from '../../types';
 import { BOARD_NAMES, boardUrl, fleetBoards } from '../../lib/format';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Linking, Platform, Share, Text, View } from 'react-native';
+import { Platform, Share, Text, View } from 'react-native';
 import { getApi } from '../../api';
 import { ApiError, auth } from '../../api/http';
 import { DeleteCompany, NotificationSettings, SignOutEverywhere } from '../../components/AccountSettings';
@@ -10,6 +10,8 @@ import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted,
 import { QuickBooksBanner, QuickBooksRows } from '../../components/QuickBooks';
 import { TruckMilesSettings } from '../../components/miles';
 import { TrucksCard } from '../../components/truckMatch';
+import { basisLabel } from '../../lib/settlements';
+import { openBeside } from '../../lib/sideWindow';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 import type { EmailStatus, LoadBoard, OfficeUser, SubmitMethod } from '../../types';
@@ -94,6 +96,9 @@ export default function Settings() {
     }
   }
 
+  // Drivers who can still be put on loads. Their pay rules are set from here.
+  const payDrivers = data.drivers.filter((d) => d.active !== false);
+
   const body = (
     <View style={{ gap: 12 }}>
       {s.integrations.quickbooksStatus === 'needs_reconnect' || s.integrations.quickbooksReconnectBy ? <QuickBooksBanner s={s} /> : reconnectLink && !s.integrations.quickbooks && s.integrations.quickbooksAvailable ? (
@@ -148,6 +153,68 @@ export default function Settings() {
         <Row label="E-signed POD" sub="The receiver can sign on the driver's phone. Ask your factor and brokers first; mark brokers that need paper on the Brokers page." icon="create-outline" right={<Toggle value={!!s.esignPod} onChange={(v) => updateSettings({ esignPod: v })} />} />
         <Row label="E-signed BOL at pickup" sub={typeof s.esignBol === 'boolean' ? "The shipper can sign the bill of lading on the driver's phone. Set on its own." : 'Follows E-signed POD until you change it here.'} icon="cube-outline" right={<Toggle value={esignBolOn(s)} onChange={(v) => updateSettings({ esignBol: v })} />} last />
       </Card>
+
+      <SectionTitle title="Connections" />
+      {/* Mobbin MD §9 (Mintlify "Enabled / Available", Dropbox Dash "My apps (4)"): what's connected first, then the rest grouped by job. */}
+      <Card style={{ gap: 8 }}>
+        <HStack gap={6} style={{ flexWrap: 'wrap' }}>
+          <Body style={{ fontWeight: '700' }}>Connected</Body>
+          {connectedNames(s).length ? connectedNames(s).map((n) => <Pill key={n} label={n} tone="green" icon="checkmark-circle" />) : <Muted>Nothing yet</Muted>}
+        </HStack>
+        <Muted>Everything below is optional. Grouped by what it helps with.</Muted>
+      </Card>
+      <Card style={{ paddingVertical: 0 }}>
+        <GroupLabel text="Location and hours" />
+        <Row
+          label="ELD (Samsara, Motive, Geotab)"
+          sub={s.integrations.eld?.connected.length ? `Connected: ${s.integrations.eld.connected.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Truck location, detention times, hours and IFTA miles` : 'Optional. Truck location, detention times, hours left and IFTA miles'}
+          icon="hardware-chip-outline"
+          onPress={() => router.push('/eld')}
+        />
+        {/* No heading over nothing: QuickBooks is the only thing under Accounting. */}
+        {s.integrations.quickbooksComingSoon && !s.integrations.quickbooks ? null : <><GroupLabel text="Accounting" /><QuickBooksRows s={s} live={live} wide={wide} /></>}
+        <GroupLabel text="Fuel and routing" />
+        <Row label="Fuel cards" sub="Link cards to drivers, import statements, fuel off owner-operator pay" icon="card-outline" onPress={() => router.push('/fuel-cards')} />
+        <Row label="Routes" sub="Daily multi-drop routes, stop order, fuel and toll costs" icon="git-network-outline" onPress={() => router.push('/routes')} />
+ <GroupLabel text="Paperwork" />
+        <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
+        <GroupLabel text="Load boards" />
+        {BOARDS.map((b) => {
+          const used = fleetBoards(s).includes(b);
+          return (
+            <Row
+              key={b}
+              label={`${BOARD_NAMES[b]} load board`}
+              sub={used ? 'Shown in Book a load. Book on the board, then add the load here' : 'Not used'}
+              icon="cloud-download-outline"
+              right={
+                <HStack gap={10}>
+                  {wide ? <Button small variant="ghost" title="Open" icon="open-outline" onPress={() => openBeside(boardUrl(s, b), b)} /> : null}
+                  <Toggle value={used} onChange={(v) => run(`board-${b}`, () => updateSettings({ loadBoards: v ? [...fleetBoards(s), b] : fleetBoards(s).filter((x) => x !== b) }), v ? `${BOARD_NAMES[b]} added to Book a load.` : `${BOARD_NAMES[b]} hidden from Book a load.`)} />
+                </HStack>
+              }
+            />
+          );
+        })}
+        <GroupLabel text="Reports and tax" />
+        <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} />
+        <Row label="IFTA fuel tax" sub={s.ifta ? 'Drivers scan fuel receipts. Quarterly worksheet, gaps and audit pack. You file with your base state.' : 'Off. Turn on to collect fuel receipts and build the quarterly worksheet.'} icon="calculator-outline"
+          right={<Toggle value={!!s.ifta} onChange={(v) => updateSettings({ ifta: v })} />} />
+        {s.ifta ? <Row label="IFTA report" sub="Worksheet, fuel inbox, trip sheets, rates" icon="document-text-outline" onPress={() => router.push('/ifta')} last /> : null}
+      </Card>
+
+      {/* How each driver is paid. Booking a load fills the driver's pay from this, so nobody types it per load. */}
+      <SectionTitle title="Driver pay" />
+      <Card style={{ paddingVertical: 0 }}>
+        {payDrivers.length ? payDrivers.map((d) => (
+          <Row key={d.id} label={d.name} sub={d.payBasis ? basisLabel(d.payBasis) : 'No pay rule yet. Pay is typed on each load.'} icon="person-outline"
+            right={<Button small variant={d.payBasis ? 'ghost' : 'secondary'} title={d.payBasis ? 'Change' : 'Set pay'} onPress={() => router.push(`/driver-pay/${d.id}`)} />} />
+        )) : (
+          <Row label="No drivers yet" sub="Add a driver, then choose how they are paid" icon="person-add-outline" onPress={() => router.push('/drivers')} />
+        )}
+        {s.settlements?.enabled !== false ? <Row label="Pay statements" sub="Weekly statements, the pay week and the POD rule" icon="receipt-outline" onPress={() => router.push('/settlements')} last /> : null}
+      </Card>
+      <Muted>Pay a driver per mile, a percent of the load (a split), or a flat amount per load. Deductions and escrow are set there too.</Muted>
 
       <SectionTitle title="Documents and templates" />
       <Card style={{ paddingVertical: 0 }}>
@@ -294,7 +361,9 @@ export default function Settings() {
             <Row label="Driver paperwork by email" sub={s.driverEmail.enabled ? "On: mail from a driver's email is filed on their load." : 'Off: mail from drivers is treated like any other email (rate cons).'} icon="mail-open-outline"
               right={<Toggle value={s.driverEmail.enabled} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, enabled: v } })} />} />
             <Row label="Also email requests to drivers" sub={s.driverEmail.alsoEmailRequests ? 'Paperwork and rescan requests go by email to every driver with an email, as well as by push.' : 'Off: only drivers without push notifications get requests by email.'} icon="paper-plane-outline"
-              right={<Toggle value={s.driverEmail.alsoEmailRequests} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, alsoEmailRequests: v } })} />} last />
+              right={<Toggle value={s.driverEmail.alsoEmailRequests} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, alsoEmailRequests: v } })} />} />
+            <Row label="Email drivers their new loads" sub={s.driverEmail.newLoads !== false ? 'On: when you put a driver on a load, they get an email with the pickup and delivery details. No rate or pay is in it.' : 'Off: drivers only see new loads in the app.'} icon="mail-outline"
+              right={<Toggle value={s.driverEmail.newLoads !== false} onChange={(v) => updateSettings({ driverEmail: { ...s.driverEmail!, newLoads: v } })} />} last />
           </View>
           <Muted>Add each driver's email on the Drivers page. Replies are in English or Spanish, set per driver.</Muted>
           {!s.driverEmail.available ? <Muted style={{ color: colors.amber }}>Driver email isn't turned on yet, so nothing is filed or sent.</Muted> : null}
@@ -348,62 +417,14 @@ export default function Settings() {
         ) : null}
       </Card>
 
-      <SectionTitle title="Connections" />
-      {/* Mobbin MD §9 (Mintlify "Enabled / Available", Dropbox Dash "My apps (4)"): what's connected first, then the rest grouped by job. */}
-      <Card style={{ gap: 8 }}>
-        <HStack gap={6} style={{ flexWrap: 'wrap' }}>
-          <Body style={{ fontWeight: '700' }}>Connected</Body>
-          {connectedNames(s).length ? connectedNames(s).map((n) => <Pill key={n} label={n} tone="green" icon="checkmark-circle" />) : <Muted>Nothing yet</Muted>}
-        </HStack>
-        <Muted>Everything below is optional. Grouped by what it helps with.</Muted>
-      </Card>
-      <Card style={{ paddingVertical: 0 }}>
-        <GroupLabel text="Location and hours" />
-        <Row
-          label="ELD (Samsara, Motive, Geotab)"
-          sub={s.integrations.eld?.connected.length ? `Connected: ${s.integrations.eld.connected.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Truck location, detention times, hours and IFTA miles` : 'Optional. Truck location, detention times, hours left and IFTA miles'}
-          icon="hardware-chip-outline"
-          onPress={() => router.push('/eld')}
-        />
-        <GroupLabel text="Accounting" />
-        {s.integrations.quickbooksComingSoon && !s.integrations.quickbooks ? null : <QuickBooksRows s={s} live={live} wide={wide} />}
-        <GroupLabel text="Fuel and routing" />
-        <Row label="Fuel cards" sub="Link cards to drivers, import statements, fuel off owner-operator pay" icon="card-outline" onPress={() => router.push('/fuel-cards')} />
-        <Row label="Routes" sub="Daily multi-drop routes, stop order, fuel and toll costs" icon="git-network-outline" onPress={() => router.push('/routes')} />
- <GroupLabel text="Paperwork" />
-        <Row label="AI document reading" sub="Rate confirmation fill-in and POD checks" icon="sparkles-outline" right={<Pill label={s.integrations.ai ? 'On' : 'Off'} tone={s.integrations.ai ? 'green' : 'neutral'} />} />
-        <GroupLabel text="Load boards" />
-        {BOARDS.map((b) => {
-          const used = fleetBoards(s).includes(b);
-          return (
-            <Row
-              key={b}
-              label={`${BOARD_NAMES[b]} load board`}
-              sub={used ? 'Shown in Book a load. Book on the board, then add the load here' : 'Not used'}
-              icon="cloud-download-outline"
-              right={
-                <HStack gap={10}>
-                  {wide ? <Button small variant="ghost" title="Open" icon="open-outline" onPress={() => Linking.openURL(boardUrl(s, b))} /> : null}
-                  <Toggle value={used} onChange={(v) => run(`board-${b}`, () => updateSettings({ loadBoards: v ? [...fleetBoards(s), b] : fleetBoards(s).filter((x) => x !== b) }), v ? `${BOARD_NAMES[b]} added to Book a load.` : `${BOARD_NAMES[b]} hidden from Book a load.`)} />
-                </HStack>
-              }
-            />
-          );
-        })}
-        <GroupLabel text="Reports and tax" />
-        <Row label="End-of-day email" sub="Delivered, missing paperwork, invoices sent" icon="mail-unread-outline" onPress={() => router.push('/eod')} />
-        <Row label="IFTA fuel tax" sub={s.ifta ? 'Drivers scan fuel receipts. Quarterly worksheet, gaps and audit pack. You file with your base state.' : 'Off. Turn on to collect fuel receipts and build the quarterly worksheet.'} icon="calculator-outline"
-          right={<Toggle value={!!s.ifta} onChange={(v) => updateSettings({ ifta: v })} />} />
-        {s.ifta ? <Row label="IFTA report" sub="Worksheet, fuel inbox, trip sheets, rates" icon="document-text-outline" onPress={() => router.push('/ifta')} last /> : null}
-      </Card>
-
       {!wide ? (
         <>
           <SectionTitle title="Team" />
           <Card style={{ paddingVertical: 0 }}>
             <Row label="Drivers" sub={`${data.drivers.length} drivers`} icon="people-outline" onPress={() => router.push('/drivers')} />
             <Row label="Brokers" sub={`${data.brokers.length} brokers`} icon="business-outline" onPress={() => router.push('/brokers')} />
-            <Row label="Documents" sub="Letters, agreements, carrier packet" icon="folder-open-outline" onPress={() => router.push('/company-documents')} last />
+            <Row label="Documents" sub="Letters, agreements, carrier packet" icon="folder-open-outline" onPress={() => router.push('/company-documents')} />
+            <Row label="Reports" sub="Finished loads by driver, with their paperwork" icon="archive-outline" onPress={() => router.push('/reports')} last />
           </Card>
         </>
       ) : null}

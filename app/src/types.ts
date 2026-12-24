@@ -728,7 +728,8 @@ export interface Settings {
   /** The company's rate con address (rate cons by email). Missing when that's off on the server. */
   inboundEmail?: { address: string; retired: { address: string; retiredAt: string }[]; enabled: boolean; sample: boolean };
   /** Driver paperwork by email: drivers send photos to the same address. available = email in and out set up on the server. */
-  driverEmail?: { enabled: boolean; alsoEmailRequests: boolean; address: string | null; available: boolean };
+  /** newLoads: drivers with an email get each new load by email (on unless turned off). canSend: outgoing email works. */
+  driverEmail?: { enabled: boolean; alsoEmailRequests: boolean; address: string | null; available: boolean; newLoads?: boolean; canSend?: boolean };
   /** QuickBooks is optional. When connected, approved invoices sync on their own unless this is off. */
   quickbooksAutoSync?: boolean;
   quickbooksAttachPacket?: boolean;
@@ -1402,4 +1403,46 @@ export interface BooksTaxWorksheet {
   form: BooksTaxForm; name: string; year: number; basis: BooksBasis; note: string; lines: { number: string; label: string; type: 'income' | 'expense'; cents: number }[];
   accounts: { id: string; code: string; name: string; type: 'income' | 'expense'; cents: number; line: string | null; mapping: 'manual' | 'default' | 'unmapped' }[];
   netCents: number; unmappedCents: number; unmappedCount: number; forms: { form: BooksTaxForm; name: string }[];
+}
+
+// ---------------------------------------------------------------- reports (finished work), search, a load's file
+
+/** One line of a search result or of the finished-loads list: the load, who hauled it and for whom, its invoice and its paperwork. */
+export interface WorkRow {
+  id: string;
+  loadNumber: string;
+  pickupNumber?: string;
+  status: LoadStatus;
+  pickupAt: string;
+  deliveryAt: string;
+  deliveredAt?: string;
+  pickupCity: string;
+  deliveryCity: string;
+  rate: number;
+  brokerId?: string;
+  brokerName?: string;
+  driverId?: string;
+  driverName?: string;
+  coDriverId?: string;
+  coDriverName?: string;
+  /** The newest invoice that was not voided. */
+  invoice?: { id: string; number: string; status: InvoiceStatus; total: number; sentAt?: string; paidAt?: string };
+  /** How many documents of each kind are filed on the load. */
+  docs: Partial<Record<DocType, number>>;
+}
+export type WorkGroupBy = 'driver' | 'month' | 'week' | 'broker';
+/** A folder of finished loads. key: driver id, broker id, month (YYYY-MM) or the week's Monday (YYYY-MM-DD); "" = no driver / no broker. */
+export interface WorkGroup { key: string; label?: string; loads: number; amount: number; lastPickupAt?: string; active?: boolean }
+export interface WorkGroups { by: WorkGroupBy; total: number; amount: number; groups: WorkGroup[] }
+/** driverId / brokerId: an id, or "none". month: YYYY-MM. week: the Monday, YYYY-MM-DD. */
+export interface WorkFilter { driverId?: string; brokerId?: string; month?: string; week?: string; q?: string }
+/** One load with everything filed on it, however old: the app's own data only carries recent documents. */
+export interface LoadFile {
+  load: Load;
+  broker?: { id: string; name: string; email?: string; mc?: string };
+  driver?: { id: string; name: string; phone?: string; truck?: string };
+  coDriver?: { id: string; name: string; phone?: string; truck?: string };
+  invoices: Invoice[];
+  documents: LoadDocument[];
+  accessorials: Accessorial[];
 }

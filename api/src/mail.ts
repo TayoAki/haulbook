@@ -8,7 +8,7 @@ import * as usage from './usage';
 
 export interface Attachment { filename: string; content: Uint8Array }
 
-export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice' | 'reminder' | 'statement' | 'driver_reply' | 'feedback' | 'confirm' | 'invite';
+export type MailKind = 'packet' | 'factor_batch' | 'eod' | 'reset' | 'paperwork' | 'notice' | 'reminder' | 'statement' | 'driver_reply' | 'feedback' | 'confirm' | 'invite' | 'new_load';
 
 export interface MailMessage {
   to: string[];

@@ -14,6 +14,9 @@ import { extractText, getDocumentProxy } from 'unpdf';
 // belong to the app's typecheck (React Native), not the API's.
 const APP_ESIGN = '../../app/src/lib/esignCore';
 const { buildEsign, esignPart } = (await import(APP_ESIGN)) as any;
+// Sign and fill: the app writes the signed copy itself (every page a picture). Loaded the same way.
+const APP_PDF_WRITE = '../../app/src/lib/pdfWrite';
+const { jpegPagesToPdf } = (await import(APP_PDF_WRITE)) as any;
 import { CliError, combineWithCli, docxParts, mergeToPdf, templateProblem } from '../src/docmerge';
 import { buildDocx, F, L } from '../src/docx';
 import { zip } from '../src/zip';
@@ -145,6 +148,37 @@ describe('editors: load documents, combine, company documents, templates (HTTP)'
     expect((await put(`/documents/${bol.id}/versions`, office, new TextEncoder().encode('hello'))).status).toBe(422);
     expect((await put(`/documents/${bol.id}/versions`, driver.token, edited)).status).toBe(403);
     expect((await put(`/documents/${bol.id}/versions`, office2, edited)).status).toBe(404);
+  });
+
+  test('a signed copy from Sign and fill (every page a picture with the signature drawn in) is kept as a new version', async () => {
+    const l = await newLoad();
+    const doc = await upload(l.id, 'rate_con', await pdfWith(['RATE CONFIRMATION'], 2), 'rc.pdf', 'application/pdf');
+    // What the app sends: one JPEG per page at its page size, an upright page and a sideways one.
+    const signed: Uint8Array = jpegPagesToPdf([
+      { jpeg: photo(170, 220, 3), pxWidth: 170, pxHeight: 220, ptWidth: 612, ptHeight: 792 },
+      { jpeg: photo(220, 170, 5), pxWidth: 220, pxHeight: 170, ptWidth: 792, ptHeight: 612 },
+    ], { title: 'Rate confirmation (signed)' });
+    const r = await put(`/documents/${doc.id}/versions?note=${encodeURIComponent('Signed in HaulBook')}`, office, signed);
+    expect(r.status).toBe(201);
+    expect(r.json.version).toBe(2);
+    const v = await call('GET', `/documents/${doc.id}/versions`, office);
+    expect(v.json.versions.map((x: any) => [x.version, x.source, x.current])).toEqual([[2, 'edit', true], [1, 'original', false]]);
+    expect(v.json.versions[0]).toMatchObject({ note: 'Signed in HaulBook', sha256: sha(signed) });
+    // Stored byte for byte, and it reads as a normal PDF with the pages the app gave it.
+    expect(sha(await fetchBytes(v.json.versions[0].url))).toBe(sha(signed));
+    const out = await PDFDocument.load((await call('GET', `/documents/${doc.id}/pdf`, office)).bytes);
+    expect(out.getPages().map((pg) => [Math.round(pg.getWidth()), Math.round(pg.getHeight())])).toEqual([[612, 792], [792, 612]]);
+    // The unsigned original is one step away.
+    expect((await text(await fetchBytes(v.json.versions[1].url))).all).toContain('RATE CONFIRMATION p2');
+    const back = await call('POST', `/documents/${doc.id}/versions/1/restore`, office);
+    expect(back.json.version).toBe(3);
+    // The invoice packet carries the pages that are current.
+    expect((await put(`/documents/${doc.id}/versions`, office, signed)).json.version).toBe(4);
+    const packet = await PDFDocument.load(await fetchBytes((await call('POST', `/loads/${l.id}/packet`, office)).json.url));
+    expect(packet.getPages().some((pg) => Math.round(pg.getWidth()) === 792 && Math.round(pg.getHeight()) === 612)).toBe(true);
+    // A driver or another company cannot sign it.
+    expect((await put(`/documents/${doc.id}/versions`, driver.token, signed)).status).toBe(403);
+    expect((await put(`/documents/${doc.id}/versions`, office2, signed)).status).toBe(404);
   });
 
   test('an e-signed POD cannot be edited (its hashes are the evidence); the reason is given', async () => {

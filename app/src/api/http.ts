@@ -29,6 +29,15 @@ export function webBase() {
   return PRODUCTION_WEB;
 }
 
+/** This device's time zone name (America/Chicago), or nothing when it can't be told. */
+const timeZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /** Query string from the defined values of an object. */
 const qs = (q: Record<string, string | undefined>) => new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
 
@@ -257,6 +266,11 @@ export function httpApi(token: string): HaulbookApi {
     detentionNotices: () => call<DetentionNotice[]>('GET', '/detention-notices'),
     sendDetentionNotice: (id, email) => call<DetentionNotice>('POST', `/detention-notices/${id}/send`, email),
     loadHistory: (offset, limit, q) => call('GET', `/loads?offset=${offset}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    searchLoads: (q) => call('GET', `/search?${qs({ q })}`),
+    // The office's own time zone decides which month or week a pickup belongs to, so folders match the dates on screen.
+    finishedGroups: (by, f = {}) => call('GET', `/reports/finished/groups?${qs({ by, ...f, tz: timeZone() })}`),
+    finishedLoads: (f, offset = 0, limit = 100) => call('GET', `/reports/finished?${qs({ ...f, tz: timeZone(), offset: String(offset), limit: String(limit) })}`),
+    loadFile: (loadId) => call('GET', `/loads/${encodeURIComponent(loadId)}/file`),
     officeUsers: () => call<OfficeUser[]>('GET', '/users'),
     addOfficeUser: (input) => call<OfficeUser>('POST', '/users', input),
     inviteOfficeUser: (id) => call<{ ok: boolean; sentTo: string }>('POST', `/users/${id}/invite`),

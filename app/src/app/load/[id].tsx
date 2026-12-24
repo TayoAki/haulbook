@@ -1,6 +1,6 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { AccessorialSummary, DocChecklist, Route, StatusPill, StopsList } from '../../components/domain';
 import { LoadMilesCard } from '../../components/miles';
 import { LoadNeedsCard, LoadSuggestedTrucks } from '../../components/truckMatch';
@@ -12,7 +12,8 @@ import { LoadFuelCard } from '../../components/fuelCards';
 import { LoadEditorsCard } from '../../components/editors';
 import { ScaleWeight } from '../../components/tickets';
 import { DetentionTermsLine, LoadDetentionCard } from '../../components/detention';
-import { Banner, Body, Button, Card, Chips, CopyValue, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle, useWide } from '../../components/ui';
+import { Banner, Body, Button, Card, Chips, CopyValue, Empty, H2, HStack, Muted, Progress, Row, Screen, SectionTitle, s as uiStyles, useWide } from '../../components/ui';
+import { basisLabel } from '../../lib/settlements';
 import { loadStages } from '../../lib/summaries';
 import { DOC_LABELS, buildInvoiceLines, driverAmount, sumLines } from '../../lib/billing';
 import { capturePage } from '../../lib/capture';
@@ -37,6 +38,12 @@ export default function LoadDetail() {
   const asked = (data.paperworkRequests ?? []).find((x) => x.loadId === load.id);
   const lines = buildInvoiceLines(load, data.accessorials);
   const driverExtras = extras.filter((a) => a.status === 'approved').reduce((s, a) => s + driverAmount(a), 0);
+  // "Line haul $1,650.00 + fuel surcharge $150.00 + 1 approved extra": a fuel surcharge is part of the rate, not an extra.
+  const billedExtras = lines.filter((l) => l.kind === 'accessorial').length;
+  const billedText = [
+    ...lines.filter((l) => l.kind === 'linehaul').map((l, i) => `${i ? l.label.toLowerCase() : l.label} ${formatMoney(l.amount)}`),
+    ...(billedExtras ? [`${billedExtras} approved ${billedExtras === 1 ? 'extra' : 'extras'}`] : []),
+  ].join(' + ');
   const hasRateCon = data.documents.some((d) => d.loadId === load.id && d.type === 'rate_con');
   const eldOn = session?.mode === 'live' && session?.role === 'office' && !!data.settings?.integrations.eld?.connected.length;
 
@@ -170,13 +177,25 @@ export default function LoadDetail() {
           <Body>Bill the customer</Body>
           <Body style={{ fontWeight: '800' }}>{formatMoney(sumLines(lines))}</Body>
         </HStack>
-        <Muted>Line haul {formatMoney(load.rate)}{lines.length > 1 ? ` + ${lines.length - 1} approved ${lines.length === 2 ? 'extra' : 'extras'}` : ''}</Muted>
-        <View style={{ height: 8 }} />
-        <HStack style={{ justifyContent: 'space-between' }}>
-          <Body>Pay the driver</Body>
-          <Body style={{ fontWeight: '800' }}>{formatMoney((load.driverPay ?? 0) + driverExtras)}</Body>
-        </HStack>
-        <Muted>{load.driverPay ? `Load pay ${formatMoney(load.driverPay)}` : 'No load pay set'}{driverExtras ? ` + extras ${formatMoney(driverExtras)}` : ''}</Muted>
+        <Muted>{billedText}</Muted>
+        {/* Driver pay comes from the driver's pay rule (Settings). With nothing to pay yet there is no $0.00 row, only where the rule is set. */}
+        {(load.driverPay ?? 0) + driverExtras > 0 ? (
+          <>
+            <View style={{ height: 8 }} />
+            <HStack style={{ justifyContent: 'space-between' }}>
+              <Body>Pay the driver</Body>
+              <Body style={{ fontWeight: '800' }}>{formatMoney((load.driverPay ?? 0) + driverExtras)}</Body>
+            </HStack>
+            <Muted>{load.driverPay ? `Load pay ${formatMoney(load.driverPay)}` : 'No load pay yet'}{driverExtras ? ` + extras ${formatMoney(driverExtras)}` : ''}</Muted>
+          </>
+        ) : driver && session?.role === 'office' ? (
+          <HStack gap={8} style={{ flexWrap: 'wrap', marginTop: 6 }}>
+            <Muted style={{ flexShrink: 1 }}>{driver.payBasis ? `Driver pay follows ${driver.name}'s pay rule: ${basisLabel(driver.payBasis)}.` : `${driver.name} has no pay rule yet.`}</Muted>
+            <Pressable accessibilityRole="button" onPress={() => router.push(`/driver-pay/${driver.id}`)} hitSlop={6}>
+              <Text style={uiStyles.link}>{driver.payBasis ? 'Pay setup' : 'Set pay rule'}</Text>
+            </Pressable>
+          </HStack>
+        ) : null}
       </Card>
 
       {load.status === 'delivered' || load.status === 'invoiced' || load.status === 'paid' ? (

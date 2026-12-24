@@ -6,6 +6,7 @@ import { Banner, Body, Button, Card, Chips, Field, H2, HStack, Muted, Pill, Row,
 import { formatMoney } from '../../lib/format';
 import { PAY_TYPE_LABELS, basisLabel } from '../../lib/settlements';
 import { useStore } from '../../store/AppStore';
+import { colors } from '../../theme';
 import type { Deduction, DeductionKind, Escrow, FscRule, PayBasis, PayType } from '../../types';
 
 const KIND_LABELS: Record<DeductionKind, string> = { advance: 'Advance', chargeback: 'Charge-back', escrow: 'Escrow', recurring: 'Weekly deduction', adjustment: 'Adjustment' };
@@ -25,6 +26,7 @@ export default function DriverPay() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [filled, setFilled] = useState(0);
   // The drivers list can arrive after the page opens (a link or a refresh): fill the form from it once it does.
   const basisKey = JSON.stringify([driver?.payType, driver?.payBasis]);
   useEffect(() => {
@@ -57,7 +59,7 @@ export default function DriverPay() {
       <Card style={{ gap: 12 }}>
         <Chips<PayType | ''> value={payType} onChange={(v) => { setPayType(v); setSaved(false); }} options={[{ value: '', label: 'Not set' }, ...(Object.keys(PAY_TYPE_LABELS) as PayType[]).map((k) => ({ value: k, label: PAY_TYPE_LABELS[k] }))]} />
         <Muted>Your choice, for the statement and exports. HaulBook doesn't decide how a driver is classified.</Muted>
-        <Chips<PayBasis['kind'] | ''> value={kind} onChange={(v) => { setKind(v); setSaved(false); }} options={[{ value: '', label: 'Set on each load' }, { value: 'per_load', label: 'Per load' }, { value: 'per_mile', label: 'Per mile' }, { value: 'percent', label: '% of line haul' }]} />
+        <Chips<PayBasis['kind'] | ''> value={kind} onChange={(v) => { setKind(v); setSaved(false); }} options={[{ value: '', label: 'Set on each load' }, { value: 'per_load', label: 'Flat per load' }, { value: 'per_mile', label: 'Per mile' }, { value: 'percent', label: 'Percent of the load (split)' }]} />
         {kind ? <Field label={kind === 'percent' ? 'Percent' : kind === 'per_mile' ? 'Per mile' : 'Per load'} prefix={kind === 'percent' ? undefined : '$'} suffix={kind === 'percent' ? '%' : undefined} value={rate} onChangeText={(v) => { setRate(v); setSaved(false); }} keyboardType="decimal-pad" hint="Fills driver pay when you put them on a load. You can still change it on the load." /> : null}
         {kind === 'percent' ? (
           <>
@@ -72,12 +74,15 @@ export default function DriverPay() {
         ) : null}
         <HStack gap={8}>
           <Button small title={saved ? 'Saved' : 'Save'} loading={busy === 'pay'} disabled={!!kind && !(Number(rate) >= 0 && rate !== '')} onPress={() => run('pay', async () => {
-            await getApi().setDriverPay(id, { payType: payType || null, payBasis: kind ? { kind, rate: Number(rate), ...(kind === 'percent' && fsc !== 'include' ? { fsc } : {}) } : null });
+            const r = await getApi().setDriverPay(id, { payType: payType || null, payBasis: kind ? { kind, rate: Number(rate), ...(kind === 'percent' && fsc !== 'include' ? { fsc } : {}) } : null });
             await refresh();
             setSaved(true);
+            setFilled(r.filled ?? 0);
           })} />
           <Muted>Now: {basisLabel(driver?.payBasis)}</Muted>
         </HStack>
+        {saved && filled ? <Muted style={{ color: colors.green, fontWeight: '700' }}>Pay filled in on {filled} {filled === 1 ? 'load' : 'loads'} that had none.</Muted> : null}
+        <Muted>New loads take this rule when the driver is put on them. Loads that already have pay keep it.</Muted>
       </Card>
 
       <SectionTitle title="Deductions" />
