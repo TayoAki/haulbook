@@ -5,6 +5,7 @@ import { migrate } from './db';
 import { env } from './env';
 import { api } from './routes';
 import { ensureDemo } from './demo';
+import { keepServing } from './guard';
 import { ensureCatalog } from './plans';
 import { getFile } from './storage';
 import { migrateVault } from './qbo';
@@ -57,3 +58,5 @@ app.get('*', async (c) => {
 
 const server = Bun.serve({ port: env.port, fetch: app.fetch, maxRequestBodySize: 80 * 1024 * 1024 });
 console.log(`HaulBook API on :${server.port}`);
+// From here on, an error that escapes every route is logged and the server keeps answering (guard.ts).
+keepServing();

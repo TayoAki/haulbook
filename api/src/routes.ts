@@ -6,7 +6,7 @@ import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, 
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
-import { escapeHtml, uploadBatch, type Attachment, type FtpConfig } from './outbound';
+import { escapeHtml, ftpConfigProblem, uploadBatch, type Attachment, type FtpConfig } from './outbound';
 import * as mail from './mail';
 import * as emailIn from './intake';
 import { brokerOut, brokerProblems, brokerRoutes, brokersJob, checkCompanyBroker, cleanBrokerChecks, matchBroker, problemLine, rateConBrokerCheck, rateConForm } from './brokers';
@@ -1142,6 +1142,9 @@ app.post('/packets/send', officeOnly, async (c) => {
     const [r] = await sql`select data from integrations where "companyId" = ${s.companyId} and provider = 'factor_ftp'`;
     ftp = r ? (typeof r.data === 'string' ? JSON.parse(r.data) : r.data) : null;
     if (!ftp) return c.json(bad('Add your factor FTP details in Settings first.'), 422);
+    // Details saved before line breaks were refused: stop here, before anything is built or sent.
+    const ftpProblem = ftpConfigProblem(ftp);
+    if (ftpProblem) return c.json(bad(`Fix your factor FTP details in Settings first. ${ftpProblem}`), 422);
   } else if (!co.settings.factorEmail) return c.json(bad("Add your factor's email address in Settings first."), 422);
   else if (!has.email() && s.companyId !== DEMO_CO) return c.json(bad('Email sending isn\'t turned on yet. Export the packets instead, or contact HaulBook support.'), 501);
 
@@ -1489,9 +1492,13 @@ app.patch('/settings', officeOnly, async (c) => {
 
 app.put('/settings/factor-ftp', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<FtpConfig>();
-  if (!b.host || !b.user || !b.password) return c.json(bad('Host, user and password are required.'), 422);
-  const cfg: FtpConfig = { host: b.host.trim(), user: b.user.trim(), password: b.password, folder: b.folder?.trim() || '', secure: !!b.secure };
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  // Host, user and folder are trimmed (a pasted value often ends with a line break). The password is kept as typed.
+  const trimmed = (v: unknown) => (typeof v === 'string' ? v.trim() : v);
+  const cfg = { host: trimmed(b.host), user: trimmed(b.user), password: b.password, folder: trimmed(b.folder) || '', secure: !!b.secure };
+  // Text only, with no line breaks or other control characters: one in the password ended the server process (outbound.ts).
+  const problem = ftpConfigProblem(cfg);
+  if (problem) return c.json(bad(problem), 422);
   await sql`insert into integrations ("companyId", provider, data) values (${s.companyId}, 'factor_ftp', ${json(cfg)}::jsonb)
             on conflict ("companyId", provider) do update set data = excluded.data`;
   return c.json(await settingsOut(s.companyId));

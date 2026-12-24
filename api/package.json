@@ -11,7 +11,7 @@
     "build": "bun scripts/fetch-cli.ts"
   },
   "dependencies": {
-    "basic-ftp": "5",
+    "basic-ftp": "^6.2.6",
     "hono": "4",
     "jpeg-js": "^0.4.4",
     "pdf-lib": "1",
