@@ -2,6 +2,8 @@
 // mail and posts email.received (metadata only); we answer 200 at once, then fetch the email and its attachments,
 // read each PDF or photo with the same reader as Book a load, and make a draft load the office confirms.
 // Nothing becomes a load without the office booking it.
+import * as usage from './usage';
+import { sniffType } from './filetype';
 import type { Hono } from 'hono';
 import { AiUnavailable, readRateCon } from './ai';
 import { officeOnly, type Env } from './auth';
@@ -21,6 +23,22 @@ const MIN_IMAGE = 20 * 1024;
 const MAX_TRIES = 3;
 const DEMO_CO = 'co_demo';
 const GMAIL_VERIFY_FROM = 'forwarding-noreply@google.com';
+
+/**
+ * The confirm link in Gmail's "confirm forwarding" email, or null. Only an https link whose host is google.com or
+ * ends in .google.com counts: the sender's address can be forged, so the link the office is shown must be Google's.
+ */
+export function gmailVerifyLink(body: string): string | null {
+  const found: URL[] = [];
+  for (const m of body.matchAll(/https:\/\/[^\s"'<>]+/g)) {
+    try {
+      const u = new URL(m[0].replace(/&amp;/g, '&'));
+      if (u.protocol === 'https:' && !u.username && !u.password && !u.port && (u.hostname === 'google.com' || u.hostname.endsWith('.google.com'))) found.push(u);
+    } catch { /* not a link */ }
+  }
+  const best = found.find((u) => /^mail(-settings)?\.google\.com$/.test(u.hostname) && u.pathname.startsWith('/mail/')) ?? found[0];
+  return best ? best.href : null;
+}
 
 /** Background work in flight (the webhook answers before it finishes). */
 export const pending = new Set<Promise<unknown>>();
@@ -174,8 +192,8 @@ export async function processInbound(inboundId: string) {
     // Gmail's "confirm forwarding" email: show its link to the office, never click it ourselves.
     if (m.fromAddr === GMAIL_VERIFY_FROM) {
       const body = `${email.text ?? ''} ${email.html ?? ''}`;
-      const link = body.match(/https:\/\/mail(?:-settings)?\.google\.com\/mail\/[^\s"'<>]+/)?.[0] ?? body.match(/https:\/\/[^\s"'<>]*google\.com[^\s"'<>]*/)?.[0] ?? null;
-      await sql`update inbound_emails set kind = 'gmail_verify', "verifyLink" = ${link ? link.replace(/&amp;/g, '&') : null}, status = 'processed', error = null where id = ${m.id}`;
+      const link = gmailVerifyLink(body);
+      await sql`update inbound_emails set kind = 'gmail_verify', "verifyLink" = ${link}, status = 'processed', error = null where id = ${m.id}`;
       return;
     }
 
@@ -213,17 +231,26 @@ export async function processInbound(inboundId: string) {
       if (isImage && data.length < MIN_IMAGE) continue;
       if (isHeic(data)) { await refuse(`${name} is an iPhone HEIC photo, which HaulBook can't read. Ask the broker for a PDF.`); continue; }
       if (isPdf && isEncryptedPdf(data)) { await refuse(`${name} is password-protected. Ask the broker to send it without a password.`); continue; }
-      const contentType = isPdf ? 'application/pdf' : type.startsWith('image/') ? type : 'image/jpeg';
+      // The type comes from the file's bytes, never from the email's label (filetype.ts).
+      const contentType = sniffType(data);
+      if (!contentType) { await refuse(`${name} is not a PDF or photo HaulBook can read. Ask the broker for a PDF.`); continue; }
       const key = `${cid}/ratecons/email/${id('f')}.${extFor(contentType)}`;
       await putFile(key, data, contentType);
       const pages = [{ key, contentType }];
       try {
-        const r = await readRateCon([{ data, contentType }], { carrierMc: co.mcNumber, carrierName: co.name });
+        // One of today's document reads (usage.ts), given back when the PDF's own text was enough.
+        await usage.spend(cid, 'ai');
+        const r = await readRateCon([{ data, contentType }], { carrierMc: co.mcNumber, carrierName: co.name }).catch(async (e) => { await usage.refund(cid, 'ai'); throw e; });
+        if (!(r.cost > 0)) await usage.refund(cid, 'ai');
         await recordCost(cid, 'ai_rate_con', r.cost);
         const broker = await matchBroker(cid, r);
         await addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, pages, reading: rateConForm(r, broker?.id, co.settings?.timeZone), brokerId: broker?.id, knownSender });
       } catch (e) {
-        const reason = e instanceof AiUnavailable
+        const reason = e instanceof usage.EmailNotConfirmed
+          ? `${name} was not read: confirm your email first (see the banner on Home). Open it and fill in the details by hand.`
+          : e instanceof usage.UsageLimit
+          ? `${name} was not read: today's limit of document reads is used up. Open it and fill in the details by hand.`
+          : e instanceof AiUnavailable
           ? `${name} is a scan or photo, and AI reading is off on this server. Open it and fill in the details by hand.`
           : `${name} could not be read. Open it and fill in the details by hand.`;
         await addDraft({ companyId: cid, inbound: m, attachmentId: a.id, fileName: name, pages, reason, knownSender });

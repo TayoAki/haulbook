@@ -792,6 +792,8 @@ export interface Settings {
     jev?: boolean;
     factorFtp: boolean;
     email?: boolean;
+    /** False while a company that signed itself up has not confirmed its email: no sending or document reading yet. */
+    emailConfirmed?: boolean;
     inboundEmail?: boolean;
     ai?: boolean;
     storage?: string;
@@ -800,7 +802,8 @@ export interface Settings {
   };
 }
 
-export interface OfficeUser { id: string; name: string; email: string; active: boolean }
+/** pending: invited by email, has not chosen a password yet. */
+export interface OfficeUser { id: string; name: string; email: string; active: boolean; pending?: boolean; warning?: string }
 
 export interface Settlement {
   driverId: string;

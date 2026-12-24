@@ -131,8 +131,8 @@ describe.skipIf(!ready)('route optimization', () => {
   const book = (b: Record<string, unknown>) => call('POST', '/loads', office, { loadNumber: `RO-${rnd()}`, rate: 2500, pickupAt: at('08:00'), deliveryAt: at('20:00', new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)), ...b });
   async function driver(name: string, truck: string) {
     const p = phone();
-    const d = await call('POST', '/drivers', office, { name, phone: p, pin: '4321', truck });
-    const token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+    const d = await call('POST', '/drivers', office, { name, phone: p, pin: '654321', truck });
+    const token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
     await call('POST', '/me/push-devices', token, { token: `ExponentPushToken[ro${rnd()}${rnd()}]`, platform: 'ios', appVersion: '1.0.0', lang: 'en' });
     return { id: d.json.id as string, token };
   }

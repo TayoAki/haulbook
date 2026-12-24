@@ -114,7 +114,7 @@ export default function Drivers() {
       <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
         <Field style={wide ? { flex: 1 } : undefined} label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} />
         <Field style={wide ? { flex: 1 } : undefined} label="Phone (their sign-in)" value={f.phone} onChangeText={(v) => setF({ ...f, phone: v })} keyboardType="phone-pad" />
-        <Field style={wide ? { flex: 1 } : undefined} label="PIN (4–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
+        <Field style={wide ? { flex: 1 } : undefined} label="PIN (6–8 digits)" value={f.pin} onChangeText={(v) => setF({ ...f, pin: v.replace(/\D/g, '') })} keyboardType="number-pad" maxLength={8} />
         {trucks.length ? null : <Field style={wide ? { flex: 1 } : undefined} label="Truck" value={f.truck} onChangeText={(v) => setF({ ...f, truck: v })} placeholder="Truck 12" hint="Add trucks on the Trucks page to pick from a list." />}
       </View>
       {trucks.length ? (
@@ -129,7 +129,7 @@ export default function Drivers() {
       {seatConfirm ? <Banner tone="amber" title={seatConfirm} body="Your plan's included drivers are all in use." action="Add driver" onAction={() => save(true)} /> : null}
       <HStack gap={8}>
         <Button small variant="secondary" title="Cancel" onPress={() => setAdding(false)} />
-        <Button small title="Add driver" loading={busy} disabled={!f.name || f.phone.replace(/\D/g, '').length < 10 || f.pin.length < 4} onPress={() => save()} />
+        <Button small title="Add driver" loading={busy} disabled={!f.name || f.phone.replace(/\D/g, '').length < 10 || f.pin.length < 6} onPress={() => save()} />
       </HStack>
       <Muted>Give the driver their phone number and PIN. They sign in on the Driver tab.</Muted>
     </Card>
@@ -138,10 +138,10 @@ export default function Drivers() {
   const pinCard = pinFor ? (
     <Card style={{ gap: 10 }}>
       <Body style={{ fontWeight: '700' }}>New PIN for {data.drivers.find((d) => d.id === pinFor)?.name}</Body>
-      <Field label="PIN" value={newPin} onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))} keyboardType="number-pad" maxLength={8} />
+      <Field label="PIN (6–8 digits)" value={newPin} onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))} keyboardType="number-pad" maxLength={8} hint="Saving a new PIN signs the driver out on every phone. They sign in again with the new PIN." />
       <HStack gap={8}>
         <Button small variant="secondary" title="Cancel" onPress={() => setPinFor(null)} />
-        <Button small title="Save PIN" disabled={newPin.length < 4} onPress={async () => { await updateDriver(pinFor, { pin: newPin }); setPinFor(null); setNewPin(''); }} />
+        <Button small title="Save PIN" disabled={newPin.length < 6} onPress={async () => { await updateDriver(pinFor, { pin: newPin }); setPinFor(null); setNewPin(''); }} />
       </HStack>
       <HStack gap={8} style={{ flexWrap: 'wrap' }}>
         <Button small variant="secondary" icon="cash-outline" title="Pay setup and deductions" onPress={() => { const d = pinFor; setPinFor(null); router.push(`/driver-pay/${d}`); }} />

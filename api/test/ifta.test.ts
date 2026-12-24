@@ -56,10 +56,10 @@ beforeAll(async () => {
   t22 = (await call('POST', '/trucks', co.token, { unit: '22' })).json.id;
   pickup = (await call('POST', '/trucks', co.token, { unit: 'P1', fuelType: 'gasoline', iftaQualified: false })).json.id;
   const p1 = phone(), p2 = phone();
-  dana = (await call('POST', '/drivers', co.token, { name: 'Dana Diaz', phone: p1, pin: '4321', truck: '21' })).json.id;
-  eli = (await call('POST', '/drivers', co.token, { name: 'Eli Fox', phone: p2, pin: '4321', truck: '22' })).json.id;
-  danaToken = (await call('POST', '/auth/driver/login', '', { phone: p1, pin: '4321' })).json.token;
-  eliToken = (await call('POST', '/auth/driver/login', '', { phone: p2, pin: '4321' })).json.token;
+  dana = (await call('POST', '/drivers', co.token, { name: 'Dana Diaz', phone: p1, pin: '654321', truck: '21' })).json.id;
+  eli = (await call('POST', '/drivers', co.token, { name: 'Eli Fox', phone: p2, pin: '654321', truck: '22' })).json.id;
+  danaToken = (await call('POST', '/auth/driver/login', '', { phone: p1, pin: '654321' })).json.token;
+  eliToken = (await call('POST', '/auth/driver/login', '', { phone: p2, pin: '654321' })).json.token;
   // A Q3 load on truck 22 (delivered), with miles typed: 22 has no IFTA record yet.
   loadQ3 = (await call('POST', '/loads', co.token, { loadNumber: `IF-${rnd()}`, brokerId: co.brokerId, rate: 1500, miles: 500, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: '2026-09-05T08:00:00Z', deliveryAt: '2026-09-06T08:00:00Z', driverId: eli, truckId: t22 })).json.id;
   await call('PATCH', `/loads/${loadQ3}`, co.token, { status: 'delivered', deliveredAt: '2026-09-06T09:00:00Z' });

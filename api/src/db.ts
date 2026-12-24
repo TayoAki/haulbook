@@ -1907,4 +1907,27 @@ async function migrateBooksClose() {
     primary key ("companyId", period)
   );
   `);
+  // Security fixes from the December 2026 audit.
+  await sql.unsafe(`
+  -- Wrong PINs and passwords are counted on the user record itself (auth.ts takeTry).
+  alter table users add column if not exists "failedLogins" integer not null default 0;
+  alter table users add column if not exists "failedSince" timestamptz;
+  alter table users add column if not exists "lockedUntil" timestamptz;
+  -- Raised to end every session of the user (auth.ts endSessions).
+  alter table users add column if not exists "sessionEpoch" integer not null default 0;
+  -- A proven email address (confirm.ts). Logins that existed before this was added count as proven: the column is
+  -- added with a default of now, which fills the existing rows once, and the default is then removed.
+  alter table users add column if not exists "emailVerifiedAt" timestamptz default now();
+  alter table users alter column "emailVerifiedAt" drop default;
+  -- One-time link tokens: password reset, email confirmation, invitation.
+  alter table password_resets add column if not exists kind text not null default 'reset';
+  -- Daily use of AI reads and email per company (usage.ts).
+  create table if not exists usage_daily (
+    "companyId" text not null references companies(id) on delete cascade,
+    day date not null,
+    kind text not null,
+    n integer not null default 0,
+    primary key ("companyId", day, kind)
+  );
+  `);
 }

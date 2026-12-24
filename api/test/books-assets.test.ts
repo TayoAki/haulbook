@@ -63,7 +63,7 @@ beforeAll(async () => {
   for (const a of (await call('GET', '/books/accounts', office)).json.accounts) acct[a.code] = a.id;
   truckId = (await call('POST', '/trucks', office, { unit: `T${rnd()}` })).json.id;
   await db`update trucks set "grossWeightKg" = 36287 where id = ${truckId}`; // 80,000 lb
-  const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '4321' });
+  const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '654321' });
   driverId = d.json.id;
   const l = await call('POST', '/loads', office, { loadNumber: `A-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: new Date(Date.now() - 6 * 864e5).toISOString(), deliveryAt: new Date(Date.now() - 5 * 864e5).toISOString(), rate: 1500, driverId });
   loadId = l.json.id;

@@ -15,6 +15,24 @@ export const env = {
   samplePages: e('SAMPLE_PAGES') === 'true',
   /** Let new carriers create their own company without the setup key. */
   openSignup: e('OPEN_SIGNUP') === 'true',
+  /**
+   * Daily caps per company on partner costs (usage.ts). AI document reads: demo, trial, paying. Emails: a company's
+   * first 30 days, and after. Raise a number here when a real customer needs more.
+   */
+  caps: {
+    aiDemo: Number(e('CAP_AI_DEMO', '10')),
+    aiTrial: Number(e('CAP_AI_TRIAL', '50')),
+    aiPaid: Number(e('CAP_AI_PAID', '300')),
+    emailNew: Number(e('CAP_EMAIL_NEW', '100')),
+    email: Number(e('CAP_EMAIL', '500')),
+  },
+  /** FTP hosts that may be private addresses (comma-separated). For the test harness's local FTP server only. */
+  ftpAllowedHosts: e('FTP_ALLOWED_HOSTS').toLowerCase().split(',').map((h) => h.trim()).filter(Boolean),
+  /**
+   * Request header that names the caller's network address, for per-address limits (limits.ts). Railway's proxy
+   * sets X-Real-IP, so that is the default there. Empty elsewhere: the connection's own address is used.
+   */
+  clientIpHeader: e('CLIENT_IP_HEADER', e('RAILWAY_ENVIRONMENT') ? 'x-real-ip' : '').toLowerCase(),
 
   // Object storage (Railway bucket / any S3). Without it, files are kept in Postgres.
   s3: {

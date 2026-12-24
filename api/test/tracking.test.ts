@@ -141,8 +141,8 @@ describe.skipIf(!ready)('broker tracking link', () => {
     const r = await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Track ${rnd()} Freight`, mcNumber: 'MC 123456', name: 'Owner', email: `trk-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' });
     office = r.json.token;
     driverPhone = phone();
-    driverId = (await call('POST', '/drivers', office, { name: 'Zebulon Quixote', phone: driverPhone, pin: '4321' })).json.id;
-    driver = (await call('POST', '/auth/driver/login', '', { phone: driverPhone, pin: '4321' })).json.token;
+    driverId = (await call('POST', '/drivers', office, { name: 'Zebulon Quixote', phone: driverPhone, pin: '654321' })).json.id;
+    driver = (await call('POST', '/auth/driver/login', '', { phone: driverPhone, pin: '654321' })).json.token;
     brokerId = (await call('POST', '/brokers', office, { name: 'Bluewater Logistics', email: 'track@bluewater.example' })).json.id;
     expect((await call('PATCH', '/settings', office, { gpsArrival: true })).status).toBe(200);
     expect((await call('POST', '/me/push-devices', driver, { token: driverPush, platform: 'android', lang: 'en' })).status).toBe(200);
@@ -352,8 +352,8 @@ describe.skipIf(!ready)('broker tracking link', () => {
   test('live share: the phone is told to share while the link is open and in transit, and the driver gets a push', async () => {
     // A driver with only this load (the phone is told about at most 3 active loads).
     const p2 = phone();
-    const d2 = (await call('POST', '/drivers', office, { name: 'Ana', phone: p2, pin: '4321' })).json.id;
-    const t2 = (await call('POST', '/auth/driver/login', '', { phone: p2, pin: '4321' })).json.token;
+    const d2 = (await call('POST', '/drivers', office, { name: 'Ana', phone: p2, pin: '654321' })).json.id;
+    const t2 = (await call('POST', '/auth/driver/login', '', { phone: p2, pin: '654321' })).json.token;
     const push2 = `ExponentPushToken[trk2-${rnd()}]`;
     await call('POST', '/me/push-devices', t2, { token: push2, platform: 'ios', lang: 'en' });
     const load = await book({ driverId: d2 });

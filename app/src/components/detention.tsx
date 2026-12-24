@@ -188,7 +188,8 @@ function NoticeHead({ x }: { x: DetentionNotice }) {
 /** The pre-written email, editable. Sent only when the office presses Send. */
 function Compose({ notice, email, onCancel, onSent }: { notice: DetentionNotice; email: boolean; onCancel: () => void; onSent: () => void }) {
   const [to, setTo] = useState(notice.draft!.to.join(', '));
-  const [subject, setSubject] = useState(notice.draft!.subject);
+  // The subject line is HaulBook's own and is not edited: the server writes it for every notice.
+  const subject = notice.draft!.subject;
   const [body, setBody] = useState(notice.draft!.text);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -207,7 +208,10 @@ function Compose({ notice, email, onCancel, onSent }: { notice: DetentionNotice;
   return (
     <View style={st.form}>
       <Field label="To" value={to} onChangeText={setTo} placeholder="Add the broker's email" autoCapitalize="none" keyboardType="email-address" />
-      <Field label="Subject" value={subject} onChangeText={setSubject} />
+      <View style={{ gap: 2 }}>
+        <Muted style={{ fontWeight: '600', color: colors.ink2 }}>Subject</Muted>
+        <Body>{subject}</Body>
+      </View>
       <View style={{ gap: 6 }}>
         <Muted style={{ fontWeight: '600', color: colors.ink2 }}>Message</Muted>
         <TextInput accessibilityLabel="Message" value={body} onChangeText={setBody} multiline textAlignVertical="top" style={st.message} placeholderTextColor={colors.ink3} />

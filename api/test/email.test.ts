@@ -5,6 +5,7 @@
 // RESEND_API_BASE=http://127.0.0.1:<FAKE_RESEND_PORT> RESEND_WEBHOOK_SECRET=<same as here> INBOUND_EMAIL_DOMAIN=in.haulbook.test
 // (dev.sh api does this).
 import { afterAll, describe, expect, test } from 'bun:test';
+import { addOfficeLogin } from './helpers';
 import { SQL } from 'bun';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -203,7 +204,7 @@ describe('email out', () => {
 
   test('password reset email goes out from HaulBook', async () => {
     const email = `reset-${rnd()}@fleet.example`;
-    await call('POST', '/users', office, { name: 'Clerk', email, password: 'password123' });
+    await addOfficeLogin(API, office, { name: 'Clerk', email, password: 'password123' });
     const before = rs.sent.length;
     expect((await call('POST', '/auth/password/forgot', '', { email })).status).toBe(200);
     const m = rs.sent.slice(before).find((x) => x.to[0] === email);

@@ -297,9 +297,9 @@ describe.skipIf(!ready)('ELD: Samsara', () => {
     t15 = (await call('POST', '/trucks', co.token, { unit: 'Truck 15', vin: '1FUJGLDR12LM34567' })).json.id;
     t14 = (await call('POST', '/trucks', co.token, { unit: 'Truck 14' })).json.id;
     const p = phone();
-    ana = (await call('POST', '/drivers', co.token, { name: 'Ana Lopez', phone: p, pin: '4321', truck: 'Truck 12' })).json.id;
-    bob = (await call('POST', '/drivers', co.token, { name: 'Robert Ray', phone: phone(), pin: '4321' })).json.id;
-    anaToken = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+    ana = (await call('POST', '/drivers', co.token, { name: 'Ana Lopez', phone: p, pin: '654321', truck: 'Truck 12' })).json.id;
+    bob = (await call('POST', '/drivers', co.token, { name: 'Robert Ray', phone: phone(), pin: '654321' })).json.id;
+    anaToken = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
     const book = (b: object) => call('POST', '/loads', co.token, { loadNumber: `E-${rnd()}`, brokerId: co.brokerId, rate: 2400, ...b });
     // 1: Tulsa -> Joplin yesterday. Truck 12 sits at the receiver 08:02-11:40 (2 h free): detention from ELD.
     load1 = (await book({ pickupCity: 'Tulsa, OK', deliveryCity: 'Joplin, MO', pickupAt: y('00:00'), deliveryAt: y('08:00'), driverId: ana, truckId: t12 })).json.id;
@@ -613,7 +613,7 @@ describe.skipIf(!ready)('ELD: Motive', () => {
     b = await newCompany('Motive B');
     truckA = (await call('POST', '/trucks', a.token, { unit: '501' })).json.id;
     truckB = (await call('POST', '/trucks', b.token, { unit: '501' })).json.id;
-    driverA = (await call('POST', '/drivers', a.token, { name: 'Dee Park', phone: phone(), pin: '1234' })).json.id;
+    driverA = (await call('POST', '/drivers', a.token, { name: 'Dee Park', phone: phone(), pin: '123456' })).json.id;
     loadA = (await call('POST', '/loads', a.token, { loadNumber: `M-${rnd()}`, brokerId: a.brokerId, rate: 1800, pickupCity: 'Wichita, KS', deliveryCity: 'Tulsa, OK', pickupAt: ago(10 * H), deliveryAt: ago(2 * H), truckId: truckA })).json.id;
     await call('PATCH', `/loads/${loadA}`, a.token, { status: 'in_transit' });
     f.motive.motA = {
@@ -707,7 +707,7 @@ describe.skipIf(!ready)('ELD: Geotab', () => {
   beforeAll(async () => {
     co = await newCompany('Geotab');
     truck = (await call('POST', '/trucks', co.token, { unit: 'Truck 31' })).json.id;
-    carl = (await call('POST', '/drivers', co.token, { name: 'Carl Diaz', phone: phone(), pin: '1234' })).json.id;
+    carl = (await call('POST', '/drivers', co.token, { name: 'Carl Diaz', phone: phone(), pin: '123456' })).json.id;
     f.geoFeed = [
       { device: { id: 'b1' }, dateTime: ago(40 * MIN), latitude: CITY['Wichita, KS'][0], longitude: CITY['Wichita, KS'][1] },
       { device: { id: 'b1' }, dateTime: ago(30 * MIN), latitude: CITY['Wichita, KS'][0] + 0.1, longitude: CITY['Wichita, KS'][1] },

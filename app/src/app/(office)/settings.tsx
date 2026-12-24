@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Linking, Platform, Share, Text, View } from 'react-native';
 import { getApi } from '../../api';
 import { ApiError, auth } from '../../api/http';
-import { DeleteCompany, NotificationSettings } from '../../components/AccountSettings';
+import { DeleteCompany, NotificationSettings, SignOutEverywhere } from '../../components/AccountSettings';
 import { AdminPage, Banner, Body, Button, Card, Chips, Field, H1, HStack, Muted, Pill, Row, Screen, SectionTitle, Toggle, useWide } from '../../components/ui';
 import { QuickBooksBanner, QuickBooksRows } from '../../components/QuickBooks';
 import { TruckMilesSettings } from '../../components/miles';
@@ -46,11 +46,15 @@ export default function Settings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [team, setTeam] = useState<OfficeUser[]>([]);
   const [invite, setInvite] = useState({ name: '', email: '', password: '' });
+  // With email on, an added login is an invitation: the person chooses their own password from the link.
+  const byInvite = !!s.integrations.email && session?.mode === 'live';
+  const [inviteNote, setInviteNote] = useState<string | null>(null);
   /** Add an office login. Past the plan's included seats the server asks to confirm the extra seat charge first. */
   async function addLogin(confirmExtraSeat: boolean) {
     try {
-      await getApi().addOfficeUser({ ...invite, confirmExtraSeat });
+      const added = await getApi().addOfficeUser({ ...invite, confirmExtraSeat });
       setSeatConfirm(null);
+      if (added.warning) setInviteNote(added.warning);
     } catch (e) {
       if (e instanceof ApiError && e.data?.confirm) {
         setSeatConfirm(e.message);
@@ -315,8 +319,11 @@ export default function Settings() {
           <HStack key={u.id} style={{ justifyContent: 'space-between' }}>
             <View style={{ flex: 1 }}>
               <Body style={{ fontWeight: '600', opacity: u.active ? 1 : 0.5 }}>{u.name}</Body>
-              <Muted>{u.email}</Muted>
+              <Muted>{u.email}{u.pending ? ' · invited, has not chosen a password yet' : ''}</Muted>
             </View>
+            {live && u.pending && u.active ? (
+              <Button small variant="ghost" title="Send again" onPress={() => run('u', async () => { await getApi().inviteOfficeUser(u.id); }, `Invitation sent to ${u.email} again.`)} />
+            ) : null}
             {live && team.length > 1 ? (
               <Toggle value={u.active} onChange={(v) => run('u', async () => { await getApi().updateOfficeUser(u.id, { active: v }); setTeam(await getApi().officeUsers()); }, v ? `${u.name} can sign in.` : `${u.name} can no longer sign in.`)} />
             ) : null}
@@ -326,12 +333,17 @@ export default function Settings() {
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 10 }}>
           <Field style={wide ? { flex: 1 } : undefined} label="Name" value={invite.name} onChangeText={(v) => setInvite({ ...invite, name: v })} />
           <Field style={wide ? { flex: 1 } : undefined} label="Email" value={invite.email} onChangeText={(v) => setInvite({ ...invite, email: v })} autoCapitalize="none" keyboardType="email-address" />
-          <Field style={wide ? { flex: 1 } : undefined} label="Temporary password" value={invite.password} onChangeText={(v) => setInvite({ ...invite, password: v })} secureTextEntry hint="8+ characters. Share it with them directly." />
+          {byInvite ? null : (
+            <Field style={wide ? { flex: 1 } : undefined} label="Temporary password" value={invite.password} onChangeText={(v) => setInvite({ ...invite, password: v })} secureTextEntry hint="8+ characters. Share it with them directly." />
+          )}
         </View>
-        <Button small variant="secondary" title="Add office login" style={{ alignSelf: 'flex-start' }} loading={busy === 'inv'} disabled={!invite.name || !invite.email.includes('@') || invite.password.length < 8}
-          onPress={() => run('inv', () => addLogin(false), 'Office login added.')} />
+        {byInvite ? <Muted>They get an email with a link to choose their own password. You never see it.</Muted> : null}
+        <Button small variant="secondary" title={byInvite ? 'Send invitation' : 'Add office login'} style={{ alignSelf: 'flex-start' }} loading={busy === 'inv'}
+          disabled={!invite.name || !invite.email.includes('@') || (!byInvite && invite.password.length < 8)}
+          onPress={() => { const to = invite.email; setInviteNote(null); run('inv', () => addLogin(false), byInvite ? `Invitation sent to ${to}.` : 'Office login added.'); }} />
+        {inviteNote ? <Banner tone="amber" title={inviteNote} /> : null}
         {seatConfirm ? (
-          <Banner tone="amber" title={seatConfirm} body="Your plan's included office seats are all in use." action="Add it" onAction={() => run('inv', () => addLogin(true), 'Office login added.')} />
+          <Banner tone="amber" title={seatConfirm} body="Your plan's included office seats are all in use." action="Add it" onAction={() => run('inv', () => addLogin(true), byInvite ? 'Invitation sent.' : 'Office login added.')} />
         ) : null}
       </Card>
 
@@ -409,6 +421,7 @@ export default function Settings() {
         <Row label="Sign out" icon="log-out-outline" onPress={async () => { await signOut(); router.replace('/'); }} last />
       </Card>
       {session?.demo ? <Text style={{ color: colors.ink3, fontSize: 12 }}>The demo company is shared by everyone trying the demo.</Text> : null}
+      <SignOutEverywhere />
       <DeleteCompany />
     </View>
   );

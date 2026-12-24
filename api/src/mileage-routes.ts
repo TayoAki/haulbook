@@ -1,5 +1,6 @@
 // HTTP for plan 11 (truck miles and rate per mile) and the shared trucks records.
 // Registered from routes.ts with registerMileage(app); load create / edit call the hooks below.
+import { plainCell } from './csv';
 import type { Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
 import { id, row, rows, sql } from './db';
@@ -153,7 +154,7 @@ async function milesReport(companyId: string, from: string, to: string, group: '
 }
 
 const csvCell = (v: unknown) => {
-  const s = v === null || v === undefined ? '' : String(v);
+  const s = plainCell(v);
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

@@ -2,7 +2,7 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { companyDeletion, notificationPrefs, type GpsEvent, type OfficeEvent } from '../api/http';
+import { auth, companyDeletion, notificationPrefs, type GpsEvent, type OfficeEvent } from '../api/http';
 import { useStore } from '../store/AppStore';
 import { colors } from '../theme';
 import { PushCard } from './PushCard';
@@ -56,6 +56,71 @@ export function NotificationSettings() {
       </Card>
       {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
       <Muted>Pushes go to phones with the HaulBook app installed. The web app keeps its badges.</Muted>
+    </>
+  );
+}
+
+/** A company that signed itself up: until the email is confirmed, HaulBook sends no email and reads no documents for it. */
+export function ConfirmEmailBanner() {
+  const { session, data, refresh } = useStore();
+  const token = session?.mode === 'live' ? session.token : undefined;
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!token || session?.role !== 'office' || data.settings?.integrations?.emailConfirmed !== false) return null;
+  async function again() {
+    if (!token || busy) return;
+    setBusy(true);
+    try {
+      const r = await auth.resendConfirmation(token);
+      if (r.confirmed) { setNote('Your email is confirmed.'); await refresh(); } else setNote(`Sent to ${r.sentTo}. The link works for 7 days.`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : 'Could not send the email');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Banner tone="amber" icon="mail-unread-outline" title="Confirm your email to turn on sending and document reading"
+      body={note ?? 'We emailed you a link when you set up HaulBook. Until you open it, you can enter loads and look around, but HaulBook sends no email and reads no documents for you.'}
+      action={busy ? 'Sending…' : 'Send the link again'} onAction={again} />
+  );
+}
+
+/** Ends this login on every device: a lost phone, or a computer you no longer use. */
+export function SignOutEverywhere() {
+  const { session, signOut } = useStore();
+  const token = session?.mode === 'live' ? session.token : undefined;
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!token) return null;
+  return (
+    <>
+      <SectionTitle title="Sign-in" />
+      <Card style={{ gap: 10 }}>
+        <Body>Lost a phone, or signed in on a computer you no longer use? This ends your login on every device, this one included. You sign in again with the same email and password.</Body>
+        {open ? (
+          <HStack gap={8}>
+            <Button small variant="secondary" title="Cancel" onPress={() => setOpen(false)} />
+            <Button small variant="danger" title="Sign out everywhere" loading={busy}
+              onPress={async () => {
+                setBusy(true);
+                setErr(null);
+                try {
+                  await auth.signOutEverywhere(token);
+                  await signOut();
+                  router.replace('/');
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : 'Could not sign out');
+                  setBusy(false);
+                }
+              }} />
+          </HStack>
+        ) : (
+          <Button small variant="secondary" title="Sign out everywhere…" icon="log-out-outline" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
+        )}
+        {err ? <Text style={{ color: colors.red, fontWeight: '600' }}>{err}</Text> : null}
+      </Card>
     </>
   );
 }

@@ -8,6 +8,7 @@
 //   purchasesFor / fuelForLoad / unlinked / stateSummary   what settlements, loads, IFTA and the office read
 //   fuelCardMatches / billAsExtra                     double-count warning on a driver's fuel extra; card purchase -> broker extra
 // Nothing here moves money and nothing changes a card (no limits, no locking): HaulBook only reads purchases.
+import { toCsv } from './csv';
 import { createHash } from 'node:crypto';
 import { id, json, rows, sql } from './db';
 import { IftaError, assertOpen, cleanFuel, companyTz, fuelOut, importFuel, localDay, missingFields, parseFuelCsv, type FuelInput, type FuelMapping } from './fuel';
@@ -450,8 +451,10 @@ export async function stateSummary(companyId: string, quarter: string) {
   return { quarter: q.key, label: q.label, states, totalGallons: Math.round(states.reduce((t, s) => t + s.gallons, 0) * 1000) / 1000, totalAmount: r2(states.reduce((t, s) => t + s.amount, 0)), leftOut: left, needsFix };
 }
 export function stateSummaryCsv(s: Awaited<ReturnType<typeof stateSummary>>) {
-  const out = ['State,Taxable gallons,Amount,Purchases', ...s.states.map((r) => `${r.state},${r.gallons},${r.amount.toFixed(2)},${r.purchases}`), `Total,${s.totalGallons},${s.totalAmount.toFixed(2)},`];
-  if (s.needsFix.length) out.push('', 'Needs a fix,,,', ...s.needsFix.map((n) => `${n.purchasedAt.slice(0, 10)} card ${n.cardRef ?? '?'},${n.gallons ?? ''},${n.amount ?? ''},${n.problem}`));
+  // State codes and card references come from statement files: every cell goes through the shared writer (csv.ts).
+  const line = (...cells: unknown[]) => toCsv([cells]).trimEnd();
+  const out = ['State,Taxable gallons,Amount,Purchases', ...s.states.map((r) => line(r.state, r.gallons, r.amount.toFixed(2), r.purchases)), line('Total', s.totalGallons, s.totalAmount.toFixed(2), '')];
+  if (s.needsFix.length) out.push('', 'Needs a fix,,,', ...s.needsFix.map((n) => line(`${n.purchasedAt.slice(0, 10)} card ${n.cardRef ?? '?'}`, n.gallons ?? '', n.amount ?? '', n.problem)));
   return out.join('\n') + '\n';
 }
 

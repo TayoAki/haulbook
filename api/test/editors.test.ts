@@ -88,8 +88,8 @@ describe('editors: load documents, combine, company documents, templates (HTTP)'
     office = r.json.token;
     office2 = (await call('POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: `Other ${rnd()} (safe to delete)`, name: 'Other', email: `ed2-${rnd()}@example.com`, password: 'password123', factorName: 'Test Factoring' })).json.token;
     const p = `7${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    driver.id = (await call('POST', '/drivers', office, { name: 'Marcus Lee', phone: p, pin: '4321' })).json.id;
-    driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+    driver.id = (await call('POST', '/drivers', office, { name: 'Marcus Lee', phone: p, pin: '654321' })).json.id;
+    driver.token = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
     brokerId = (await call('POST', '/brokers', office, { name: 'Bluewater Logistics', email: 'billing@bluewater.example', mc: 'MC 123456' })).json.id;
     const h = await call('GET', '/health');
     expect(h.json.editors).toEqual({ docsCli: true, pdfCli: expect.any(Boolean) });

@@ -38,7 +38,7 @@ async function company(label: string): Promise<Co> {
   const acct: Record<string, string> = {};
   for (const a of (await call('GET', '/books/accounts', office)).json.accounts) acct[a.code] = a.id;
   const truckId = (await call('POST', '/trucks', office, { unit: `T${rnd()}` })).json.id;
-  const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '4321' });
+  const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, pin: '654321' });
   expect(d.status).toBe(201);
   const l = await call('POST', '/loads', office, { loadNumber: `P-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: new Date(Date.now() - 12 * 864e5).toISOString(), deliveryAt: new Date(Date.now() - 11 * 864e5).toISOString(), rate: 1000, driverId: d.json.id });
   expect(l.status).toBe(201);

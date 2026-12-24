@@ -295,8 +295,8 @@ describe('credit record and factor link', () => {
     expect((await call('GET', `/brokers/${br.json.id}`, b)).status).toBe(404);
     expect(JSON.stringify((await call('GET', '/snapshot', b)).json)).not.toContain('Our private note');
     const phone = `9${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    await call('POST', '/drivers', a, { name: 'Marcus', phone, pin: '4321' });
-    const drv = (await call('POST', '/auth/driver/login', '', { phone, pin: '4321' })).json.token;
+    await call('POST', '/drivers', a, { name: 'Marcus', phone, pin: '654321' });
+    const drv = (await call('POST', '/auth/driver/login', '', { phone, pin: '654321' })).json.token;
     const snap = (await call('GET', '/snapshot', drv)).json;
     expect(JSON.stringify(snap)).not.toContain('Our private note');
     expect(JSON.stringify(snap)).not.toContain('creditStatus');

@@ -95,7 +95,7 @@ describe('fuel surcharge: invoice and pay', () => {
 describe('loads, brokers and invoices (HTTP)', () => {
   test('fuel surcharge must be part of the rate; drivers see the delivery number and reefer setting, never money', async () => {
     const office = await signup();
-    const driver = await call('POST', '/drivers', office, { name: 'Dee Driver', phone: `214555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`, pin: '4321', truck: '7' });
+    const driver = await call('POST', '/drivers', office, { name: 'Dee Driver', phone: `214555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`, pin: '654321', truck: '7' });
     expect(driver.status).toBe(201);
     const base = { loadNumber: `F-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Austin, TX', pickupAt: '2026-12-20T14:00:00Z', deliveryAt: '2026-12-21T14:00:00Z', rate: 1500 };
     expect((await call('POST', '/loads', office, { ...base, fuelSurcharge: 1500 })).status).toBe(422);
@@ -103,7 +103,7 @@ describe('loads, brokers and invoices (HTTP)', () => {
     expect(l.status).toBe(201);
     expect(l.json).toMatchObject({ fuelSurcharge: 150, deliveryNumber: 'D-77', temperature: '34°F', needsEquipment: 'reefer' });
     expect((await call('PATCH', `/loads/${l.json.id}`, office, { rate: 100 })).status).toBe(422);
-    const login = await call('POST', '/auth/driver/login', '', { phone: driver.json.phone, pin: '4321' });
+    const login = await call('POST', '/auth/driver/login', '', { phone: driver.json.phone, pin: '654321' });
     const mine = (await call('GET', '/snapshot', login.json.token)).json.loads.find((x: any) => x.id === l.json.id);
     expect(mine).toMatchObject({ deliveryNumber: 'D-77', temperature: '34°F' });
     expect(mine.rate).toBeUndefined();

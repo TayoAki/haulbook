@@ -109,6 +109,8 @@ const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const FROM: Record<From, string> = { gps: "GPS on the driver's phone", eld: "the truck's ELD", driver: "the driver's report" };
 
 export interface Draft { to: string[]; subject: string; text: string }
+/** A notice goes to a few people at the broker, and is a short message. */
+const MAX_TO = 5, MAX_BODY = 5000;
 
 /** The pre-written email: load #, facility, arrival (and its source), appointment, free time end, the rate per terms. */
 export function draftEmail(n: any, ctx: { load: any; broker: any; rule: DetentionRule; company: { name: string; mcNumber?: string }; senderName?: string; tz: string; departedAt?: string | null }): Draft {
@@ -270,8 +272,12 @@ export function registerDetention(app: Hono<Env>) {
     if (!to.length) return c.json({ error: "Add the broker's notice email (Brokers > Detention terms) or type one." }, 422);
     const badTo = to.find((x: string) => !EMAIL_RE.test(x));
     if (badTo) return c.json({ error: `${badTo} is not an email address.` }, 422);
-    const subject = (b.subject ?? '').trim() || draft.subject;
+    if (to.length > MAX_TO) return c.json({ error: `Send the notice to at most ${MAX_TO} addresses.` }, 422);
+    // The subject is always HaulBook's own ("Detention notice: load #… at …"). The office edits the message, not the
+    // subject line: with a free subject this route was a way to send any email to anyone from HaulBook's address.
+    const subject = draft.subject;
     const text = (b.body ?? '').trim() || draft.text;
+    if (text.length > MAX_BODY) return c.json({ error: `Keep the message under ${MAX_BODY} characters.` }, 422);
     const officeEmails: string[] = ctx.settings.officeEmails?.length ? ctx.settings.officeEmails : [];
     const [u] = await sql`select email from users where id = ${s.userId}`;
     const replyTo = officeEmails.length ? officeEmails : u?.email ? [u.email] : [];

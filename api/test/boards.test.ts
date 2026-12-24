@@ -1,6 +1,7 @@
 // Load boards (plan 14, tickets 01 and 02): board-neutral "Open board" links, the wider "Booked from",
 // and saved postings that pre-fill Book a load. No board is called: link-out only, so no fake board server.
 import { afterAll, describe, expect, test } from 'bun:test';
+import { addOfficeLogin } from './helpers';
 import { SQL } from 'bun';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
@@ -30,12 +31,12 @@ async function company() {
 }
 async function driverOf(office: string) {
   const p = phone();
-  expect((await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: p, pin: '4321' })).status).toBe(201);
-  return (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token as string;
+  expect((await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: p, pin: '654321' })).status).toBe(201);
+  return (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token as string;
 }
 async function secondOffice(office: string) {
   const email = `boards2-${rnd()}@example.com`;
-  expect((await call('POST', '/users', office, { name: 'Second dispatcher', email, password: 'password123' })).status).toBe(201);
+  expect((await addOfficeLogin(API, office, { name: 'Second dispatcher', email, password: 'password123' })).status).toBe(201);
   return (await call('POST', '/auth/office/login', '', { email, password: 'password123' })).json.token as string;
 }
 const load = (extra: Record<string, unknown> = {}) => ({ loadNumber: `LB-${rnd()}`, pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', pickupAt: day(1), deliveryAt: day(2), rate: 1800, ...extra });

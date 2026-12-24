@@ -57,13 +57,13 @@ describe('booking to billing', () => {
 
   test('office adds a driver and a broker; driver signs in with phone + PIN', async () => {
     const phone = `555${String(Date.now()).slice(-7)}`;
-    const d = await call('POST', '/drivers', office, { name: 'Pat Driver', phone, pin: '4321', truck: 'Truck 1' });
+    const d = await call('POST', '/drivers', office, { name: 'Pat Driver', phone, pin: '654321', truck: 'Truck 1' });
     expect(d.status).toBe(201);
     driverId = d.json.id;
     const b = await call('POST', '/brokers', office, { name: 'Acme Brokerage', email: 'ap@acme.example', mc: 'MC 99' });
     expect(b.status).toBe(201);
     brokerId = b.json.id;
-    const l = await call('POST', '/auth/driver/login', '', { phone: `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`, pin: '4321' });
+    const l = await call('POST', '/auth/driver/login', '', { phone: `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`, pin: '654321' });
     expect(l.status).toBe(200);
     driver = l.json.token;
   });
@@ -178,6 +178,33 @@ describe('booking to billing', () => {
     expect((await call('GET', '/health', '')).status).toBe(200);
     expect((await call('GET', '/snapshot', office)).json.loads.find((l: any) => l.id === loadId).status).toBe(before);
     expect((await call('PUT', '/settings/factor-ftp', office, testFtp())).status).toBe(200);
+  });
+
+  test.skipIf(!FTP_HOST)("a wrong FTP password is reported in plain words, without the server's own text", async () => {
+    expect((await call('PUT', '/settings/factor-ftp', office, { ...testFtp(), password: 'not-the-password' })).status).toBe(200);
+    const r = await call('POST', '/packets/send', office, { loadIds: [loadId] });
+    expect(r.status).toBe(502);
+    expect(r.json.error).toContain('refused the user name or password');
+    expect(r.json.error).not.toMatch(/530|127\.0\.0\.1|Authentication/i);
+    expect((await call('PUT', '/settings/factor-ftp', office, testFtp())).status).toBe(200);
+  });
+
+  // With INTEGRATIONS_KEY set (the test harness and production set it), the password is not readable in the database.
+  test.skipIf(!Bun.env.DATABASE_URL)('the saved FTP password is sealed in the database', async () => {
+    const db = new SQL(Bun.env.DATABASE_URL!);
+    try {
+      const [me] = await db`select "companyId" from users where email = ${email}`;
+      const [row] = await db`select data from integrations where "companyId" = ${me.companyId} and provider = 'factor_ftp'`;
+      const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+      expect(data.host).toBe(testFtp().host);
+      // ELD connections are only on when the server has INTEGRATIONS_KEY, the same key that seals this row.
+      if (!(await call('GET', '/health', '')).json.eld?.geotab) return;
+      expect(data.password).toBeUndefined();
+      expect(String(data.sealed)).toStartWith('enc:v1:');
+      expect(JSON.stringify(data)).not.toContain('secret');
+    } finally {
+      await db.close();
+    }
   });
 
   test.skipIf(!FTP_HOST)('send by FTP marks invoiced; mark paid', async () => {

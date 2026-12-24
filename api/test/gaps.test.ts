@@ -1,6 +1,7 @@
 // Regression tests for the gaps found by the 1,000-user persona simulation (Dec 2026).
 // Run against a live server like e2e.test.ts: API_URL (default http://127.0.0.1:3100), SETUP_KEY.
 import { describe, expect, test } from 'bun:test';
+import { addOfficeLogin } from './helpers';
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -34,7 +35,7 @@ async function company() {
   expect(r.status).toBe(200);
   return r.json.token as string;
 }
-async function driver(office: string, p = phone(), pin = '4321') {
+async function driver(office: string, p = phone(), pin = '654321') {
   const d = await call('POST', '/drivers', office, { name: `Driver ${rnd()}`, phone: p, pin });
   expect(d.status).toBe(201);
   const login = await call('POST', '/auth/driver/login', '', { phone: p, pin });
@@ -98,20 +99,20 @@ describe('drivers', () => {
   test('lease driver at two carriers picks which one to sign in to', async () => {
     const a = await company(), b = await company();
     const p = phone();
-    await driver(a, p, '5555');
-    const second = await call('POST', '/drivers', b, { name: 'Lease', phone: p, pin: '5555' });
+    await driver(a, p, '555555');
+    const second = await call('POST', '/drivers', b, { name: 'Lease', phone: p, pin: '555555' });
     expect(second.status).toBe(201);
-    const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '5555' });
+    const login = await call('POST', '/auth/driver/login', '', { phone: p, pin: '555555' });
     expect(login.status).toBe(409);
     expect(login.json.choices.length).toBe(2);
-    const pick = await call('POST', '/auth/driver/login', '', { phone: p, pin: '5555', companyId: login.json.choices[1].companyId });
+    const pick = await call('POST', '/auth/driver/login', '', { phone: p, pin: '555555', companyId: login.json.choices[1].companyId });
     expect(pick.status).toBe(200);
   });
   test('wrong PINs lock the login after 5 tries', async () => {
     const o = await company();
     const d = await driver(o);
     const codes: number[] = [];
-    for (let i = 0; i < 6; i++) codes.push((await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: '0000' })).status);
+    for (let i = 0; i < 6; i++) codes.push((await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: '000000' })).status);
     expect(codes.slice(0, 5).every((c) => c === 401)).toBe(true);
     expect(codes[5]).toBe(429);
     expect((await call('POST', '/auth/driver/login', '', { phone: d.phone, pin: d.pin })).status).toBe(429);
@@ -158,7 +159,7 @@ describe('office', () => {
   test('second office login, settings, settlements, history', async () => {
     const o = await company();
     const email = `clerk-${rnd()}@example.com`;
-    expect((await call('POST', '/users', o, { name: 'Clerk', email, password: 'password123' })).status).toBe(201);
+    expect((await addOfficeLogin(API, o, { name: 'Clerk', email, password: 'password123' })).status).toBe(201);
     expect((await call('POST', '/auth/office/login', '', { email, password: 'password123' })).status).toBe(200);
     const s = await call('PATCH', '/settings', o, { billingMode: 'direct', timeZone: 'America/Los_Angeles' });
     expect(s.json.billingMode).toBe('direct');

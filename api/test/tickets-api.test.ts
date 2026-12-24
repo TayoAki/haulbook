@@ -24,6 +24,7 @@ const answer = (kind: string, fields: Record<string, unknown>, conf: number, low
 const COST = { 'fake/fast': 0.0011, 'fake/strong': 0.012 } as Record<string, number>;
 /** What each scenario (written into the test image's bytes) answers, per model. null = the call fails. */
 const SCENARIOS: Record<string, Record<string, object | null>> = {
+  'cap-fast': { 'fake/fast': answer('lumper', { amount: 185, date: '2026-12-09', vendor: 'Capstone Logistics', ticketNumber: 'CL-2291847' }, 0.95) },
   'lumper-fast': { 'fake/fast': answer('lumper', { amount: 185, date: '2026-12-09', vendor: 'Capstone Logistics', ticketNumber: 'CL-2291847' }, 0.95) },
   'lumper-strong': {
     'fake/fast': answer('lumper', { amount: 18.5, vendor: 'Capstone' }, 0.9, { amount: 0.4 }),
@@ -105,8 +106,8 @@ async function fleet(api: string) {
   const o = await call(api, 'POST', '/auth/setup', '', { setupKey: SETUP_KEY, companyName: 'Ticket test fleet (safe to delete)', mcNumber: 'MC 7', name: 'Owner', email, password: 'password123', factorName: 'Test Factoring' });
   const office = o.json.token as string;
   const phone = `555${String(Date.now()).slice(-7)}`;
-  const d = await call(api, 'POST', '/drivers', office, { name: 'Ana Driver', phone, pin: '4321', truck: 'Truck 7' });
-  const driver = (await call(api, 'POST', '/auth/driver/login', '', { phone, pin: '4321' })).json.token as string;
+  const d = await call(api, 'POST', '/drivers', office, { name: 'Ana Driver', phone, pin: '654321', truck: 'Truck 7' });
+  const driver = (await call(api, 'POST', '/auth/driver/login', '', { phone, pin: '654321' })).json.token as string;
   const l = await call(api, 'POST', '/loads', office, {
     loadNumber: `TK-${Math.random().toString(36).slice(2, 7)}`, pickupNumber: 'PU 9', driverId: d.json.id, pickupCity: 'Memphis, TN', deliveryCity: 'Chicago, IL',
     pickupAt: new Date(Date.now() - 864e5).toISOString(), deliveryAt: new Date().toISOString(), rate: 2400,
@@ -116,7 +117,7 @@ async function fleet(api: string) {
   return { office, driver, loadId: l.json.id as string, companyId: companyId as string };
 }
 
-const photo = (scenario: string) => new File([`\xFF\xD8\xFF\xE0 fake jpeg SCENARIO=${scenario} \xFF\xD9`], 'receipt.jpg', { type: 'image/jpeg' });
+const photo = (scenario: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), ` fake jpeg SCENARIO=${scenario} `, new Uint8Array([0xff, 0xd9])], 'receipt.jpg', { type: 'image/jpeg' });
 function form(parts: Record<string, string | File | undefined>) {
   const f = new FormData();
   for (const [k, v] of Object.entries(parts)) if (v !== undefined) f.append(k, v);
@@ -141,6 +142,26 @@ async function until<T>(f: () => Promise<T | undefined | null>, ms = 10_000) {
 describe('ticket reading with AI on (fake OpenRouter)', () => {
   test('/v1/health reports the reader', async () => {
     expect((await call(ON_API, 'GET', '/health', '')).json.tickets).toEqual({ reading: true, provider: 'openrouter' });
+  });
+
+  test("today's document reads are capped per company: over the cap the reader says so and no model is called", async () => {
+    const f = await fleet(ON_API);
+    // A trial company gets 50 reads a day. Use them up in the database, then ask for one more.
+    await sql`insert into usage_daily ("companyId", day, kind, n) values (${f.companyId}, current_date, 'ai', 50)`;
+    const modelCalls = () => calls.filter((c) => c.scenario === 'cap-fast').length;
+    const before = modelCalls();
+    const r = await call(ON_API, 'POST', '/ai/receipt', f.driver, form({ kind: 'lumper', files: photo('cap-fast') }));
+    expect(r.status).toBe(200);
+    expect(r.json.reading.status).toBe('not_read');
+    expect(JSON.stringify(r.json.reading)).toContain('limit');
+    expect(modelCalls()).toBe(before);
+    expect((await sql`select n from usage_daily where "companyId" = ${f.companyId} and kind = 'ai'`)[0].n).toBe(50);
+    // One fewer than the cap: the read goes through and is counted.
+    await sql`update usage_daily set n = 49 where "companyId" = ${f.companyId} and kind = 'ai'`;
+    const ok = await call(ON_API, 'POST', '/ai/receipt', f.driver, form({ kind: 'lumper', files: photo('cap-fast') }));
+    expect(ok.json.reading.status).toBe('read');
+    expect(modelCalls()).toBe(before + 1);
+    expect((await sql`select n from usage_daily where "companyId" = ${f.companyId} and kind = 'ai'`)[0].n).toBe(50);
   });
 
   test('rules first: a receipt whose text adds up is read without any model', async () => {

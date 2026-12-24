@@ -152,8 +152,8 @@ beforeAll(async () => {
   office = r.json.token;
   companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
   const p = phone();
-  driverId = (await call('POST', '/drivers', office, { name: 'Ana Driver', phone: p, pin: '4321' })).json.id;
-  driver = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+  driverId = (await call('POST', '/drivers', office, { name: 'Ana Driver', phone: p, pin: '654321' })).json.id;
+  driver = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
   brokerId = (await call('POST', '/brokers', office, { name: 'Bluewater Logistics', email: 'billing@bluewater.example' })).json.id;
   plainBrokerId = (await call('POST', '/brokers', office, { name: 'Plain Freight', email: 'ap@plain.example' })).json.id;
   expect((await call('POST', '/me/push-devices', office, { token: officeToken, platform: 'ios', lang: 'en' })).status).toBe(200);
@@ -391,7 +391,7 @@ describe('missing POD pages', () => {
     f.append('ocrText', text);
     return f;
   };
-  const photo = (scenario: string) => new File([`\xFF\xD8\xFF\xE0 fake jpeg SCENARIO=${scenario} \xFF\xD9`], 'pod.jpg', { type: 'image/jpeg' });
+  const photo = (scenario: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), ` fake jpeg SCENARIO=${scenario} `, new Uint8Array([0xff, 0xd9])], 'pod.jpg', { type: 'image/jpeg' });
   const parse = (v: any) => (typeof v === 'string' ? JSON.parse(v) : v);
   const docRow = async (id: string) => {
     const [r] = await db`select id, pages, "check", "pageCheck", "reviewStatus" from documents where id = ${id}`;

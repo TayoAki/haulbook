@@ -23,8 +23,18 @@ export function parseCsv(text: string): string[][] {
   return out;
 }
 
-const esc = (v: unknown) => {
+/**
+ * A cell as text a spreadsheet will not run. A value that starts with = + - @, a tab or a line break would be read
+ * as a formula when the file is opened, so it gets a leading apostrophe. Plain numbers (negative ones too) are left
+ * alone. Every CSV HaulBook writes passes each cell through here: names, notes and references come from people.
+ */
+export const plainCell = (v: unknown) => {
   const s = v === null || v === undefined ? '' : String(v);
+  return /^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s) ? `'${s}` : s;
+};
+
+const esc = (v: unknown) => {
+  const s = plainCell(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export const toCsv = (rows: unknown[][]) => rows.map((r) => r.map(esc).join(',')).join('\n') + '\n';

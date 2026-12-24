@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { logger } from 'hono/logger';
 import { migrate } from './db';
 import { env } from './env';
 import { api } from './routes';
 import { ensureDemo } from './demo';
 import { keepServing } from './guard';
+import { requestLog, safeHeaders } from './requestLog';
 import { ensureCatalog } from './plans';
 import { getFile } from './storage';
 import { migrateVault } from './qbo';
@@ -32,9 +32,9 @@ await ensureCatalog();
 await migrateVault().catch((e) => console.error('QuickBooks vault migration failed', e));
 
 const app = new Hono();
-// Public tracking links (/t/<token>) are kept out of the request log: the path is the secret.
-const log = logger();
-app.use('*', (c, next) => (c.req.path.startsWith('/t/') || c.req.path.startsWith('/tt/') ? next() : log(c, next)));
+// The request log leaves out query strings and secret paths; every answer carries the safe headers (requestLog.ts).
+app.use('*', requestLog);
+app.use('*', safeHeaders);
 // The mobile app sends no Origin; the web build of the app does.
 app.use('/v1/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
 app.route('/v1', api);

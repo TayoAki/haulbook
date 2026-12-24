@@ -103,9 +103,9 @@ describe.skipIf(!ready)('truck miles and rate per mile', () => {
     office = r.json.token;
     companyId = JSON.parse(atob(office.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).cid;
     const p = `8${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    const d = await call('POST', '/drivers', office, { name: 'Ana', phone: p, pin: '4321', truck: 'Truck 9 · Cascadia' });
+    const d = await call('POST', '/drivers', office, { name: 'Ana', phone: p, pin: '654321', truck: 'Truck 9 · Cascadia' });
     driverId = d.json.id;
-    driverToken = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '4321' })).json.token;
+    driverToken = (await call('POST', '/auth/driver/login', '', { phone: p, pin: '654321' })).json.token;
     brokerId = (await call('POST', '/brokers', office, { name: 'Bluewater Logistics' })).json.id;
   });
 
@@ -278,7 +278,7 @@ describe.skipIf(!ready)('truck miles and rate per mile', () => {
   // ---- 04 weekly miles and RPM report
   test('miles report by truck, driver and broker; TONU left out; team load counted once; CSV with totals', async () => {
     const p2 = `7${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`;
-    const co = await call('POST', '/drivers', office, { name: 'Bo', phone: p2, pin: '4321' });
+    const co = await call('POST', '/drivers', office, { name: 'Bo', phone: p2, pin: '654321' });
     const team = await book({ pickupCity: 'Houston, TX', deliveryCity: 'Dallas, TX', driverId, coDriverId: co.json.id, pickupAt: at(140), deliveryAt: at(150), rate: 1000 });
     expect(team.json.miles).toBe(239);
     const tonu = await book({ pickupCity: 'Dallas, TX', deliveryCity: 'Memphis, TN', driverId, pickupAt: at(160), deliveryAt: at(170), rate: 1500 });

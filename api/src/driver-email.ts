@@ -3,6 +3,7 @@
 // the driver gets a short reply. Office paperwork and rescan requests can go out by email too; the driver's reply
 // (tagged [HB-REQ-xxxx] in the subject and a plus-address) files straight onto that load and closes the request.
 // Everything else that reaches the inbound address (brokers, the office) still goes to the rate con flow.
+import * as usage from './usage';
 import { classifyDocument } from './ai';
 import { id, json, row, rows, sql } from './db';
 import { env, has } from './env';
@@ -406,7 +407,7 @@ export async function handleInbound(m: any, email: any): Promise<boolean> {
   const emailKind = kindFromWords(`${m.subject.replace(TAG_RE, '')}\n${mine}`);
   for (const p of pages) {
     p.kind = kindFromWords(p.name.replace(/[_.-]+/g, ' ')) ?? undefined;
-    if (!p.kind && p.text.replace(/\s/g, '').length >= 40) p.kind = (await classifyDocument(p.text))?.type ?? kindFromWords(p.text) ?? undefined;
+    if (!p.kind && p.text.replace(/\s/g, '').length >= 40) p.kind = ((await usage.trySpend(cid, 'ai')) ? (await classifyDocument(p.text))?.type : undefined) ?? kindFromWords(p.text) ?? undefined;
     p.kind = p.kind ?? emailKind ?? tagType ?? 'other';
     if (p.kind !== 'other' && p.kind !== 'fuel' && !['rate_con', 'pod', 'bol', 'lumper', 'scale'].includes(p.kind)) p.kind = 'other';
   }

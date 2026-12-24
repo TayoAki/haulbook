@@ -1,5 +1,6 @@
 // HTTP for plan 12 (IFTA fuel-tax report and fuel purchases). Registered from routes.ts with registerIfta(app).
 // Office pages are gated by the 'ifta' plan feature; drivers can add fuel when the company turned settings.ifta on.
+import { sniffType } from './filetype';
 import type { Context, Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
 import { id, sql } from './db';
@@ -36,10 +37,12 @@ async function storeReceipt(companyId: string, files: unknown[], samples: unknow
   for (const f of files) {
     if (!(f instanceof File)) continue;
     if (f.size > MAX_FILE) throw new IftaError(422, `${f.name || 'A file'} is over 15 MB.`);
-    const type = f.type || 'image/jpeg';
-    if (!/^image\/(jpeg|png|webp)|application\/pdf/.test(type)) throw new IftaError(422, 'Receipts must be a JPEG, PNG or PDF. iPhone HEIC photos: take them with the scanner in HaulBook.');
+    // The type comes from the file's bytes, never from what the sender called it (filetype.ts).
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const type = sniffType(bytes);
+    if (!type) throw new IftaError(422, 'Receipts must be a JPEG, PNG or PDF. iPhone HEIC photos: take them with the scanner in HaulBook.');
     const key = `${companyId}/fuel/${id('f')}.${extFor(type)}`;
-    await putFile(key, new Uint8Array(await f.arrayBuffer()), type);
+    await putFile(key, bytes, type);
     pages.push({ key, contentType: type });
   }
   return pages;
@@ -91,10 +94,13 @@ export function registerIfta(app: Hono<Env>) {
       if (!fuelMissing(ocr) || !files.length) return c.json(ocr);
       const pages: { key: string; contentType: string }[] = [];
       for (const f of files.slice(0, 4)) {
-        if (f.size > MAX_FILE || !/^image\/(jpeg|png|webp)|application\/pdf/.test(f.type || 'image/jpeg')) continue;
-        const key = `${s.companyId}/fuel/${id('f')}.${extFor(f.type || 'image/jpeg')}`;
-        await putFile(key, new Uint8Array(await f.arrayBuffer()), f.type || 'image/jpeg');
-        pages.push({ key, contentType: f.type || 'image/jpeg' });
+        if (f.size > MAX_FILE) continue;
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const type = sniffType(bytes);
+        if (!type) continue;
+        const key = `${s.companyId}/fuel/${id('f')}.${extFor(type)}`;
+        await putFile(key, bytes, type);
+        pages.push({ key, contentType: type });
       }
       const r = await readForCompany(s.companyId, pages, { kind: 'fuel', ocrText: String(body.ocrText ?? '') });
       const m = fillFuel(ocr, r);
