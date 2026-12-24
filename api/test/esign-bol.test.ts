@@ -8,7 +8,12 @@ import { createHash } from 'node:crypto';
 import jpeg from 'jpeg-js';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { buildEsign, CONSENT_BOL, esignPart, receiptFromLoad, type Capture, type EsignPayload } from '../../app/src/lib/esignCore';
+// The app's own e-sign code builds the request, exactly as the phone does. It is loaded without its types: those
+// belong to the app's typecheck (React Native), not the API's.
+const APP_ESIGN = '../../app/src/lib/esignCore';
+const { buildEsign, CONSENT_BOL, esignPart, receiptFromLoad } = (await import(APP_ESIGN)) as any;
+type Capture = any;
+type EsignPayload = any;
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3221') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
@@ -49,7 +54,7 @@ async function signed(pages: Uint8Array[], o: Partial<Capture> & { gps?: boolean
   const files = new Map(pages.map((p, i) => [`file:///bol-${i}.jpg`, p]));
   const now = new Date().toISOString();
   return buildEsign(
-    { sha256Hex: async (d) => sha(d), readPage: async (uri) => files.get(uri)!, gps: async () => (o.gps === false ? null : { lat: 34.7465, lng: -92.2896, accuracyM: 9, at: now }), appVersion: '1.4.0', deviceId: 'test-phone', tz: 'America/Chicago' },
+    { sha256Hex: async (d: Uint8Array | string) => sha(d), readPage: async (uri: string) => files.get(uri)!, gps: async () => (o.gps === false ? null : { lat: 34.7465, lng: -92.2896, accuracyM: 9, at: now }), appVersion: '1.4.0', deviceId: 'test-phone', tz: 'America/Chicago' },
     { signerName: 'María Peña', lang: 'es', shownAt: now, consentedAt: now, signedAt: now, strokes: SIG, padAspect: 2.5, bol: BOL, ...o },
     [...files.keys()].map((uri) => ({ uri })),
     'bol',
@@ -263,7 +268,7 @@ describe('e-signed BOL at pickup', () => {
     const load = await newLoad('delivered');
     const now = new Date().toISOString();
     const pod = await buildEsign(
-      { sha256Hex: async (d) => sha(d), readPage: async () => page1, gps: async () => null, appVersion: '1.4.0', deviceId: 't', tz: 'UTC' },
+      { sha256Hex: async (d: Uint8Array | string) => sha(d), readPage: async () => page1, gps: async () => null, appVersion: '1.4.0', deviceId: 't', tz: 'UTC' },
       { signerName: 'R. Diaz', lang: 'en', shownAt: now, consentedAt: now, signedAt: now, strokes: SIG, padAspect: 2.5, bol: BOL },
       [{ uri: 'file:///p.jpg' }],
       'pod',

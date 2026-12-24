@@ -8,7 +8,7 @@
 //   patchFuel / deleteFuel                  office review; refused inside a locked or filed IFTA quarter
 import { createHash } from 'node:crypto';
 import { parseCsv } from './csv';
-import { id, row, rows, sql } from './db';
+import { id, row, rows, sql, setFields } from './db';
 import { IFTA_FUELS, isJurisdiction, parseQuarter, quarterOf } from './ifta-worksheet';
 import { extractFuel } from './ocr';
 import { fileUrl } from './storage';
@@ -406,7 +406,7 @@ export async function patchFuel(companyId: string, fuelId: string, b: any) {
     const miss = missingFields(next);
     if (miss.length) throw new IftaError(422, `Add the ${miss.join(', ')} before confirming.`, { missing: miss });
   }
-  if (Object.keys(patch).length) await sql`update fuel_purchases set ${sql(patch)} where id = ${fuelId}`;
+  if (Object.keys(patch).length) await sql`update fuel_purchases set ${setFields(patch)} where id = ${fuelId}`;
   return fuelOut(await getFuel(companyId, fuelId));
 }
 

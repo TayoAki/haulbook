@@ -30,7 +30,7 @@ async function company() {
 }
 async function load(office: string) {
   const broker = await call('POST', '/brokers', office, { name: `Broker ${rnd()}`, email: 'ap@broker.example' });
-  const r = await call('POST', '/loads', office, { loadNumber: `H${rnd()}`, brokerId: broker.json.id, pickupCity: 'Dallas, TX', pickupAt: new Date().toISOString(), deliveryCity: 'Tulsa, OK', deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1000 });
+  const r = await call('POST', '/loads', office, { loadNumber: `H${rnd()}`, brokerId: broker.json.id, pickupCity: 'Bozeman, MT', pickupAt: new Date().toISOString(), deliveryCity: 'Billings, MT', deliveryAt: new Date(Date.now() + 864e5).toISOString(), rate: 1000 });
   expect(r.status).toBe(201);
   return r.json.id as string;
 }
@@ -137,8 +137,16 @@ describe('safe headers', () => {
 
 describe('factor FTP host', () => {
   test('private and local addresses are private', () => {
-    for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.4', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fd12:3456::1', 'fe80::1', '::ffff:10.0.0.1', 'not-an-ip']) expect(privateAddress(ip)).toBe(true);
+    for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.4', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fd12:3456::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::1', 'not-an-ip']) expect(privateAddress(ip)).toBe(true);
     for (const ip of ['8.8.8.8', '172.32.0.1', '100.63.0.1', '192.169.0.1', '2606:4700::1111', '::ffff:8.8.8.8']) expect(privateAddress(ip)).toBe(false);
+    // The same addresses written the long way, with leading zeros, in capitals or with a zone are still not public.
+    for (const ip of ['0:0:0:0:0:0:0:1', '0000:0000:0000:0000:0000:0000:0000:0001', '0::1', '0:0:0:0:0:0:0:0', '0:0:0:0:0:ffff:7f00:1', '0:0:0:0:0:FFFF:10.0.0.1', '0064:ff9b::7f00:1', 'fec0::1', 'FE80::1', 'fe80::1%eth0', 'FD12:3456::1', '2001:db8::1', '2001:0:53aa:64c::1', '1::1', '4000::1'])
+      expect(privateAddress(ip)).toBe(true);
+    for (const ip of ['2606:4700:0:0:0:0:0:1111', '2A00:1450:4001:81B::200E', '0:0:0:0:0:ffff:8.8.8.8', '0:0:0:0:0:ffff:808:808']) expect(privateAddress(ip)).toBe(false);
+    expect(ftpHostProblem('[0:0:0:0:0:0:0:1]:21')).toContain('public server');
+    expect(ftpHostProblem('[0:0:0:0:0:ffff:7f00:1]')).toContain('public server');
+    // Addresses in disguise are not server names.
+    for (const h of ['127.1', '0177.0.0.1', '0x7f.0.0.1', '2130706433', '127.000.000.001', 'ftp.example.123']) expect(ftpHostProblem(h)).toContain('server name');
   });
   test('only public hosts are allowed, by name or by address', () => {
     for (const h of ['localhost', 'LOCALHOST:21', '10.0.0.5', 'ftp://192.168.1.4:2121', '169.254.169.254', '[::1]:21', '[fd12::5]', 'db.railway.internal', 'printer.local', 'nas.lan', 'intranet', 'ftp host', 'ftp.example.com:99999']) expect(ftpHostProblem(h)).not.toBeNull();
@@ -166,5 +174,27 @@ describe('Gmail confirm link', () => {
       expect(gmailVerifyLink(`Click ${bad} now`)).toBeNull();
     // The real one wins over a planted one that comes first.
     expect(gmailVerifyLink(`https://google.com.evil.example/mail/x ${real}`)).toBe(real);
+  });
+});
+
+describe('connections through a partner sign-in page', () => {
+  // QuickBooks, Samsara and Motive are not yet tied to the person signed in to HaulBook (audit S14), so their keys
+  // alone do not switch them on.
+  test('stay off without OAUTH_CONNECTIONS=on, whatever keys are set; Geotab is not affected', async () => {
+    const { env, has } = await import('../src/env');
+    const saved = { oauthConnections: env.oauthConnections, publicUrl: env.publicUrl, integrationsKey: env.integrationsKey, qbo: env.qbo, telematics: env.telematics };
+    try {
+      Object.assign(env, {
+        publicUrl: 'https://api.example.test', integrationsKey: 'k'.repeat(32),
+        qbo: { ...env.qbo, clientId: 'id', clientSecret: 'made-up', tokenKey: 'k'.repeat(32) },
+        telematics: { ...env.telematics, providers: ['samsara', 'motive', 'geotab'], samsara: { ...env.telematics.samsara, clientId: 'id', clientSecret: 'made-up' }, motive: { ...env.telematics.motive, clientId: 'id', clientSecret: 'made-up' } },
+      });
+      env.oauthConnections = false;
+      expect([has.qbo(), has.telematics('samsara'), has.telematics('motive'), has.telematics('geotab')]).toEqual([false, false, false, true]);
+      env.oauthConnections = true;
+      expect([has.qbo(), has.telematics('samsara'), has.telematics('motive'), has.telematics('geotab')]).toEqual([true, true, true, true]);
+    } finally {
+      Object.assign(env, saved);
+    }
   });
 });

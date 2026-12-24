@@ -278,6 +278,8 @@ export interface HaulbookApi {
   closePaperworkRequest(id: string): Promise<void>;
   /** amount below the total records a short pay. */
   markPaid(invoiceId: string, amount?: number, note?: string): Promise<Invoice>;
+  /** Undo Mark paid: the invoice is sent again and its load invoiced again. */
+  unmarkPaid(invoiceId: string): Promise<Invoice>;
   /** Link to the packet PDF built on the server. null = build it on the phone instead. */
   packetUrl(loadId: string): Promise<string | null>;
   extractRateCon(pages: DocPage[]): Promise<RateConExtraction>;
@@ -842,6 +844,19 @@ export const mockApi: HaulbookApi = {
     inv.paymentNote = note;
     const load = db.loads.find((l) => l.id === inv.loadId);
     if (load) load.status = 'paid';
+    return clone(inv);
+  },
+
+  async unmarkPaid(invoiceId) {
+    await wait();
+    const inv = must(db.invoices.find((i) => i.id === invoiceId), 'Invoice');
+    if (inv.status !== 'paid') throw new Error('This invoice is not marked paid.');
+    inv.status = 'sent';
+    inv.paidAt = undefined;
+    inv.amountPaid = undefined;
+    inv.paymentNote = undefined;
+    const load = db.loads.find((l) => l.id === inv.loadId);
+    if (load && load.status === 'paid') load.status = 'invoiced';
     return clone(inv);
   },
 

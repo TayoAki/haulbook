@@ -1,15 +1,15 @@
 // The app's side of detention terms and missing POD pages (app/src/lib/detention.ts, billing.ts readiness, billingDocs.ts):
 // the same blocker text as the server, the "Ask the driver" prefill, the paperwork row problem and the terms line.
-// No server needed: `bun test test/app-detention.test.ts`.
+// No server needed: `bun test test/detention.test.ts`.
 import { describe, expect, mock, test } from 'bun:test';
-import { analyzePages, textPageInfo } from '../src/pagecheck';
-import { blockers } from '../src/billing';
-import { termsLine as serverTermsLine } from '../src/detention-terms';
+import { analyzePages, textPageInfo } from '../../api/src/pagecheck';
+import { blockers } from '../../api/src/billing';
+import { termsLine as serverTermsLine } from '../../api/src/detention-terms';
 
 mock.module('react-native', () => ({ Platform: { OS: 'ios' } }));
 mock.module('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en' }] }));
 mock.module('expo-secure-store', () => ({ getItem: () => null, setItem: () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }));
-const app = (m: string) => import(`../../app/src/lib/${m}`);
+const app = (m: string) => import(`../src/lib/${m}`);
 const { readiness } = (await app('billing')) as any;
 const { paperworkFor } = (await app('billingDocs')) as any;
 const { termsLine, docsLine, pageProblem } = (await app('detention')) as any;

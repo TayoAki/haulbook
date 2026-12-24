@@ -1,8 +1,8 @@
 // The phone's trip location module (app/src/lib/tripLocationCore.ts) with expo-location, the file system and the
 // API mocked at their boundary: OS events in, queue file out, batched uploads. Needs no server:
-// `bun test test/app-trip-location.test.ts`. Real background behaviour needs a field test on real phones.
+// `bun test test/trip-location.test.ts`. Real background behaviour needs a field test on real phones.
 import { describe, expect, test } from 'bun:test';
-import * as core from '../../app/src/lib/tripLocationCore';
+import * as core from '../src/lib/tripLocationCore';
 
 type Answer = 'ok' | 'stop' | 'drop' | 'retry';
 

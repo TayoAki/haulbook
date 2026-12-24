@@ -25,7 +25,7 @@ const TAB_NAMES: Record<Tab, string> = { ready: 'Ready', missing: 'Needs work', 
 export default function Billing() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
   const wide = useWide();
-  const { data, readinessOf, markPaid, syncQuickBooks, resendInvoice, session, refresh } = useStore();
+  const { data, readinessOf, markPaid, unmarkPaid, syncQuickBooks, resendInvoice, session, refresh } = useStore();
   const clearFactorProblem = async (invoiceId: string) => {
     if (session?.mode !== 'live' || !session.token) throw new Error('This needs the live server.');
     await factorApi.clearProblem(session.token, invoiceId);
@@ -33,6 +33,8 @@ export default function Billing() {
   };
   const exportMode = data.settings?.billingMode !== 'direct' && (data.settings?.factorMethod ?? 'export') === 'export';
   const [rowBusy, setRowBusy] = useState<string | null>(null);
+  // Mark paid and its undo ask first: which invoice is waiting for a yes, and for which of the two.
+  const [asking, setAsking] = useState<{ id: string; what: 'paid' | 'undo' } | null>(null);
   const [rowErr, setRowErr] = useState<string | null>(null);
   const act = async (key: string, fn: () => Promise<void>) => {
     setRowBusy(key);
@@ -42,6 +44,7 @@ export default function Billing() {
   const [tab, setTab] = useState<Tab>(params.tab ?? 'ready');
   useFeedbackTab(TAB_NAMES[tab]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the tab follows the link that opened the page
     if (params.tab) setTab(params.tab);
   }, [params.tab]);
 
@@ -62,6 +65,7 @@ export default function Billing() {
   const [drawer, setDrawer] = useState<string | null>(null);
   const openPacket = (id: string) => (wide ? setDrawer(id) : router.push(`/invoice/${id}`));
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- when the list of ready loads changes, every ready load is selected again on purpose
   useEffect(() => setPicked(new Set(ready.map((l) => l.id))), [ready.length]);
   const pickedTotal = [...picked].reduce((s, id) => s + (totals[id] ?? 0), 0);
   const toggle = (id: string) =>
@@ -219,7 +223,22 @@ export default function Billing() {
                     ) : null}
                     {inv.factorProblem ? <Link label="Clear problem" busy={rowBusy === `c${inv.id}`} onPress={() => act(`c${inv.id}`, () => clearFactorProblem(inv.id))} /> : null}
                     {inv.status === 'void' ? <Muted>{`Void: ${inv.voidReason ?? ''}`}</Muted> : null}
-                    {inv.status === 'sent' ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => act(`p${inv.id}`, () => markPaid(inv.id))} /> : null}
+                    {inv.status === 'sent' && !(asking?.id === inv.id && asking.what === 'paid') ? <Link label="Mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => setAsking({ id: inv.id, what: 'paid' })} /> : null}
+                    {inv.status === 'sent' && asking?.id === inv.id && asking.what === 'paid' ? (
+                      <>
+                        <Muted>{`Paid in full, ${formatMoney(inv.total)}?`}</Muted>
+                        <Link label="Yes, mark paid" busy={rowBusy === `p${inv.id}`} onPress={() => { setAsking(null); act(`p${inv.id}`, () => markPaid(inv.id)); }} />
+                        <Link label="No" onPress={() => setAsking(null)} />
+                      </>
+                    ) : null}
+                    {inv.status === 'paid' && !(asking?.id === inv.id && asking.what === 'undo') ? <Link label="Undo paid" busy={rowBusy === `u${inv.id}`} onPress={() => setAsking({ id: inv.id, what: 'undo' })} /> : null}
+                    {inv.status === 'paid' && asking?.id === inv.id && asking.what === 'undo' ? (
+                      <>
+                        <Muted>Put this invoice back to not paid?</Muted>
+                        <Link label="Yes, undo" busy={rowBusy === `u${inv.id}`} onPress={() => { setAsking(null); act(`u${inv.id}`, () => unmarkPaid(inv.id)); }} />
+                        <Link label="No" onPress={() => setAsking(null)} />
+                      </>
+                    ) : null}
                     {data.settings.integrations.quickbooks && qb !== 'synced' && inv.qboErrorCode !== 'number_clash' ? (
                       <Link label={qb === 'error' ? 'Retry QuickBooks' : 'Sync to QuickBooks'} busy={rowBusy === `q${inv.id}`} onPress={() => act(`q${inv.id}`, () => syncQuickBooks(inv.id))} />
                     ) : null}

@@ -48,19 +48,48 @@ function hostAndPort(raw: string): { host: string; port: number } {
   return m ? { host: m[1].toLowerCase(), port: m[2] ? Number(m[2]) : 21 } : { host: t.toLowerCase(), port: 21 };
 }
 
-/** An address on this machine, a private network or another range that is not the public internet. */
+/** The eight 16-bit groups of an IPv6 address, however it is written (long form, leading zeros, an IPv4 tail), or null. */
+function ipv6Groups(ip: string): number[] | null {
+  let t = ip.toLowerCase();
+  const tail = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(t);
+  if (tail) {
+    const o = tail.slice(2).map(Number);
+    if (o.some((n) => n > 255)) return null;
+    t = `${tail[1]}${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
+  }
+  const halves = t.split('::');
+  if (halves.length > 2) return null;
+  const part = (x: string) => (x ? x.split(':') : []);
+  const head = part(halves[0]), rest = halves.length === 2 ? part(halves[1]) : [];
+  const missing = 8 - head.length - rest.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+  const all = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill('0'), ...rest];
+  return all.every((g) => /^[0-9a-f]{1,4}$/.test(g)) ? all.map((g) => parseInt(g, 16)) : null;
+}
+
+/**
+ * An address on this machine, a private network or another range that is not the public internet. The address is
+ * read as numbers, not as text: ::1 can also be written 0:0:0:0:0:0:0:1, and both must get the same answer.
+ * Anything that cannot be read counts as private.
+ */
 export function privateAddress(ip: string): boolean {
   const v = isIP(ip);
   if (v === 4) {
+    if (!/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(ip)) return true;
     const [a, b] = ip.split('.').map(Number);
     return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
       || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
   }
   if (v === 6) {
-    const x = ip.toLowerCase();
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
-    if (mapped) return privateAddress(mapped[1]);
-    return x === '::' || x === '::1' || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith('ff') || x.startsWith('::ffff:');
+    // A zone (fe80::1%eth0) only goes with a link-local address.
+    const g = ip.includes('%') ? null : ipv6Groups(ip);
+    if (!g) return true;
+    // An IPv4 address written inside IPv6 (::ffff:10.0.0.1) is judged as that IPv4 address.
+    if (g.slice(0, 5).every((n) => n === 0) && g[5] === 0xffff) return privateAddress(`${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`);
+    // Public IPv6 is the range 2000::/3. Left out of it: the two ranges that carry an IPv4 address inside
+    // (Teredo 2001:0::/32, 6to4 2002::/16) and the range kept for examples (2001:db8::/32).
+    const global = (g[0] & 0xe000) === 0x2000;
+    return !global || g[0] === 0x2002 || (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0xdb8));
   }
   return true; // not an address at all
 }
@@ -79,7 +108,8 @@ export function ftpHostProblem(rawHost: string): string | null {
   if (allowedHost(host)) return null;
   if (isIP(host)) return privateAddress(host) ? NOT_PUBLIC : null;
   if (/(^|\.)(localhost|local|internal|lan|home|intranet|corp)$/.test(host)) return NOT_PUBLIC;
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host)) return 'Enter the FTP host as a server name, like ftp.yourfactor.com, or name:port.';
+  // A server name ends in a part that starts with a letter (.com). 127.1 and 0x7f.0.0.1 are addresses in disguise.
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host) || !/\.[a-z][a-z0-9-]*$/.test(host)) return 'Enter the FTP host as a server name, like ftp.yourfactor.com, or name:port.';
   return null;
 }
 

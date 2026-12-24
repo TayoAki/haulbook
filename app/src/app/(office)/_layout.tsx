@@ -11,7 +11,10 @@ import { WIDE, colors } from '../../theme';
 /** Track plan: full-office screens that redirect to the map. */
 const TRACK_HIDDEN = new Set(['/home', '/inbox', '/schedule', '/dispatch', '/billing', '/brokers', '/documents']);
 
-const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
+const tab = (icon: IconName) => {
+  const TabIcon = ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
+  return TabIcon;
+};
 
 
 /**

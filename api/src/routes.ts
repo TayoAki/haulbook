@@ -6,11 +6,12 @@ import { checkSecret, clearTries, endSessions, hashSecret, issueToken, lockedFor
 import { bodyLimits, perAddress } from './limits';
 import { fileHeaders, sniffType, UPLOAD_KINDS } from './filetype';
 import * as usage from './usage';
-import { makeToken, markConfirmed, takeToken } from './confirm';
+import { plainSettings } from './settings-check';
+import { LINKS_PER_HOUR, makeToken, markConfirmed, recentLinks, takeToken } from './confirm';
 import { sendConfirmation, sendInvitation } from './confirm-mail';
 import { blockers, buildInvoiceLines, defaultSettings, priceFromRule, sumLines, type AccessorialRule, type AccessorialType } from './billing';
 import { company, docOut, accOut, settingsOut, snapshot } from './data';
-import { id, json, row, rows, sql } from './db';
+import { id, json, row, rows, sql, setFields, NothingToChange } from './db';
 import { env, has } from './env';
 import { escapeHtml, ftpConfigProblem, ftpHostProblem, uploadBatch, type Attachment, type FtpConfig } from './outbound';
 import { loadIntegration, saveIntegration } from './secrets';
@@ -92,6 +93,7 @@ api.onError((err, c) => {
   if (err instanceof BooksError) return c.json(bad(err.message), err.status);
   if (err instanceof esign.EsignError) return c.json(bad(err.message), err.status);
   if (err instanceof plans.PlanError) return c.json({ error: err.message, ...err.detail }, err.status as 402);
+  if (err instanceof NothingToChange) return c.json(bad(err.message), 422);
   if (err instanceof AiUnavailable) return c.json(bad(err.message), 501);
   if (err instanceof usage.UsageStop) return c.json({ ...bad(err.message), ...(err instanceof usage.UsageLimit ? { limit: err.kind } : { confirmEmail: true }) }, err.status);
   const trk = tracking.trackingErrorStatus(err);
@@ -224,12 +226,15 @@ publicAccountRoutes(api);
 /** First-run: create the company and the first office user. Needs SETUP_KEY. */
 api.post('/auth/setup', setupLimit, async (c) => {
   // use: "track" = Track plan trial (tracking only), anything else = the full office on the catalog's trial plan.
-  const b = await c.req.json<{ setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string }>();
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as { setupKey: string; companyName: string; mcNumber?: string; name: string; email: string; password: string; sampleData?: boolean; use?: 'track' | 'full'; factorName?: string };
   // The setup key is HaulBook's own invitation: a company made with it is trusted as it is. A company that signs
   // itself up (open sign-up, no key) confirms its email before HaulBook sends email or reads documents for it.
   const invited = !!env.setupKey && b.setupKey === env.setupKey;
   if (!env.openSignup && !invited) return c.json(bad('Setup key is wrong.'), 403);
-  if (!b.companyName?.trim() || !b.email?.includes('@') || (b.password ?? '').length < 8) return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
+  if (![b.companyName, b.email, b.password].every((v) => typeof v === 'string') || !['string', 'undefined'].includes(typeof b.name) || !b.companyName.trim() || !b.email.includes('@') || b.password.length < 8)
+    return c.json(bad('Company name, email and a password of 8+ characters are required.'), 422);
+  if (b.companyName.trim().length > 120 || b.email.trim().length > 200 || b.password.length > 200 || (b.name ?? '').trim().length > 80)
+    return c.json(bad('The company name can be up to 120 characters, the email and password up to 200, and your name up to 80.'), 422);
   const email = b.email.trim().toLowerCase();
   // An invitation nobody accepted does not hold the address: the person can still set up their own company.
   await sql`update users set email = null, active = false where email = ${email} and role = 'office' and "passwordHash" is null and "emailVerifiedAt" is null`;
@@ -250,13 +255,13 @@ api.post('/auth/setup', setupLimit, async (c) => {
 });
 
 api.post('/auth/office/login', signInLimit, async (c) => {
-  const { email, password } = await c.req.json<{ email: string; password: string }>();
-  const addr = (email ?? '').trim().toLowerCase();
+  const { email, password: sentPassword } = ((await c.req.json().catch(() => null)) ?? {}) as { email?: unknown; password?: unknown };
+  const addr = String(email ?? '').trim().toLowerCase(), password = String(sentPassword ?? '');
   const tooMany = (min: number) => c.json(bad(`Too many wrong tries. Try again in ${min} min.`), 429);
   const [u] = await sql`select * from users where email = ${addr} and role = 'office' and active`;
   if (!u) {
     // No such login: counted by email in memory, so the answers are the same as for a real one.
-    const k = `office:${addr}`;
+    const k = `office:${addr.slice(0, 200)}`;
     const wait = lockedFor(k);
     if (wait) return tooMany(wait);
     noteFail(k);
@@ -264,20 +269,22 @@ api.post('/auth/office/login', signInLimit, async (c) => {
   }
   const t = await takeTry(u.id);
   if (!t.ok) return tooMany(t.minutes);
-  if (!(await checkSecret(password ?? '', u.passwordHash))) { await wrongTry(u.id, t.n); return c.json(bad('Email or password is wrong.'), 401); }
+  if (!(await checkSecret(password, u.passwordHash))) { await wrongTry(u.id, t.n); return c.json(bad('Email or password is wrong.'), 401); }
   await clearTries(u.id);
   return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'office' }, u.sessionEpoch), user: { id: u.id, name: u.name, role: 'office' } });
 });
 
 api.post('/auth/driver/login', signInLimit, async (c) => {
-  const { phone, pin, companyId } = await c.req.json<{ phone: string; pin: string; companyId?: string }>();
-  const ph = normPhone(phone ?? '');
+  const sent = ((await c.req.json().catch(() => null)) ?? {}) as { phone?: unknown; pin?: unknown; companyId?: unknown };
+  const phone = sent.phone, pin = String(sent.pin ?? ''), companyId = typeof sent.companyId === 'string' && sent.companyId ? sent.companyId : undefined;
+  // A phone number is at most 15 digits. Whatever else was sent is cut there: it is a lookup key, here and in memory.
+  const ph = normPhone(String(phone ?? '')).slice(0, 20);
   const tooMany = (min: number) => c.json(bad(`Too many wrong PINs. Try again in ${min} min, or ask your office to reset your PIN.`), 429);
   const cands = await sql`select u.*, co.name as "companyName" from users u join companies co on co.id = u."companyId"
     where u.phone = ${ph} and u.role = 'driver' and u.active ${companyId ? sql`and u."companyId" = ${companyId}` : sql``}`;
   if (!cands.length) {
     // No driver with that phone: counted by phone in memory, so the answers are the same as for a real one.
-    const k = `driver:${ph}:${companyId ?? ''}`;
+    const k = `driver:${ph}:${(companyId ?? '').slice(0, 40)}`;
     const wait = lockedFor(k);
     if (wait) return tooMany(wait);
     noteFail(k);
@@ -286,20 +293,21 @@ api.post('/auth/driver/login', signInLimit, async (c) => {
   // Every record with this phone spends one of its own tries, and a wrong PIN counts against each record it does
   // not fit, even when it fits another. A locked record is not tried at all.
   const ok: any[] = [];
-  let tried = 0, wait = 0;
+  let wait = 0;
   for (const x of cands) {
     const t = await takeTry(x.id);
     if (!t.ok) { wait = Math.max(wait, t.minutes); continue; }
-    tried++;
-    if (await checkSecret(pin ?? '', x.passwordHash)) { ok.push(x); await clearTries(x.id); }
+    if (await checkSecret(pin, x.passwordHash)) { ok.push(x); await clearTries(x.id); }
     else await wrongTry(x.id, t.n);
   }
-  if (!ok.length) return tried ? c.json(bad('Phone number or PIN is wrong.'), 401) : tooMany(wait);
+  // Nothing fitted. When a record with this phone is locked, say so: the PIN may well be that record's own, and
+  // "wrong PIN" would send its driver looking for a mistake that is not there.
+  if (!ok.length) return wait ? tooMany(wait) : c.json(bad('Phone number or PIN is wrong.'), 401);
   // Lease drivers who haul for more than one carrier pick which one to sign in to.
   if (ok.length > 1) return c.json({ error: 'You drive for more than one carrier. Pick one.', choices: ok.map((x) => ({ companyId: x.companyId, companyName: x.companyName })) }, 409);
   const u = ok[0];
   // A PIN from before the 6-digit rule still signs in; the app asks the driver to choose a longer one.
-  const pinTooShort = PIN_RULE.test(pin ?? '') ? undefined : true;
+  const pinTooShort = PIN_RULE.test(pin) ? undefined : true;
   return c.json({ token: await issueToken({ userId: u.id, companyId: u.companyId, role: 'driver' }, u.sessionEpoch), user: { id: u.id, name: u.name, role: 'driver', driverId: u.id }, pinTooShort });
 });
 
@@ -307,14 +315,15 @@ api.post('/auth/driver/login', signInLimit, async (c) => {
 api.post('/auth/driver/pin', requireAuth, async (c) => {
   const s = c.get('session');
   if (s.role !== 'driver') return c.json(bad('Only drivers have a PIN.'), 403);
-  const b = (await c.req.json().catch(() => ({}))) as { current?: string; pin?: string };
-  if (!PIN_RULE.test(b.pin ?? '')) return c.json(bad(`Choose ${PIN_HELP}.`), 422);
+  const sent = ((await c.req.json().catch(() => null)) ?? {}) as { current?: unknown; pin?: unknown };
+  const b = { current: typeof sent.current === 'string' ? sent.current : '', pin: typeof sent.pin === 'string' ? sent.pin : '' };
+  if (!PIN_RULE.test(b.pin)) return c.json(bad(`Choose ${PIN_HELP}.`), 422);
   const t = await takeTry(s.userId);
   if (!t.ok) return c.json(bad(`Too many wrong PINs. Try again in ${t.minutes} min, or ask your office to reset your PIN.`), 429);
   const [u] = await sql`select "passwordHash" from users where id = ${s.userId}`;
-  if (!(await checkSecret(b.current ?? '', u?.passwordHash))) { await wrongTry(s.userId, t.n); return c.json(bad('Your current PIN is wrong.'), 403); }
+  if (!(await checkSecret(b.current, u?.passwordHash))) { await wrongTry(s.userId, t.n); return c.json(bad('Your current PIN is wrong.'), 403); }
   if (b.current === b.pin) return c.json(bad('Choose a PIN that is different from the current one.'), 422);
-  await sql`update users set "passwordHash" = ${await hashSecret(b.pin!)} where id = ${s.userId}`;
+  await sql`update users set "passwordHash" = ${await hashSecret(b.pin)} where id = ${s.userId}`;
   await clearTries(s.userId);
   return c.json({ ok: true, token: await issueToken(s, await endSessions(s.userId)) });
 });
@@ -327,10 +336,12 @@ api.post('/auth/sign-out-everywhere', requireAuth, async (c) => {
 
 /** Forgot password: email a one-hour reset link. Same answer whether or not the email exists. */
 api.post('/auth/password/forgot', resetLimit, async (c) => {
-  const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
+  const sent = ((await c.req.json().catch(() => null)) ?? {}) as { email?: unknown };
+  const email = typeof sent.email === 'string' ? sent.email.slice(0, 200) : '';
   if (!has.email()) return c.json(bad('Password reset by email isn\'t turned on yet. Contact HaulBook support.'), 501);
-  const [u] = await sql`select id, name from users where email = ${(email ?? '').trim().toLowerCase()} and role = 'office' and active`;
-  if (u) {
+  const [u] = await sql`select id, name from users where email = ${email.trim().toLowerCase()} and role = 'office' and active`;
+  // At most three reset emails an hour for one login, whoever asks and from wherever. The answer is the same either way.
+  if (u && (await recentLinks(u.id, 'reset')) < LINKS_PER_HOUR) {
     const link = `${env.publicUrl}/v1/auth/password/reset?token=${await makeToken(u.id, 'reset', 1)}`;
     await mail.send({ kind: 'reset', to: [email.trim().toLowerCase()], subject: 'Reset your HaulBook password', html: `<p>Hi ${escapeHtml(u.name)},</p><p><a href="${link}">Choose a new password</a>. The link works for one hour.</p><p>If you didn't ask for this, ignore this email.</p>` });
   }
@@ -345,10 +356,11 @@ const resetPage = (token: string, msg = '') => `<!doctype html><meta name=viewpo
 api.get('/auth/password/reset', (c) => c.html(resetPage(c.req.query('token') ?? '')));
 api.post('/auth/password/reset', perAddress('password-reset-use', 20, 60), async (c) => {
   const isForm = (c.req.header('content-type') ?? '').includes('form');
-  const b: any = isForm ? await c.req.parseBody() : await c.req.json();
-  const token = String(b.token ?? ''), password = String(b.password ?? '');
+  const b: any = (isForm ? await c.req.parseBody().catch(() => null) : await c.req.json().catch(() => null)) ?? {};
+  const token = typeof b.token === 'string' ? b.token.slice(0, 200) : '', password = typeof b.password === 'string' ? b.password : '';
   const fail = (m: string, st: 400 | 422 = 400) => (isForm ? c.html(resetPage(token, m), st) : c.json(bad(m), st));
   if (password.length < 8) return fail('Use at least 8 characters.', 422);
+  if (password.length > 200) return fail('Use a password of up to 200 characters.', 422);
   // A reset link, or the invitation for an office login a colleague added.
   const r = await takeToken(token, ['reset', 'invite']);
   if (!r) return fail('This link has expired or was already used. Ask for a new one.');
@@ -379,6 +391,7 @@ api.post('/auth/email/resend', resetLimit, requireAuth, async (c) => {
   const [u] = await sql`select id, name, email, "emailVerifiedAt" from users where id = ${s.userId} and role = 'office'`;
   if (!u?.email) return c.json(bad('This login has no email address.'), 422);
   if (u.emailVerifiedAt) return c.json({ ok: true, confirmed: true });
+  if ((await recentLinks(u.id, 'confirm')) >= LINKS_PER_HOUR) return c.json(bad('We already sent the link a few times. Look in your spam folder, or try again in an hour.'), 429);
   await sendConfirmation(u);
   return c.json({ ok: true, confirmed: false, sentTo: u.email });
 });
@@ -691,7 +704,7 @@ app.post('/loads', officeOnly, async (c) => {
   });
   if (!booked) return c.json(bad('This emailed rate con was already booked or dismissed.'), 409);
   // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
-  await sql`update loads set ${sql({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs, ...extras })} where id = ${loadId}`;
+  await sql`update loads set ${setFields({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs, ...extras })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
   // Plan 07: pickup, stop and delivery addresses become facilities (geocoded when GPS arrival times are on).
   await linkLoadFacilities(s.companyId, loadId, b, { geocode: (await gps.gpsState(s.companyId)).on });
@@ -751,7 +764,7 @@ app.patch('/loads/:id', async (c) => {
     if ('truckId' in b || ('driverId' in patch && patch.driverId !== load.driverId)) patch.truckId = await truckForLoad(s.companyId, 'truckId' in b ? b : {}, patch.driverId as string);
   }
   if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
-  if (Object.keys(patch).length) await sql`update loads set ${sql(patch)} where id = ${load.id}`;
+  if (Object.keys(patch).length) await sql`update loads set ${setFields(patch)} where id = ${load.id}`;
   if (s.role === 'office' && ROUTE_KEYS.some((k) => k in b)) await afterLoadSaved(s.companyId, load.id);
   if (s.role === 'office' && ('pickupAddress' in b || 'deliveryAddress' in b || 'stops' in b))
     await linkLoadFacilities(s.companyId, load.id, b, { geocode: (await gps.gpsState(s.companyId)).on });
@@ -965,7 +978,7 @@ app.patch('/documents/:id', officeOnly, async (c) => {
     delete patch.fields;
     await sql`update documents set fields = ${f}::jsonb where id = ${doc.id}`;
   }
-  if (Object.keys(patch).length) await sql`update documents set ${sql(patch)} where id = ${doc.id}`;
+  if (Object.keys(patch).length) await sql`update documents set ${setFields(patch)} where id = ${doc.id}`;
 
   // Tell the driver when the office needs a new scan. The office's note shows in the app, not on the lock screen.
   if (patch.reviewStatus === 'rescan' && doc.reviewStatus !== 'rescan' && doc.uploadedById)
@@ -1103,13 +1116,16 @@ app.post('/loads/:id/accessorials', async (c) => {
 
 app.patch('/accessorials/:id', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<any>();
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
   for (const k of ['status', 'quantity', 'customerRate', 'driverRate', 'billCustomer', 'payDriver']) if (k in b) patch[k] = b[k];
   if (patch.status && !['pending', 'approved', 'rejected'].includes(patch.status as string)) return c.json(bad('Unknown status'), 422);
+  for (const k of ['quantity', 'customerRate', 'driverRate']) if (k in patch && !(typeof patch[k] === 'number' && Number.isFinite(patch[k]) && (patch[k] as number) >= 0 && (patch[k] as number) < 1e7)) return c.json(bad('Quantity and rates must be numbers, zero or more.'), 422);
+  for (const k of ['billCustomer', 'payDriver']) if (k in patch && typeof patch[k] !== 'boolean') return c.json(bad('Bill customer and pay driver must be on or off.'), 422);
+  if (!Object.keys(patch).length) return c.json(bad('Nothing to change.'), 422);
   if (patch.status === 'approved') await plans.requireFeature(s.companyId, 'extra_charges');
   const [before] = await sql`select status from accessorials where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
-  const [a] = await sql`update accessorials set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
+  const [a] = await sql`update accessorials set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!a) return c.json(bad('Not found'), 404);
   if ((a.status === 'approved' || a.status === 'rejected') && before?.status !== a.status)
     notify(s.companyId, { kind: 'extra_decided', accessorialId: a.id, status: a.status, actorUserId: s.userId });
@@ -1551,14 +1567,39 @@ app.post('/invoices/:id/paid', officeOnly, async (c) => {
   return c.json(row(inv));
 });
 
+/**
+ * Undo "Mark paid": the invoice goes back to sent, as if the payment had not been recorded. Books follows on its next
+ * sweep (the payment entry is reversed). Not once the payment's month is closed in Books: reopen the month first.
+ */
+app.post('/invoices/:id/unpaid', officeOnly, async (c) => {
+  const s = c.get('session');
+  const [cur] = await sql`select * from invoices where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
+  if (!cur) return c.json(bad('Not found'), 404);
+  if (cur.status !== 'paid') return c.json(bad('This invoice is not marked paid.'), 409);
+  const [books] = await sql`select "closedThrough"::text as "closedThrough" from books_settings where "companyId" = ${s.companyId}`;
+  const co = await company(s.companyId);
+  const paidDay = cur.paidAt ? new Intl.DateTimeFormat('en-CA', { timeZone: co.settings?.timeZone || 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cur.paidAt)) : null;
+  if (books?.closedThrough && paidDay && paidDay <= books.closedThrough)
+    return c.json(bad(`This payment is dated ${paidDay}, and Books are closed through ${books.closedThrough}. Reopen that month in Books first.`), 409);
+  const [inv] = await sql`update invoices set status = 'sent', "paidAt" = null, "amountPaid" = null, "paymentNote" = null where id = ${cur.id} and status = 'paid' returning *`;
+  if (!inv) return c.json(bad('This invoice is not marked paid.'), 409);
+  await sql`update loads set status = 'invoiced' where id = ${inv.loadId} and status = 'paid'`;
+  return c.json(row(inv));
+});
+
 // ---- settings, people, brokers
 
 app.patch('/settings', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<any>();
+  const b = (await c.req.json().catch(() => null)) as any;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json(bad('Nothing to change.'), 422);
   const co = await company(s.companyId);
   const next = { ...co.settings };
-  for (const k of ['factorName', 'factorMethod', 'factorEmail', 'requireApproval', 'rules', 'officeEmails', 'billingMode', 'timeZone', 'quickbooksAutoSync', 'quickbooksAttachPacket', 'quickbooksNumberPrefix', 'esignPod']) if (k in b) next[k] = b[k];
+  for (const k of ['factorName', 'factorMethod', 'billingMode', 'timeZone', 'quickbooksNumberPrefix', 'esignPod']) if (k in b) next[k] = b[k];
+  // Switches, email addresses, extra-charge rules, the company name and MC number: checked before they are saved.
+  const plain = plainSettings(b, co.settings);
+  if (typeof plain === 'string') return c.json(bad(plain), 422);
+  Object.assign(next, plain.settings);
   // On invoices: the company's mailing address and phone, and how brokers pay it when billed directly.
   for (const [k, max] of [['companyAddress', 240], ['companyPhone', 30], ['remitInstructions', 400]] as const) {
     if (!(k in b)) continue;
@@ -1593,7 +1634,7 @@ app.patch('/settings', officeOnly, async (c) => {
   }
   Object.assign(next, await tracking.trackingSettings(s.companyId, b));
   Object.assign(next, await truckMap.trackSettings(s.companyId, b));
-  await sql`update companies set settings = ${json(next)}::jsonb, name = ${b.companyName ?? co.name}, "mcNumber" = ${b.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
+  await sql`update companies set settings = ${json(next)}::jsonb, name = ${plain.companyName ?? co.name}, "mcNumber" = ${plain.mcNumber ?? co.mcNumber} where id = ${s.companyId}`;
   return c.json(await settingsOut(s.companyId));
 });
 
@@ -1650,11 +1691,12 @@ app.patch('/drivers/:id', officeOnly, async (c) => {
     Object.assign(patch, { failedLogins: 0, failedSince: null, lockedUntil: null });
   }
   const [d] = Object.keys(patch).length
-    ? await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
+    ? await sql`update users set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver' returning id, name, phone, truck, active`
     : await sql`select id, name, phone, truck, active from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'driver'`;
   if (!d) return c.json(bad('Not found'), 404);
-  // A new PIN signs the driver out on every phone: whoever had the old one is out too.
-  if (b.pin) await endSessions(d.id);
+  // A new PIN signs the driver out on every phone: whoever had the old one is out too. So does turning the
+  // driver off: turning them back on later does not bring the old sessions back.
+  if (b.pin || b.active === false) await endSessions(d.id);
   const saved = await driverEmail.saveDriverEmails(d.id, mails ?? {});
   // The driver form's truck text stays the simple way to set a driver's truck.
   if (b.truck !== undefined) await assignByText(s.companyId, d.id, b.truck);
@@ -1698,7 +1740,7 @@ app.patch('/brokers/:id', officeOnly, async (c) => {
   const [before] = await sql`select mc from brokers where id = ${c.req.param('id')} and "companyId" = ${s.companyId}`;
   // A new MC number: the authority Collections cached was for the old one.
   if (b.mc !== undefined && before && b.mc !== before.mc) patch.fmcsa = null;
-  const [r] = await sql`update brokers set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
+  const [r] = await sql`update brokers set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} returning *`;
   if (!r) return c.json(bad('Not found'), 404);
   // A new MC: check it with FMCSA and fill the legal name and DOT number.
   const check = b.mc !== undefined && b.mc.trim() && b.mc !== before?.mc ? await checkCompanyBroker(s.companyId, r.id) : null;
@@ -1738,8 +1780,9 @@ app.get('/users', officeOnly, async (c) => {
  */
 app.post('/users', officeOnly, async (c) => {
   const s = c.get('session');
-  const b = await c.req.json<{ name: string; email: string; password?: string; confirmExtraSeat?: boolean }>();
-  const email = (b.email ?? '').trim().toLowerCase();
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as { name: string; email: string; password?: string; confirmExtraSeat?: boolean };
+  if (typeof b.name !== 'string' || typeof b.email !== 'string' || !['string', 'undefined'].includes(typeof b.password)) return c.json(bad('A name and an email address are required.'), 422);
+  const email = b.email.trim().toLowerCase();
   const byInvite = has.email();
   if (!b.name?.trim() || !email.includes('@') || email.length > 200 || b.name.trim().length > 80) return c.json(bad('A name and an email address are required.'), 422);
   if (!byInvite && (b.password ?? '').length < 8) return c.json(bad('Name, email and a password of 8+ characters are required.'), 422);
@@ -1781,6 +1824,7 @@ app.post('/users/:id/invite', officeOnly, async (c) => {
   const [u] = await sql`select id, name, email, "passwordHash" from users where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' and active`;
   if (!u) return c.json(bad('Not found'), 404);
   if (u.passwordHash) return c.json(bad(`${u.name} has already chosen a password. They can use "Forgot password?" on the sign-in screen.`), 409);
+  if ((await recentLinks(u.id, 'invite')) >= LINKS_PER_HOUR) return c.json(bad(`${u.name} was already sent the invitation a few times. Ask them to look in their spam folder, or try again in an hour.`), 429);
   await invite(s, u);
   return c.json({ ok: true, sentTo: u.email });
 });
@@ -1797,8 +1841,10 @@ app.patch('/users/:id', officeOnly, async (c) => {
   if (b.name) patch.name = b.name.trim();
   if (b.active !== undefined) patch.active = !!b.active;
   if (!Object.keys(patch).length) return c.json(bad('Nothing to change'), 422);
-  const [u] = await sql`update users set ${sql(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
+  const [u] = await sql`update users set ${setFields(patch)} where id = ${c.req.param('id')} and "companyId" = ${s.companyId} and role = 'office' returning id, name, email, active`;
   if (!u) return c.json(bad('Not found'), 404);
+  // A login that is turned off is signed out for good: turning it back on later does not bring old sessions back.
+  if (b.active === false) await endSessions(u.id);
   if (b.active !== undefined) resyncSeats(s.companyId);
   return c.json(row(u));
 });

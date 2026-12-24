@@ -1,10 +1,10 @@
 // The phone's e-sign flow (plan 06, seam 3): app/src/lib/esignCore.ts with the hash, GPS and outbox mocked at
 // their boundary. A signature taken with no signal becomes one outbox job carrying the hashes, and the retry
-// reuses its key. No server needed: `bun test test/app-esign.test.ts`.
+// reuses its key. No server needed: `bun test test/esign.test.ts`.
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { buildEsign, canOfferEsign, CONSENT, esignPart, receiptCanon, receiptFromLoad, sendOrQueue, strokesCanon, type EsignDeps, type EsignPayload } from '../../app/src/lib/esignCore';
-import { receiptCanon as serverReceiptCanon, strokesCanon as serverStrokesCanon } from '../src/podstamp';
+import { buildEsign, canOfferEsign, CONSENT, esignPart, receiptCanon, receiptFromLoad, sendOrQueue, strokesCanon, type EsignDeps, type EsignPayload } from '../src/lib/esignCore';
+import { receiptCanon as serverReceiptCanon, strokesCanon as serverStrokesCanon } from '../../api/src/podstamp';
 
 const sha = (d: string | Uint8Array) => createHash('sha256').update(d).digest('hex');
 const page = new Uint8Array([1, 2, 3, 4]);

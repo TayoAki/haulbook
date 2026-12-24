@@ -39,6 +39,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
   const [search, setSearch] = useState('');
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a different document starts on page 1, in view mode
     setPage(0);
     setMode('view');
     setNote('');

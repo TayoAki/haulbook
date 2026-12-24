@@ -8,7 +8,10 @@ import { useLang } from '../../lib/i18n';
 import { useStore } from '../../store/AppStore';
 import { colors } from '../../theme';
 
-const tab = (icon: IconName) => ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
+const tab = (icon: IconName) => {
+  const TabIcon = ({ color }: { color: unknown }) => <Icon name={icon} size={22} color={String(color)} />;
+  return TabIcon;
+};
 
 export default function DriverTabs() {
   const { ready: loaded, session, data, readinessOf } = useStore();

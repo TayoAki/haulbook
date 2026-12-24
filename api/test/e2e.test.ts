@@ -217,6 +217,21 @@ describe('booking to billing', () => {
     expect(load.status).toBe('invoiced');
     const paid = await call('POST', `/invoices/${r.json[0].id}/paid`, office);
     expect(paid.json.status).toBe('paid');
+
+    // Mark paid can be undone: the invoice is sent again, the load is invoiced again, and the payment fields are empty.
+    expect((await call('POST', `/invoices/${r.json[0].id}/unpaid`, driver)).status).toBe(403);
+    const undone = await call('POST', `/invoices/${r.json[0].id}/unpaid`, office);
+    expect(undone.status).toBe(200);
+    expect(undone.json.status).toBe('sent');
+    expect(undone.json.paidAt ?? null).toBeNull();
+    expect(undone.json.amountPaid ?? null).toBeNull();
+    expect((await call('GET', '/snapshot', office)).json.loads.find((l: any) => l.id === loadId).status).toBe('invoiced');
+    // Nothing to undo twice.
+    expect((await call('POST', `/invoices/${r.json[0].id}/unpaid`, office)).status).toBe(409);
+    expect((await call('POST', '/invoices/inv_nope/unpaid', office)).status).toBe(404);
+    // And it can be marked paid again.
+    expect((await call('POST', `/invoices/${r.json[0].id}/paid`, office)).json.status).toBe('paid');
+    expect((await call('GET', '/snapshot', office)).json.loads.find((l: any) => l.id === loadId).status).toBe('paid');
   });
 
   test('integrations report what is configured; AI says so when off', async () => {

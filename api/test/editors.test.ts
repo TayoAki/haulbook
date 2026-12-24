@@ -10,7 +10,10 @@ import { join } from 'node:path';
 import jpeg from 'jpeg-js';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { buildEsign, esignPart } from '../../app/src/lib/esignCore';
+// The app's own e-sign code builds the request, exactly as the phone does. It is loaded without its types: those
+// belong to the app's typecheck (React Native), not the API's.
+const APP_ESIGN = '../../app/src/lib/esignCore';
+const { buildEsign, esignPart } = (await import(APP_ESIGN)) as any;
 import { CliError, combineWithCli, docxParts, mergeToPdf, templateProblem } from '../src/docmerge';
 import { buildDocx, F, L } from '../src/docx';
 import { zip } from '../src/zip';
@@ -151,7 +154,7 @@ describe('editors: load documents, combine, company documents, templates (HTTP)'
     const page = photo(120, 160, 5);
     const now = new Date().toISOString();
     const payload = await buildEsign(
-      { sha256Hex: async (d) => sha(d), readPage: async () => page, gps: async () => ({ lat: 33.75, lng: -84.39, accuracyM: 10, at: now }), appVersion: '1.3.0', deviceId: 'test-phone', tz: 'America/Chicago' },
+      { sha256Hex: async (d: Uint8Array | string) => sha(d), readPage: async () => page, gps: async () => ({ lat: 33.75, lng: -84.39, accuracyM: 10, at: now }), appVersion: '1.3.0', deviceId: 'test-phone', tz: 'America/Chicago' },
       { signerName: 'Ana Ruiz', lang: 'en', shownAt: now, consentedAt: now, signedAt: now, strokes: [[{ x: 0.1, y: 0.5, t: 0 }, { x: 0.6, y: 0.4, t: 80 }]], padAspect: 2.5 },
       [{ uri: 'file:///pod.jpg' }],
     );

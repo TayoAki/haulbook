@@ -1,10 +1,10 @@
 // The phone's e-signed BOL flow (shipper signs at pickup): app/src/lib/esignCore.ts with hashes, GPS and the outbox
-// mocked at their boundary, like app-esign.test.ts. No server needed: `bun test test/app-esign-bol.test.ts`.
+// mocked at their boundary, like app-esign.test.ts. No server needed: `bun test test/esign-bol.test.ts`.
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { buildEsign, canOfferEsign, cleanBol, CONSENT, CONSENT_BOL, consentFor, esignBolOn, esignPart, sendOrQueue, type EsignDeps } from '../../app/src/lib/esignCore';
-import { bolLine, strokesCanon as serverStrokesCanon } from '../src/podstamp';
-import { esignAllowed, parseEsign } from '../src/esign';
+import { buildEsign, canOfferEsign, cleanBol, CONSENT, CONSENT_BOL, consentFor, esignBolOn, esignPart, sendOrQueue, type EsignDeps } from '../src/lib/esignCore';
+import { bolLine, strokesCanon as serverStrokesCanon } from '../../api/src/podstamp';
+import { esignAllowed, parseEsign } from '../../api/src/esign';
 
 const sha = (d: string | Uint8Array) => createHash('sha256').update(d).digest('hex');
 const page = new Uint8Array([9, 8, 7]);

@@ -6,6 +6,7 @@
 //
 // Never fails the build: if the bucket isn't set up or a download fails, it says why and the app still deploys
 // (the editors then show "not installed").
+import { Buffer } from 'node:buffer';
 import { createHash, createHmac } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, renameSync } from 'node:fs';

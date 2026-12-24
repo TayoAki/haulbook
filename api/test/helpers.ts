@@ -1,6 +1,6 @@
 // Shared steps for tests that talk to the API over HTTP.
 import { SQL } from 'bun';
-import { expect } from 'bun:test';
+import { beforeAll, expect } from 'bun:test';
 
 const json = { 'content-type': 'application/json' };
 
@@ -29,4 +29,22 @@ export async function acceptInvitation(api: string, userId: string, password: st
   }
   const r = await fetch(`${api}/auth/password/reset`, { method: 'POST', headers: json, body: JSON.stringify({ token, password }) });
   expect(r.status).toBe(200);
+}
+
+/**
+ * For a test file that runs its own fake map service: start the file with the server's shared map caches empty.
+ * Places, routes and nearest cities are cached for every company together, and each test file's fake answers
+ * differently (one says roads are 1.15 times the straight line, another 1.25; one labels a city "memphis, tn").
+ * Without this, what a file sees depends on which file ran before it. Call it once, at the top of the file.
+ */
+export function ownMapCaches() {
+  beforeAll(async () => {
+    if (!Bun.env.DATABASE_URL) return;
+    const db = new SQL(Bun.env.DATABASE_URL);
+    try {
+      for (const table of ['route_cache', 'route_matrix_cache', 'route_cost_cache', 'near_cities', 'places']) await db.unsafe(`delete from ${table}`);
+    } finally {
+      await db.close();
+    }
+  });
 }

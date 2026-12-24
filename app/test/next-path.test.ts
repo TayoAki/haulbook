@@ -1,8 +1,8 @@
 // The app's "sign in, then open the page you asked for" rules (app/src/lib/nextPath.ts): which pages need a sign-in,
 // which tab the sign-in page shows first, and where each role lands after signing in. No server needed:
-// `bun test test/app-next-path.test.ts`.
+// `bun test test/next-path.test.ts`.
 import { describe, expect, test } from 'bun:test';
-import { isPublicPath, roleForPath, safeNext, signInHref } from '../../app/src/lib/nextPath';
+import { isPublicPath, roleForPath, safeNext, signInHref } from '../src/lib/nextPath';
 
 describe('pages that need a sign-in', () => {
   test('only the sign-in page and company setup are open to everyone', () => {

@@ -7,6 +7,7 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "test": "bun test",
+    "typecheck": "tsc --noEmit",
     "bundle": "bun run scripts/bundle.ts",
     "build": "bun scripts/fetch-cli.ts"
   },

@@ -43,6 +43,7 @@ export default function Inbox() {
     setSelected(list[i + 1]?.id ?? list[i - 1]?.id ?? null);
   };
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- on a wide screen the first item opens by itself
     if (wide && !current && list[0]) setSelected(list[0].id);
   }, [wide, filter]);
 

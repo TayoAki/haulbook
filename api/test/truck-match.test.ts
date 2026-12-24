@@ -7,6 +7,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { dayIn } from '../src/dispatch';
 import { drive, freshDay, hosFrom, hungarian, INFEASIBLE, Legs, rest, scoreDriver, type World } from '../src/match';
+import { ownMapCaches } from './helpers';
+
+// This file's fake map service answers in its own way: start from empty shared map caches (helpers.ts).
+ownMapCaches();
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';

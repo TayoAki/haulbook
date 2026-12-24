@@ -105,6 +105,7 @@ export default function Schedule() {
   const moreOnServer = olderTotal === null ? data.loads.length >= 500 : data.loads.length + older.length < olderTotal;
 
   return (
+    // eslint-disable-next-line react-hooks/static-components -- the page frame depends on the screen width; hoisting it is a follow-up
     <Wrap>
 
       <HStack style={{ justifyContent: 'space-between' }}>

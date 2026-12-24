@@ -25,6 +25,7 @@ export default function ReviewExtra() {
   // Opened from a link, the data can arrive after the first render: fill the form once it does.
   useEffect(() => {
     if (!a) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fills the form when the extra charge arrives (opened from a link)
     setQty(String(a.quantity));
     setCRate(String(a.customerRate));
     setDRate(String(a.driverRate));

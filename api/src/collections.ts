@@ -6,7 +6,7 @@ import type { Hono } from 'hono';
 import { officeOnly, type Env } from './auth';
 import { brokerAuthority, type BrokerAuthority } from './brokerAuthority';
 import { company } from './data';
-import { id, json, row, rows, sql } from './db';
+import { id, json, row, rows, sql, setFields } from './db';
 import { DEMO_CO } from './demo';
 import { env, has } from './env';
 import * as mail from './mail';
@@ -271,7 +271,7 @@ export async function editReminder(companyId: string, reminderId: string, b: { s
   if (b.subject !== undefined) patch.subject = b.subject ? String(b.subject).replace(/[\r\n]+/g, ' ').trim().slice(0, 200) || null : null;
   if (b.message !== undefined) patch.message = b.message ? String(b.message).trim().slice(0, 4000) || null : null;
   if (!Object.keys(patch).length) throw new CollectionsError(422, 'Nothing to change.');
-  const [r] = await sql`update reminders set ${sql(patch)} where id = ${reminderId} and "companyId" = ${companyId} and status in ('queued', 'failed') returning id`;
+  const [r] = await sql`update reminders set ${setFields(patch)} where id = ${reminderId} and "companyId" = ${companyId} and status in ('queued', 'failed') returning id`;
   if (!r) throw new CollectionsError(409, 'This reminder was already sent or skipped.');
   const { co, tz } = await companyCtx(companyId);
   const [x] = await reminderRows(companyId, sql`r.id = ${reminderId}`);

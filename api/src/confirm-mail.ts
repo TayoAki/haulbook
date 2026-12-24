@@ -3,8 +3,7 @@
 import { makeToken } from './confirm';
 import { env } from './env';
 import * as mail from './mail';
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+import { escapeHtml as esc } from './outbound';
 
 /** The confirmation email for a company that signed itself up. HaulBook's own mail: no company allowance is used. */
 export async function sendConfirmation(u: { id: string; name: string; email: string }) {

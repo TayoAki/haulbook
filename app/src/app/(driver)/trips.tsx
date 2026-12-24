@@ -128,7 +128,7 @@ export default function MyLoads() {
             </View>
             <Route load={current} />
             {current.status === 'booked' ? (
- <Button title={t("I've picked up")} icon="cube-outline" variant="dark" onPress={() => updateLoad(current.id, { status: 'in_transit', pickedUpAt: new Date().toISOString() })} />
+ <Button title={t("Loaded, I've picked up")} icon="cube-outline" variant="dark" onPress={() => updateLoad(current.id, { status: 'in_transit', pickedUpAt: new Date().toISOString() })} />
             ) : (
               <>
               {recent(current.pickedUpAt) ? (
@@ -136,7 +136,7 @@ export default function MyLoads() {
                   <Muted style={{ textAlign: 'center' }}>{t('Marked picked up by mistake? You can undo for 30 minutes.')} <Text style={{ color: colors.accentInk, fontWeight: '800' }}>{t('Undo')}</Text></Muted>
                 </Pressable>
               ) : null}
-              <Button title={t("I've delivered")} icon="flag-outline" onPress={() => { updateLoad(current.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); router.push({ pathname: '/scan/[loadId]', params: { loadId: current.id, type: 'pod' } }); }} />
+              <Button title={t('Delivered, scan the POD')} icon="flag-outline" onPress={() => { updateLoad(current.id, { status: 'delivered', deliveredAt: new Date().toISOString() }); router.push({ pathname: '/scan/[loadId]', params: { loadId: current.id, type: 'pod' } }); }} />
               </>
             )}
           </Card>

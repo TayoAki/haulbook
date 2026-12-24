@@ -1,8 +1,8 @@
 // The app's receipt reading helpers (app/src/lib/receiptCore.ts): amount prefill, the office's "Read from receipt"
-// line, scale weights and the document inbox rows. No server: `bun test test/app-receipt.test.ts`.
+// line, scale weights and the document inbox rows. No server: `bun test test/receipt.test.ts`.
 import { describe, expect, test } from 'bun:test';
-import { fuelNeedsPhoto, markUploaded, prefillAmount, readAmountLine, readingRows, scaleSummary } from '../../app/src/lib/receiptCore';
-import type { TicketReading } from '../../app/src/types';
+import { fuelNeedsPhoto, markUploaded, prefillAmount, readAmountLine, readingRows, scaleSummary } from '../src/lib/receiptCore';
+import type { TicketReading } from '../src/types';
 
 const r = (o: Partial<TicketReading> = {}): TicketReading => ({ status: 'read', kind: 'lumper', fields: { amount: 185 }, confidence: { amount: 0.95 }, lowConfidence: [], source: 'fake/fast', cost: 0.001, readAt: '', ...o });
 

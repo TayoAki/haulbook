@@ -1,19 +1,19 @@
 // Mobbin comparison improvements (see "HaulBook Mobbin comparison.md"): the pure logic behind the driver's
 // one-button flow, the paperwork checklist, Billing headline, board totals, load stages, route legs,
-// setup checklist and the tracking page's ETA window. No server needed: `bun test test/app-ux.test.ts`.
+// setup checklist and the tracking page's ETA window. No server needed: `bun test test/ux.test.ts`.
 import { describe, expect, mock, test } from 'bun:test';
-import { missingDocs, nextAction, nextAppointment, requiredDocs, stopCounter } from '../../app/src/lib/tripFlow';
+import { missingDocs, nextAction, nextAppointment, requiredDocs, stopCounter } from '../src/lib/tripFlow';
 import {
   billingHeadline, boardDayTotals, dayStrip, boardRowTotals, countBy, fmtDrive, legMinutes, loadStages, planDiff, setupChecklist, stopMark, windowMissMin,
-} from '../../app/src/lib/summaries';
-import { etaWindow, renderPage, type TrackView } from '../src/tracking';
-import { OFFICE_TOUR, TRACK_TOUR } from '../../app/src/lib/tourSteps';
+} from '../src/lib/summaries';
+import { etaWindow, renderPage, type TrackView } from '../../api/src/tracking';
+import { OFFICE_TOUR, TRACK_TOUR } from '../src/lib/tourSteps';
 
 // lib/billingDocs → lib/billing → lib/format → lib/i18n touches React Native and Expo: stub them at that boundary.
 mock.module('react-native', () => ({ Platform: { OS: 'ios' } }));
 mock.module('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en' }] }));
 mock.module('expo-secure-store', () => ({ getItem: () => null, setItem: () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }));
-const app = (m: string) => import(`../../app/src/lib/${m}`);
+const app = (m: string) => import(`../src/lib/${m}`);
 const { packetChecks, packetPages } = (await app('billingDocs')) as any;
 
 const base = { recording: false, arrivedPickup: false, arrivedDelivery: false, hasPod: false, podBad: false, missing: [] as any[] };
@@ -219,7 +219,7 @@ describe('round 2: first-visit tour (MD §7)', () => {
 
 describe('offline demo map fleet', () => {
   test('four trucks, one of each state, positions where the sample loads put them', async () => {
-    const { demoMapData, demoTruckCard } = await import('../../app/src/lib/demoFleet');
+    const { demoMapData, demoTruckCard } = await import('../src/lib/demoFleet');
     const d = demoMapData([{ id: 'd1', name: 'Marcus Reed' }, { id: 'd2', name: 'Luis Ortega' }, { id: 'd3', name: 'Dana Whitfield' }], new Date('2026-12-12T15:00:00Z'));
     expect(d.trucks.map((t) => t.unit)).toEqual(['Truck 12', 'Truck 7', 'Truck 3', 'Truck 21']);
     expect(d.counts).toEqual({ moving: 1, stopped: 1, stale: 1, offline: 1 });

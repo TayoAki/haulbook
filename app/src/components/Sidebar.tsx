@@ -14,7 +14,13 @@ export interface NavItem { name: string; label: string; icon: IconName; badge?: 
 export function Sidebar({ state, navigateToTab, items, cta }: BottomTabBarProps & { items: NavItem[]; cta?: { label: string; href: string } }) {
   const { data, session, signOut, loading } = useStore();
   const active = state.routes[state.index]?.name;
+  // A section name is shown above the first item of each section. Worked out here, before drawing.
+  const headers: (string | null)[] = [];
   let lastSection: string | undefined;
+  for (const it of items) {
+    headers.push(it.section && it.section !== lastSection ? it.section : null);
+    lastSection = it.section ?? lastSection;
+  }
   return (
     <View style={st.side}>
       <View style={st.brand}>
@@ -31,10 +37,9 @@ export function Sidebar({ state, navigateToTab, items, cta }: BottomTabBarProps 
       </Pressable>
 
       <View style={{ gap: 2, marginTop: 8 }}>
-        {items.map((it) => {
+        {items.map((it, i) => {
           const on = it.name === active;
-          const header = it.section && it.section !== lastSection ? it.section : null;
-          lastSection = it.section ?? lastSection;
+          const header = headers[i];
           return (
             <View key={it.name}>
               {header ? <Text style={st.section}>{header}</Text> : null}

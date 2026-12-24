@@ -6,6 +6,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { extractText, getDocumentProxy } from 'unpdf';
+import { ownMapCaches } from './helpers';
+
+// This file's fake map service answers in its own way: start from empty shared map caches (helpers.ts).
+ownMapCaches();
 
 const API = (Bun.env.API_URL ?? 'http://127.0.0.1:3100') + '/v1';
 const SETUP_KEY = Bun.env.SETUP_KEY ?? 'setup-local';
