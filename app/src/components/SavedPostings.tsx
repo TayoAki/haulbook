@@ -1,9 +1,10 @@
 // Load boards in Book a load (plan 14): "Open" a board, save a posting you're calling on, "Book it" later.
 // Saved postings are shared by everyone in the office and drop off after 5 days unless booked.
 import { useState } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { getApi } from '../api';
 import { BOARD_NAMES, boardUrl, fleetBoards, fmtDay, formatMoneyShort } from '../lib/format';
+import { openBeside } from '../lib/sideWindow';
 import { colors } from '../theme';
 import type { LoadBoard, SavedPosting, Settings } from '../types';
 import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Muted, Pill, SectionTitle, useWide } from './ui';
@@ -21,7 +22,7 @@ export function OpenBoards({ settings, only }: { settings?: Settings; only?: Loa
   return (
     <HStack gap={8} style={{ flexWrap: 'wrap' }}>
       {boards.map((b) => (
-        <Button key={b} small variant="secondary" title={`Open ${BOARD_NAMES[b]}`} icon="open-outline" onPress={() => Linking.openURL(boardUrl(settings, b))} />
+        <Button key={b} small variant="secondary" title={`Open ${BOARD_NAMES[b]}`} icon="open-outline" onPress={() => openBeside(boardUrl(settings, b), b)} />
       ))}
     </HStack>
   );

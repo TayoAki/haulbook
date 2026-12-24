@@ -60,6 +60,7 @@ import * as tickets from './tickets';
 import { assignGuard, registerDispatch } from './dispatch';
 import { loadNeeds, registerMatch } from './match';
 import * as driverEmail from './driver-email';
+import { registerReports } from './reports';
 import * as detentionNotices from './detention-notices';
 import { priceDetention, ruleForLoad } from './detention-terms';
 import * as pagecheck from './pagecheck';
@@ -706,10 +707,14 @@ app.post('/loads', officeOnly, async (c) => {
   // Plan 11: truck, miles source, then routed miles (with a time budget; never blocks the save).
   await sql`update loads set ${setFields({ ...milesOnCreate(b), truckId: await truckForLoad(s.companyId, b, b.driverId), ...needs.needs, ...extras })} where id = ${loadId}`;
   await afterLoadSaved(s.companyId, loadId);
+  // Route miles can arrive just now: a per-mile pay rule can then be worked out.
+  await settle.fillMissingPay(s.companyId, { loadId });
   // Plan 07: pickup, stop and delivery addresses become facilities (geocoded when GPS arrival times are on).
   await linkLoadFacilities(s.companyId, loadId, b, { geocode: (await gps.gpsState(s.companyId)).on });
   const load = await loadFor(s.companyId, loadId);
   notify(s.companyId, { kind: 'load_assigned', loadId, driverIds: [load.driverId, load.coDriverId], actorUserId: s.userId });
+  // The same news by email, with the pickup details, for drivers who gave an address.
+  void driverEmail.emailNewLoad(s.companyId, loadId, [load.driverId, load.coDriverId], s.userId);
   return c.json(load, 201);
 });
 
@@ -766,6 +771,8 @@ app.patch('/loads/:id', async (c) => {
   if (patch.stops) { await sql`update loads set stops = ${patch.stops as string}::jsonb where id = ${load.id}`; delete patch.stops; }
   if (Object.keys(patch).length) await sql`update loads set ${setFields(patch)} where id = ${load.id}`;
   if (s.role === 'office' && ROUTE_KEYS.some((k) => k in b)) await afterLoadSaved(s.companyId, load.id);
+  // Miles or a rate typed later, or pay cleared: a load with a driver and no pay takes the driver's pay rule.
+  if (s.role === 'office') await settle.fillMissingPay(s.companyId, { loadId: load.id });
   if (s.role === 'office' && ('pickupAddress' in b || 'deliveryAddress' in b || 'stops' in b))
     await linkLoadFacilities(s.companyId, load.id, b, { geocode: (await gps.gpsState(s.companyId)).on });
   const after = await loadFor(s.companyId, load.id);
@@ -775,6 +782,7 @@ app.patch('/loads/:id', async (c) => {
     // Newly assigned drivers hear "new load"; drivers already on it hear what changed.
     const added = [after.driverId, after.coDriverId].filter((d) => d && d !== load.driverId && d !== load.coDriverId);
     if (added.length) notify(s.companyId, { kind: 'load_assigned', loadId: load.id, driverIds: added, actorUserId: s.userId });
+    if (added.length) void driverEmail.emailNewLoad(s.companyId, load.id, added, s.userId);
     const changed = DRIVER_FACING.filter((k) => k in b && !sameValue(k, load[k], after[k]));
     const stayed = [after.driverId, after.coDriverId].filter((d) => d && !added.includes(d));
     if (changed.length && stayed.length) notify(s.companyId, { kind: 'load_changed', loadId: load.id, driverIds: stayed, changed, actorUserId: s.userId });
@@ -1750,6 +1758,8 @@ app.patch('/brokers/:id', officeOnly, async (c) => {
 
 
 brokerRoutes(app);
+// Reports (finished work in folders), search from any office screen, and one load's whole file.
+registerReports(app);
 
 // ---- load history (the snapshot only carries the latest 500)
 

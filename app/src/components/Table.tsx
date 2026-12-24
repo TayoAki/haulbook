@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, radius } from '../theme';
 
@@ -11,14 +11,19 @@ export interface Column<T> {
   render: (row: T) => ReactNode;
 }
 
-/** Simple admin table: header row, hover/press rows, horizontal scroll when the window is narrow. */
-export function Table<T>({ columns, rows, keyOf, onPress, empty }: { columns: Column<T>[]; rows: T[]; keyOf: (r: T) => string; onPress?: (r: T) => void; empty?: ReactNode }) {
+/**
+ * Simple admin table: header row, hover/press rows, horizontal scroll when the window is narrow.
+ * `fit` keeps the table to the width of its box, so long text in a cell is cut with "…" instead of widening the
+ * table past the screen; it still scrolls sideways when the box is narrower than the columns need.
+ */
+export function Table<T>({ columns, rows, keyOf, onPress, empty, fit }: { columns: Column<T>[]; rows: T[]; keyOf: (r: T) => string; onPress?: (r: T) => void; empty?: ReactNode; fit?: boolean }) {
+  const [boxW, setBoxW] = useState(0);
   const minWidth = columns.reduce((s, c) => s + (c.width ?? 140 * (c.flex ?? 1)), 0);
   const cell = (c: Column<T>) => [st.cell, c.width ? { width: c.width } : { flex: c.flex ?? 1 }, c.align === 'right' && { alignItems: 'flex-end' as const }];
   return (
-    <View style={st.wrap}>
+    <View style={st.wrap} onLayout={fit ? (e) => setBoxW(Math.floor(e.nativeEvent.layout.width)) : undefined}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={{ flex: 1, minWidth }}>
+        <View style={fit && boxW ? { width: Math.max(minWidth, boxW - 2) } : { flex: 1, minWidth }}>
           <View style={[st.row, st.head]}>
             {columns.map((c) => (
               <View key={c.key} style={cell(c)}>

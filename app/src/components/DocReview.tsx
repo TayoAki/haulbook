@@ -11,7 +11,8 @@ import type { DocType, LoadDocument } from '../types';
 import { StatusPill } from './domain';
 import { EsignBadge, EsignCard } from './EsignCard';
 import { TicketReadingCard } from './tickets';
-import { Banner, Body, Button, Card, Chips, Field, H2, HStack, Icon, Label, Muted, PaperThumb, Pill } from './ui';
+import { Banner, Body, Button, Card, Chips, Field, H2, HStack, Icon, Label, Muted, Pill } from './ui';
+import { DocPageView } from './PdfPages';
 
 const TYPES: DocType[] = ['pod', 'bol', 'rate_con', 'lumper', 'scale', 'other'];
 
@@ -90,7 +91,7 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
 
   const viewer = (
     <View style={{ alignItems: 'center', gap: 10 }}>
-      {doc.pages[page] ? <PaperThumb page={doc.pages[page]} width={viewerW} /> : null}
+      {doc.pages[page] ? <DocPageView page={doc.pages[page]} width={viewerW} /> : null}
       {doc.pages.length > 1 ? (
         <HStack gap={12}>
           <Pressable accessibilityRole="button" onPress={() => setPage(Math.max(0, page - 1))} hitSlop={8} style={st.pageBtn}><Icon name="chevron-back" size={16} /></Pressable>
@@ -99,9 +100,16 @@ export function DocReview({ doc, wide, onDone }: { doc: LoadDocument; wide: bool
         </HStack>
       ) : null}
       {doc.pages[0]?.uri.startsWith('http') ? (
-        <Pressable accessibilityRole="button" onPress={() => router.push(`/doc/${doc.id}?view=pages`)} hitSlop={6}>
-          <Muted style={{ textDecorationLine: 'underline' }}>Open full size</Muted>
-        </Pressable>
+        <HStack gap={14} style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+          <Pressable accessibilityRole="button" onPress={() => router.push(`/doc/${doc.id}?view=pages`)} hitSlop={6}>
+            <Muted style={{ textDecorationLine: 'underline' }}>Open full size</Muted>
+          </Pressable>
+          {doc.esign ? null : (
+            <Pressable accessibilityRole="button" onPress={() => router.push(`/sign/${doc.id}`)} hitSlop={6}>
+              <Muted style={{ textDecorationLine: 'underline' }}>Sign or add text</Muted>
+            </Pressable>
+          )}
+        </HStack>
       ) : null}
     </View>
   );

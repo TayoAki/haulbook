@@ -5,6 +5,7 @@ import { useStore } from '../store/AppStore';
 import { colors, radius } from '../theme';
 import { Icon, type IconName } from './ui';
 import { FeedbackButton } from './Feedback';
+import { SearchButton } from './Search';
 
 /** href: a stack screen outside the tabs (e.g. the stand-alone editors). */
 export interface NavItem { name: string; label: string; icon: IconName; badge?: number; section?: string; href?: string }
@@ -35,6 +36,7 @@ export function Sidebar({ state, navigateToTab, items, cta }: BottomTabBarProps 
         <Icon name="add" size={18} color="#fff" />
         <Text style={st.ctaText}>{cta?.label ?? 'Book a load'}</Text>
       </Pressable>
+      <SearchButton variant="sidebar" />
 
       <View style={{ gap: 2, marginTop: 8 }}>
         {items.map((it, i) => {

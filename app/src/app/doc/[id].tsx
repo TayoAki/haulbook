@@ -2,7 +2,8 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useWindowDimensions } from 'react-native';
 import { DocReview } from '../../components/DocReview';
 import { ScaleWeight } from '../../components/tickets';
-import { Banner, Empty, Muted, PaperThumb, Screen } from '../../components/ui';
+import { DocPageView } from '../../components/PdfPages';
+import { Banner, Empty, Muted, Screen } from '../../components/ui';
 import { DOC_LABELS } from '../../lib/billing';
 import { fmtDayTime } from '../../lib/format';
 import { useStore } from '../../store/AppStore';
@@ -32,7 +33,7 @@ export default function DocScreen() {
       <ScaleWeight docs={[doc]} />
       {doc.reviewStatus === 'rescan' ? <Banner tone="red" title="Office asked for a rescan" body={doc.reviewNote} /> : null}
       {doc.pages.map((p, i) => (
-        <PaperThumb key={i} page={p} width={Math.min(width - 32, 820)} label={`Page ${i + 1} of ${doc.pages.length}`} />
+        <DocPageView key={i} page={p} width={Math.min(width - 32, 820)} label={`Page ${i + 1} of ${doc.pages.length}`} />
       ))}
     </Screen>
   );

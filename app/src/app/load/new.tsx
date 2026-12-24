@@ -1,17 +1,20 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { BOARD_NAMES, isBoard, rateConSourceLabel } from '../../lib/format';
 import { getApi, type NewLoad, type RateConExtraction } from '../../api';
 import { creditNudgeText, fmcsaLabel } from '../../lib/brokers';
 import { DetentionTermsLine } from '../../components/detention';
 import { DateStepper } from '../../components/DateStepper';
+import { DocPageView, PagesModal } from '../../components/PdfPages';
+import { daysAfterPickup, deliveryOnDay } from '../../lib/bookingDates';
+import { basisLabel } from '../../lib/settlements';
 import { OpenBoards, PostingBanner, SavedPostings } from '../../components/SavedPostings';
 import { BookMilesPanel, useMilesQuote } from '../../components/miles';
 import { perMile } from '../../lib/miles';
 import { rpm } from '../../lib/rpm';
 import { HoursLine, useEldHours } from '../../components/eld';
-import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle, useWide } from '../../components/ui';
+import { Banner, Body, Button, Card, Chips, Field, HStack, Icon, Label, Muted, PaperThumb, Screen, SectionTitle, s as uiStyles, useWide } from '../../components/ui';
 import { LoadNeedsFields, QuoteSuggestedTrucks, emptyNeeds, needsBody, type NeedsForm } from '../../components/truckMatch';
 import { equipmentFromText } from '../../lib/equipment';
 import { capturePage, samplePage, samplesAllowed } from '../../lib/capture';
@@ -54,6 +57,11 @@ export default function NewLoad() {
   });
   const [flags, setFlags] = useState<Set<string>>(new Set());
   const [rateCon, setRateCon] = useState<DocPage[]>([]);
+  // The rate con next to the form. null = not chosen yet: open beside the form when the window has room for both.
+  const [rateConOpen, setRateConOpen] = useState<boolean | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+  // Driver pay comes from each driver's pay rule (Settings). The box for one load's pay opens only when asked for.
+  const [payOpen, setPayOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
@@ -194,6 +202,13 @@ export default function NewLoad() {
   };
   const invalid = Object.values(errors).some(Boolean);
   const typedMiles = num(f.miles);
+  // The rate con beside the form: a wide window has room for both; elsewhere it opens over the form.
+  const canDock = windowWidth >= 1180;
+  const rateConShown = rateCon.length > 0 && (rateConOpen ?? canDock);
+  // Driver pay comes from each driver's pay rule. An amount already typed for this load is never hidden.
+  const driver = data.drivers.find((d) => d.id === f.driverId);
+  const coDriver = f.driverId && coDriverId !== f.driverId ? data.drivers.find((d) => d.id === coDriverId) : undefined;
+  const showPay = payOpen || !!f.driverPay.trim() || !!coDriverPay.trim();
   const useRoute = milesChoice === 'route' || !typedMiles;
   const milesOn = !!data.settings?.autoMiles;
   const { quote, busy: quoting, error: quoteError } = useMilesQuote(
@@ -267,7 +282,7 @@ export default function NewLoad() {
     return out;
   }
 
-  return (
+  const form = (
     <Screen
       footer={
         <>
@@ -295,13 +310,20 @@ export default function NewLoad() {
           </HStack>
         ) : rateCon.length ? (
           <HStack gap={12}>
-            <PaperThumb page={rateCon[0]} width={48} />
+            <Pressable accessibilityRole="button" accessibilityLabel="View the rate con" onPress={() => setRateConOpen(true)} hitSlop={6}>
+              <PaperThumb page={rateCon[0]} width={48} />
+            </Pressable>
             <View style={{ flex: 1 }}>
               <Body style={{ fontWeight: '700' }}>Filled from the rate con</Body>
               <Muted>{flags.size ? `Check the ${flags.size} highlighted fields before booking.` : 'Check the details before booking.'}</Muted>
               {readBy ? <Muted style={{ fontSize: 12 }}>{readBy}</Muted> : null}
+              {rateConShown ? null : (
+                <Pressable accessibilityRole="button" onPress={() => setRateConOpen(true)} hitSlop={6} style={{ alignSelf: 'flex-start', marginTop: 2 }}>
+                  <Text style={uiStyles.link}>View the rate con</Text>
+                </Pressable>
+              )}
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Remove the rate con" onPress={() => { setRateCon([]); setFlags(new Set()); }} hitSlop={8}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove the rate con" onPress={() => { setRateCon([]); setFlags(new Set()); setRateConOpen(null); }} hitSlop={8}>
               <Icon name="close" color={colors.ink3} />
             </Pressable>
           </HStack>
@@ -410,12 +432,17 @@ export default function NewLoad() {
       <Field label="Receiver / facility" value={f.deliveryFacilityName} onChangeText={set('deliveryFacilityName')} placeholder="Great Plains Packaging" />
       <Field label="Street address" value={f.deliveryAddress} onChangeText={set('deliveryAddress')} placeholder="9035 Industrial Pkwy, Atlanta, GA 30336" flagged={flags.has('deliveryAddress')} />
       <DateStepper label="Scheduled" value={f.deliveryAt} onChange={set('deliveryAt')} flagged={flags.has('deliveryAt')} />
+      {/* Straight-through runs deliver the day they load: one tap instead of stepping the date back. */}
+      <Chips<string>
+        value={String(daysAfterPickup(f.pickupAt, f.deliveryAt))}
+        onChange={(v) => set('deliveryAt')(deliveryOnDay(f.pickupAt, f.deliveryAt, Number(v)))}
+        options={[{ value: '0', label: 'Same day' }, { value: '1', label: 'Next day' }, { value: '2', label: '2 days later' }]}
+      />
       <Field label="Delivery number (optional)" value={f.deliveryNumber} onChangeText={set('deliveryNumber')} autoCapitalize="characters" placeholder="Appointment or PO number" hint="Shown to the driver with the delivery" />
 
       <SectionTitle title="Money" />
       <HStack gap={10} style={{ alignItems: 'flex-start' }}>
         <Field style={{ flex: 1 }} label="Agreed rate" prefix="$" value={f.rate} onChangeText={set('rate')} keyboardType="decimal-pad" placeholder="3,500" flagged={flags.has('rate')} hint={tried && errors.rate ? 'Required' : 'Carries to the invoice'} />
-        <Field style={{ flex: 1 }} label="Driver pay" prefix="$" value={f.driverPay} onChangeText={set('driverPay')} keyboardType="decimal-pad" placeholder="Optional" hint="Empty: the driver's default pay. Hidden from customer" />
       </HStack>
       <Field label="Fuel surcharge (part of the rate)" prefix="$" value={f.fuelSurcharge} onChangeText={set('fuelSurcharge')} keyboardType="decimal-pad" placeholder="Optional"
         hint={num(f.fuelSurcharge) && num(f.rate) ? `Invoice: line haul $${(num(f.rate)! - num(f.fuelSurcharge)!).toFixed(2)} + fuel surcharge $${num(f.fuelSurcharge)!.toFixed(2)}` : 'Only if the rate con lists it separately'} />
@@ -455,8 +482,28 @@ export default function NewLoad() {
         <>
           <Label style={{ marginTop: 4 }}>Team co-driver (optional)</Label>
           <Chips value={coDriverId} onChange={setCoDriverId} options={[{ value: '', label: 'None' }, ...data.drivers.filter((d) => d.id !== f.driverId).map((d) => ({ value: d.id, label: d.name }))]} />
-          {coDriverId ? <Field label="Co-driver pay" prefix="$" value={coDriverPay} onChangeText={setCoDriverPay} keyboardType="decimal-pad" placeholder="Optional" hint="Empty: the co-driver's default pay, or driver pay split evenly" /> : null}
         </>
+      ) : null}
+      {driver ? (
+        showPay ? (
+          <>
+            <Field label={`Pay for ${driver.name} on this load`} prefix="$" value={f.driverPay} onChangeText={set('driverPay')} keyboardType="decimal-pad"
+              placeholder={driver.payBasis ? 'Empty = the pay rule' : 'Amount'} hint={driver.payBasis ? `Leave empty to use the pay rule: ${basisLabel(driver.payBasis)}. Never shown to the customer.` : 'For this load only. Never shown to the customer.'} />
+            {coDriver ? <Field label={`Pay for ${coDriver.name} on this load`} prefix="$" value={coDriverPay} onChangeText={setCoDriverPay} keyboardType="decimal-pad" placeholder="Optional" hint="Empty: the co-driver's pay rule, or the driver pay split evenly" /> : null}
+          </>
+        ) : (
+          <View style={{ gap: 4 }}>
+            <HStack gap={8} style={{ flexWrap: 'wrap' }}>
+              <Icon name="cash-outline" size={16} color={colors.ink3} />
+              <Muted style={{ flexShrink: 1 }}>{driver.payBasis ? `Pay: ${basisLabel(driver.payBasis)}, from ${driver.name}'s pay rule.` : `${driver.name} has no pay rule yet.`}</Muted>
+              {driver.payBasis ? null : (
+                <Pressable accessibilityRole="button" onPress={() => router.push(`/driver-pay/${driver.id}`)} hitSlop={6}><Text style={uiStyles.link}>Set pay rule</Text></Pressable>
+              )}
+              <Pressable accessibilityRole="button" onPress={() => setPayOpen(true)} hitSlop={6}><Text style={uiStyles.link}>{driver.payBasis ? 'Change for this load' : 'Enter pay for this load'}</Text></Pressable>
+            </HStack>
+            {coDriver ? <Muted>Team load: {coDriver.name} is paid by their own pay rule, or the driver pay is split evenly.</Muted> : null}
+          </View>
+        )
       ) : null}
 
       <SectionTitle title="Freight (optional)" />
@@ -470,9 +517,30 @@ export default function NewLoad() {
       ) : null}
     </Screen>
   );
+  // Narrow windows and phones: the rate con opens over the form.
+  if (!canDock) return <>{form}<PagesModal visible={rateConShown} title="Rate confirmation" pages={rateCon} onClose={() => setRateConOpen(false)} /></>;
+  // Room for both: the rate con sits beside the form, so the highlighted fields can be checked against it.
+  const panelW = Math.min(760, Math.round(windowWidth * 0.45));
+  return (
+    <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.bg }}>
+      <View style={{ flex: 1 }}>{form}</View>
+      {rateConShown ? (
+        <View style={[st.panel, { width: panelW }]}>
+          <HStack style={{ justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 }}>
+            <Body style={{ fontWeight: '800', fontSize: 16 }}>Rate confirmation</Body>
+            <Pressable accessibilityRole="button" accessibilityLabel="Hide the rate con" onPress={() => setRateConOpen(false)} hitSlop={10}><Icon name="close" size={20} color={colors.ink2} /></Pressable>
+          </HStack>
+          <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 4, gap: 12 }}>
+            {rateCon.map((pg, i) => <DocPageView key={i} page={pg} width={panelW - 32} label={rateCon.length > 1 ? `Page ${i + 1} of ${rateCon.length}` : undefined} />)}
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 const st = StyleSheet.create({
+  panel: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line, backgroundColor: colors.surfaceAlt },
   ai: { gap: 8, borderColor: colors.accentSoft, borderWidth: 1, backgroundColor: '#FFF8F3', borderRadius: radius.lg },
 });
 

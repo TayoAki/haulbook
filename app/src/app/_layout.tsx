@@ -2,10 +2,11 @@ import '../lib/webStyles';
 import { t, useLang } from '../lib/i18n';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PushRouter, UpdateGate } from '../components/PushAndUpdate';
 import { FeedbackButton, FeedbackProvider } from '../components/Feedback';
+import { SearchButton, SearchProvider } from '../components/Search';
 import { SignInGuard } from '../components/SignInGuard';
 import { AppStoreProvider } from '../store/AppStore';
 // Plan 07: defines the background location tasks at the top level (the OS may start the app just to run them).
@@ -21,6 +22,8 @@ export default function RootLayout() {
         {Platform.OS !== 'web' ? <PushRouter /> : null}
         {/* In-app feedback: knows the current screen; the form opens from the Feedback buttons. */}
         <FeedbackProvider>
+        {/* Search loads and invoices from any office screen (drivers and signed-out visitors never get it). */}
+        <SearchProvider>
         <UpdateGate>
           <Stack
             screenOptions={{
@@ -31,7 +34,7 @@ export default function RootLayout() {
               headerBackButtonDisplayMode: 'minimal',
               contentStyle: { backgroundColor: colors.bg },
               // Feedback from any screen with a header (screens without one, e.g. the scanner, don't get it).
-              headerRight: () => <FeedbackButton variant="icon" />,
+              headerRight: () => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><SearchButton variant="header" /><FeedbackButton variant="icon" /></View>,
             }}
           >
             <Stack.Screen name="index" options={{ headerShown: false }} />
@@ -62,6 +65,8 @@ export default function RootLayout() {
             <Stack.Screen name="statement/[id]" options={{ title: t('Statement') }} />
             <Stack.Screen name="driver-pay/[id]" options={{ title: 'Driver pay' }} />
             <Stack.Screen name="doc/[id]" options={{ title: 'Document' }} />
+            <Stack.Screen name="sign/[id]" options={{ title: 'Sign and fill' }} />
+            <Stack.Screen name="file/[id]" options={{ title: 'Load file' }} />
             <Stack.Screen name="templates" options={{ title: 'Templates' }} />
             <Stack.Screen name="company-documents" options={{ title: 'Documents' }} />
             <Stack.Screen name="editor/[app]" options={{ title: 'Editor' }} />
@@ -76,6 +81,7 @@ export default function RootLayout() {
           {/* Signed out on a page link: sign in first, then open that page. */}
           <SignInGuard />
         </UpdateGate>
+        </SearchProvider>
         </FeedbackProvider>
       </AppStoreProvider>
     </SafeAreaProvider>

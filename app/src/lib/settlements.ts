@@ -6,8 +6,10 @@ export const PAID_METHOD_LABELS: Record<PaidMethod, string> = { direct_deposit: 
 
 export function basisLabel(b?: PayBasis) {
   if (!b) return 'Set on each load';
-  if (b.kind === 'per_load') return `$${b.rate} per load`;
-  if (b.kind === 'per_mile') return `$${b.rate} per mile`;
+  // $0.60 per mile, $250 per load: cents are always two digits, and whole dollars stay whole.
+  const dollars = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+  if (b.kind === 'per_load') return `${dollars(b.rate)} per load`;
+  if (b.kind === 'per_mile') return `$${b.rate.toFixed(2)} per mile`;
   return `${b.rate}% of line haul${b.fsc === 'exclude' ? ', fuel surcharge kept' : b.fsc === 'all' ? ' + all of the fuel surcharge' : ''}`;
 }
 

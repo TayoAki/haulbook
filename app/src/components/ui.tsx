@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WIDE, colors, radius, toneColors, type Tone } from '../theme';
+import { isPdfPage } from '../lib/pdf';
 import type { DocPage } from '../types';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -392,7 +393,7 @@ export function PaperThumb({ page, width = 72, label }: { page: DocPage; width?:
     );
   }
   // A PDF can't be drawn as an image: show a document sheet instead of a broken picture.
-  if (page.pdf || /\.pdf($|\?)/i.test(page.key ?? '') || /\.pdf($|\?)/i.test(page.uri)) {
+  if (isPdfPage(page)) {
     return (
       <View style={[s.paper, { width, height, alignItems: 'center', justifyContent: 'center', gap: 2 }]}>
         <Icon name="document-text-outline" size={Math.max(16, width / 2.5)} color={colors.ink2} />

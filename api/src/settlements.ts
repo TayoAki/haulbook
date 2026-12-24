@@ -133,8 +133,10 @@ export async function setPay(companyId: string, userId: string, b: { payType?: u
   if (!u) throw new SettleError(404, 'Driver not found');
   if (patch.payType !== undefined) await sql`update users set "payType" = ${patch.payType as string | null} where id = ${userId}`;
   if (basis !== undefined) await sql`update users set "payBasis" = ${basis ? json(basis) : null}::text::jsonb where id = ${userId}`;
+  // A rule set after loads were booked reaches the loads that are still waiting for pay.
+  const filled = basis ? await fillMissingPay(companyId, { driverId: userId }) : 0;
   const [r] = await sql`select id, name, "payType", "payBasis" from users where id = ${userId}`;
-  return { id: r.id, name: r.name, payType: r.payType ?? undefined, payBasis: parse(r.payBasis) ?? undefined };
+  return { id: r.id, name: r.name, payType: r.payType ?? undefined, payBasis: parse(r.payBasis) ?? undefined, filled };
 }
 
 /** Driver pay on a load from the driver's default: per load, per mile (load miles) or percent of the line haul. */
@@ -174,6 +176,27 @@ export async function prefillPay(companyId: string, patch: Record<string, any>, 
   return patch;
 }
 
+/**
+ * Pay from the pay rule for loads that have a driver and no pay: the load just saved, or every such load of one
+ * driver after their rule was set. Pay already on a load is never changed. A load on an approved or paid statement
+ * is settled and left alone. A per-mile rule waits until the load has miles. Returns how many loads got pay.
+ */
+export async function fillMissingPay(companyId: string, on: { loadId: string } | { driverId: string }) {
+  const which = 'loadId' in on ? sql`l.id = ${on.loadId}` : sql`l."driverId" = ${on.driverId}`;
+  const open = await sql`select l.id, l.rate, l.miles, l."fuelSurcharge", u."payBasis"
+    from loads l join users u on u.id = l."driverId" and u."companyId" = l."companyId"
+    where l."companyId" = ${companyId} and ${which} and l."driverPay" is null and u."payBasis" is not null
+      and not exists (select 1 from settlements s where s."companyId" = l."companyId" and s."driverId" = l."driverId" and s.status in ('approved', 'paid')
+        and s.lines @> jsonb_build_array(jsonb_build_object('loadId', l.id)))`;
+  let filled = 0;
+  for (const l of open as any[]) {
+    const pay = payFromBasis(parse(l.payBasis), l);
+    if (pay === null) continue;
+    filled += (await sql`update loads set "driverPay" = ${pay} where id = ${l.id} and "driverPay" is null returning id`).length;
+  }
+  return filled;
+}
+
 // ---------------------------------------------------------------- pay maths
 
 const REIMBURSE = new Set(['fuel', 'lumper']);
@@ -195,7 +218,8 @@ function payLines(loads: any[], accs: any[], people: Map<string, Person>) {
   };
   for (const l of loads) {
     const team = !!l.coDriverId && l.coDriverId !== l.driverId;
-    const pay = num(l.driverPay), coPay = num(l.coDriverPay);
+    // No pay on the load: the driver's pay rule, when it can be worked out (a per-mile rule needs the load's miles).
+    const pay = num(l.driverPay) ?? payFromBasis(people.get(l.driverId)?.payBasis, l), coPay = num(l.coDriverPay);
     const split = team && coPay === null;
     const date = l.deliveredDay as string;
     const detail = `#${l.loadNumber} · ${shortCity(l.pickupCity)} → ${shortCity(l.deliveryCity)} · ${shortDay(date)}`;
